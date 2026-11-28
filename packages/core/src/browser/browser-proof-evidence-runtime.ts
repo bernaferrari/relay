@@ -341,10 +341,22 @@ export async function captureBrowserProofEvidence(
       redactionPolicy,
     ) as typeof entry;
   });
-  const networkRedactions = runtime.network.reduce(
-    (count, entry, index) => count + (sameValue(entry, safeNetwork[index]) ? 0 : 1),
-    0,
+  const safeNetworkStubs = runtime.networkStubs.map(
+    (entry) =>
+      redactValueForPolicy(
+        redactSensitiveEvidenceValue(redactExactSecrets(entry, exactSecrets)),
+        redactionPolicy,
+      ) as typeof entry,
   );
+  const networkRedactions =
+    runtime.network.reduce(
+      (count, entry, index) => count + (sameValue(entry, safeNetwork[index]) ? 0 : 1),
+      0,
+    ) +
+    runtime.networkStubs.reduce(
+      (count, entry, index) => count + (sameValue(entry, safeNetworkStubs[index]) ? 0 : 1),
+      0,
+    );
   const summary = networkSummary(safeNetwork);
   const networkPath = artifact("network.json");
   const networkFile = await capture(
@@ -353,6 +365,7 @@ export async function captureBrowserProofEvidence(
     () =>
       writeJson(absoluteArtifactPath(input.runDir, networkPath), {
         entries: safeNetwork,
+        stubs: safeNetworkStubs,
         dropped: runtime.networkDropped,
         summary,
       }),

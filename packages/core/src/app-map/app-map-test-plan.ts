@@ -107,6 +107,7 @@ export function compileAppMapTestPlan(input: {
           id: recipe.id,
           title: recipe.title,
           ...(recipe.description ? { description: recipe.description } : {}),
+          ...(recipe.stubs?.length ? { stubs: structuredClone(recipe.stubs) } : {}),
           parameters: [],
           steps: structuredClone(recipe.steps),
         },

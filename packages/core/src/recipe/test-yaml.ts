@@ -18,7 +18,9 @@ import {
   APP_MAP_TEST_INTENT_LIMITS,
   type AppMapScenarioTest,
   type AppMapScenarioTestStep,
+  type RecipeNetworkStub,
 } from "@relay/protocol";
+import { parseRecipeNetworkStubs } from "./recipe-network-stubs.js";
 
 export type TestYamlStep = { kind: "instruction" | "validation"; intent: string };
 
@@ -27,6 +29,7 @@ export type TestYaml = {
   id?: string;
   app?: string;
   url?: string;
+  stubs?: RecipeNetworkStub[];
   steps: TestYamlStep[];
 };
 
@@ -37,7 +40,7 @@ export class TestYamlError extends Error {
   }
 }
 
-const KEYS = new Set(["name", "id", "app", "url", "steps"]);
+const KEYS = new Set(["name", "id", "app", "url", "stubs", "steps"]);
 
 function text(value: unknown, where: string): string {
   if (typeof value !== "string" || !value.trim())
@@ -55,7 +58,7 @@ export function parseTestYaml(source: string): TestYaml {
   const unknown = Object.keys(record).filter((key) => !KEYS.has(key));
   if (unknown.length)
     throw new TestYamlError(
-      `Unknown field${unknown.length === 1 ? "" : "s"} ${unknown.map((key) => `\`${key}\``).join(", ")}. Use name, app, url, id, steps.`,
+      `Unknown field${unknown.length === 1 ? "" : "s"} ${unknown.map((key) => `\`${key}\``).join(", ")}. Use name, app, url, id, stubs, steps.`,
     );
   const name = text(record.name, "`name`");
   if (name.length > 200) throw new TestYamlError("`name` must be under 200 characters.");
@@ -66,6 +69,12 @@ export function parseTestYaml(source: string): TestYaml {
   const id = record.id === undefined ? undefined : text(record.id, "`id`");
   if (id && !/^[A-Za-z0-9][\w.-]{0,127}$/u.test(id))
     throw new TestYamlError("`id` may use letters, digits, dots, dashes and underscores.");
+  let stubs: RecipeNetworkStub[] | undefined;
+  try {
+    stubs = parseRecipeNetworkStubs(record.stubs, "`stubs`");
+  } catch (error) {
+    throw new TestYamlError(error instanceof Error ? error.message : String(error));
+  }
   if (!Array.isArray(record.steps) || !record.steps.length)
     throw new TestYamlError("`steps` must list at least one step.");
   if (record.steps.length > APP_MAP_TEST_INTENT_LIMITS.maxSteps)
@@ -90,7 +99,14 @@ export function parseTestYaml(source: string): TestYaml {
       );
   if (!app && !url)
     throw new TestYamlError("Say which app (`app`) or which website the test opens (`url`).");
-  return { name, ...(id ? { id } : {}), ...(app ? { app } : {}), ...(url ? { url } : {}), steps };
+  return {
+    name,
+    ...(id ? { id } : {}),
+    ...(app ? { app } : {}),
+    ...(url ? { url } : {}),
+    ...(stubs?.length ? { stubs } : {}),
+    steps,
+  };
 }
 
 function flatSteps(steps: readonly AppMapScenarioTestStep[]): AppMapScenarioTestStep[] {
@@ -113,6 +129,7 @@ export function testToYaml(test: AppMapScenarioTest, appName: string, testId?: s
       name: test.name,
       ...(testId ? { id: testId } : {}),
       ...(test.startUrl ? { url: test.startUrl } : { app: appName }),
+      ...(test.stubs?.length ? { stubs: structuredClone(test.stubs) } : {}),
       steps,
     },
     { lineWidth: 0 },

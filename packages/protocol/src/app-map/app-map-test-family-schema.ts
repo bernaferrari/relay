@@ -1,4 +1,5 @@
 import * as z from "zod/v4";
+import { recipeNetworkStubsSchema } from "../recipe/recipe-network-stub.js";
 import { testSurfacePredicate } from "./app-map-test-operation-schemas.js";
 import { validationRecipeStep } from "../test/test-binding-schemas.js";
 import { resolvedRouteBinding } from "../test/test-binding-schemas.js";
@@ -397,6 +398,7 @@ export const appMapTestSchema = z
     steps: z.array(appMapScenarioTestStepSchema),
     originApplication: z.string().optional(),
     startUrl: z.string().optional(),
+    stubs: recipeNetworkStubsSchema.optional(),
     family: z
       .object({
         logicalIntentRevision: z.number(),

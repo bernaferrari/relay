@@ -24,6 +24,9 @@ export async function runReusableRecipe(
   if (stack.length >= 12) throw new Error("reusable test nesting is limited to 12 levels");
   const recipe = ctx.recipeGraph?.[recipeId] ?? (await readRecipe(recipeId));
   if (!recipe) throw new Error(`reusable test not found: ${recipeId}`);
+  if (recipe.stubs?.length) {
+    throw new Error("network stubs must be declared on the root test, not inside a reusable flow");
+  }
   const current = ctx.job?.resolvedInputs;
   const parameters = recipe.parameters ?? [];
   const declared = new Set(parameters.map((parameter) => parameter.name));

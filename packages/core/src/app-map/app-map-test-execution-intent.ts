@@ -11,6 +11,7 @@ import type { Recipe } from "../recipe/recipes.js";
 import { validateRecipeParameters, validateRecipeSteps } from "../recipe/recipe-validation.js";
 import { CURRENT_RECORDING_FORMAT_VERSION } from "../authoring/recording-format.js";
 import { parseFrozenRecipeInputReceipt } from "../recipe/frozen-recipe-inputs.js";
+import { parseRecipeNetworkStubs } from "../recipe/recipe-network-stubs.js";
 import {
   appMapRuntimeTargetProfileKey,
   parseAppMapRuntimeTargetProfile,
@@ -90,6 +91,7 @@ export function parseCanonicalAppMapTestRecipe(
       "title",
       "description",
       "variables",
+      "stubs",
       "parameters",
       "source",
       "recordingFormatVersion",
@@ -115,13 +117,18 @@ export function parseCanonicalAppMapTestRecipe(
   ) {
     return undefined;
   }
+  let stubs: Recipe["stubs"];
   try {
     validateRecipeSteps(value.steps);
     validateRecipeParameters(value.parameters);
+    stubs = parseRecipeNetworkStubs(value.stubs, `recipe ${value.id} stubs`);
   } catch {
     return undefined;
   }
-  return structuredClone(value) as Recipe;
+  const parsed = structuredClone(value) as Recipe;
+  if (stubs?.length) parsed.stubs = stubs;
+  else delete parsed.stubs;
+  return parsed;
 }
 
 function referencedFrozenRecipeIds(step: RecipeStep): string[] {
@@ -185,7 +192,7 @@ export function parseCanonicalAppMapTestRecipeGraph(
 function canonicalPlanRecipe(value: unknown, expectedId?: string): boolean {
   if (!isRecord(value)) return false;
   if (
-    !ownKeys(value, ["id", "title", "description", "parameters", "steps"]) ||
+    !ownKeys(value, ["id", "title", "description", "stubs", "parameters", "steps"]) ||
     !string(value.id) ||
     (expectedId !== undefined && value.id !== expectedId) ||
     !string(value.title) ||
@@ -198,6 +205,7 @@ function canonicalPlanRecipe(value: unknown, expectedId?: string): boolean {
   try {
     validateRecipeParameters(value.parameters);
     validateRecipeSteps(value.steps);
+    parseRecipeNetworkStubs(value.stubs, `recipe ${value.id} stubs`);
     return true;
   } catch {
     return false;
@@ -209,6 +217,7 @@ function recipeProjection(recipe: Recipe): AppMapCompiledTest["recipes"][string]
     id: recipe.id,
     title: recipe.title,
     ...(recipe.description ? { description: recipe.description } : {}),
+    ...(recipe.stubs?.length ? { stubs: structuredClone(recipe.stubs) } : {}),
     parameters: structuredClone(recipe.parameters ?? []),
     steps: structuredClone(recipe.steps),
   };

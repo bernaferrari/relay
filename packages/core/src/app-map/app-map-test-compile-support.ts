@@ -18,6 +18,19 @@ export const MAX_COMPILED_STEPS = 4_096;
 /** Bounded automatic survey using the `target.scroll-survey.capture` default. */
 export const DESTINATION_SURVEY_MAX_SCROLLS = 4;
 
+export function assertNetworkStubsCompileOnPlatform(
+  test: AppMapScenarioTest,
+  platform: string | undefined,
+): void {
+  if (!test.stubs?.length || platform === undefined || platform === "browser") return;
+  throw new AppMapTestCompileError(
+    "unsupported-platform",
+    test.id,
+    test.steps[0]?.id ?? test.id,
+    "Network stubs are supported only for browser tests",
+  );
+}
+
 export function destEndCaptureScreenshot(step: AppMapScenarioTestStep): RecipeStep {
   return {
     kind: "screenshot",

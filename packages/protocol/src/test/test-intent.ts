@@ -26,6 +26,7 @@ import type {
 } from "../recipes.js";
 import type { RawAccessibilityTreeEvidence, ScrollSurfaceTestBinding } from "../scroll-surface.js";
 import type { TargetCapability, TargetProfile } from "../target/target-contract.js";
+import type { RecipeNetworkStub } from "../recipe/recipe-network-stub.js";
 
 export const APP_MAP_TEST_INTENT_SCHEMA_VERSION = 1 as const;
 
@@ -292,6 +293,8 @@ export type AppMapScenarioTest = AppMapEntity & {
    * profile compile follows the companion Test on its App Map. */
   nativeRouteCompanions?: AppMapNativeRouteCompanion[];
   capture?: AppMapCapturePolicy;
+  /** Browser-only deterministic network fixtures frozen into the compiled root recipe. */
+  stubs?: RecipeNetworkStub[];
   /** Entry facts / leftover this Test claims. A following Test cannot treat
    * leftover Settings, sidebar, Private Chat, or signed-out as Home. */
   startingState?: AppMapTestStartingState;
@@ -634,6 +637,7 @@ export type AppMapCompiledTest = {
       id: string;
       title: string;
       description?: string;
+      stubs?: RecipeNetworkStub[];
       parameters: Array<{
         name: string;
         label?: string;

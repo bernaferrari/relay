@@ -19,6 +19,7 @@ import {
   type Revisioned,
   type RecipeParameter,
   type RecipeStep,
+  type RecipeNetworkStub,
 } from "@relay/protocol";
 import { currentOperationContext } from "../execution/operation-context.js";
 import { publish } from "../collaboration/events.js";
@@ -68,6 +69,7 @@ import {
   recipeYamlPath,
   validateRecipeVariables,
 } from "./recipe-yaml.js";
+import { parseRecipeNetworkStubs } from "./recipe-network-stubs.js";
 
 export type Recipe = {
   /** slug, unique; custom ones are "custom-<slug>" */
@@ -76,6 +78,8 @@ export type Recipe = {
   description?: string;
   /** Test-scoped static values, frozen into the recipe source for Git review. */
   variables?: Record<string, string>;
+  /** Browser-only network fixtures frozen with this executable test. */
+  stubs?: RecipeNetworkStub[];
   /** Declared inputs when this recipe is used as a reusable flow. */
   parameters?: RecipeParameter[];
   source: "builtin" | "custom";
@@ -185,6 +189,11 @@ export async function freezeRecipeGraph(
         throw new Error(`reusable test not found: ${dependencyId}`);
       }
       if (!existing) graph[dependencyId] = structuredClone(dependency);
+      if (dependency.stubs?.length) {
+        throw new Error(
+          "network stubs must be declared on the root test, not inside a reusable flow",
+        );
+      }
       await visit(dependency, [...path, recipe.id]);
     }
     visiting.delete(recipe.id);
@@ -228,6 +237,7 @@ export type SaveRecipeInput = {
   title: string;
   description?: string;
   variables?: Record<string, string>;
+  stubs?: RecipeNetworkStub[];
   parameters?: RecipeParameter[];
   steps: RecipeStep[];
   quarantined?: boolean;
@@ -259,6 +269,7 @@ async function saveRecipeUnchecked(input: SaveRecipeInput): Promise<Recipe> {
   const steps = validateRecipeSteps(input.steps);
   const variables = validateRecipeVariables(input.variables ?? undefined);
   const parameters = validateRecipeParameters(input.parameters ?? undefined);
+  const stubs = parseRecipeNetworkStubs(input.stubs, "stubs");
   if (typeof input.title !== "string" || input.title.trim().length === 0) {
     throw new Error("title is required");
   }
@@ -289,6 +300,13 @@ async function saveRecipeUnchecked(input: SaveRecipeInput): Promise<Recipe> {
         : {}
       : existing?.parameters
         ? { parameters: existing.parameters }
+        : {}),
+    ...(input.stubs !== undefined
+      ? stubs?.length
+        ? { stubs }
+        : {}
+      : existing?.stubs?.length
+        ? { stubs: structuredClone(existing.stubs) }
         : {}),
     source: "custom",
     recordingFormatVersion:

@@ -29,6 +29,37 @@ Open the test and press **Run**. Relay repeats every step in a fresh browser and
 
 A passing check is not an appearance approval. Open the run's **Screenshots** to mark each screen **Looks correct** or **Report issue**.
 
+## Stub browser network responses
+
+A browser test can declare small static network fixtures beside its steps. Use them for deterministic empty states, failure statuses, and slow responses:
+
+```yaml
+name: Empty cart
+url: https://shop.example/cart
+stubs:
+  - url: "**/api/cart/items"
+    method: GET
+    status: 200
+    json: []
+  - url: "**/api/checkout"
+    method: POST
+    status: 500
+    json:
+      error: payment_unavailable
+  - url: "**/api/recommendations"
+    delayMs: 1200
+    json: []
+steps:
+  - Open the cart
+  - check: The cart is empty
+```
+
+`url` is an absolute URL or a Playwright-style glob beginning with `*`. `method` is optional; without it every method matches. `status` defaults to `200`, `json` is optional static JSON, and `delayMs` waits before the deterministic response. Rules are evaluated in file order and the first matching rule wins. A request that matches no rule continues to the real network unchanged.
+
+Stub values are frozen with the test and compiled execution plan. Changing one changes the run identity, so saved replay/cache state cannot be reused silently. They are installed before the browser's first navigation. Runs record which rules were active, how many times each fired, and the matched request URLs in browser network evidence. Native Android and iOS tests reject network stubs instead of ignoring them. Because one browser session has one network fixture set, combined/multi-test runs reject stubbed tests; run those tests individually.
+
+The format deliberately has no custom response headers, record mode, or passthrough mode. Secrets and `{{variables}}` are not interpolated in stub URLs or bodies; use static fixture data only.
+
 ## Repeat it anywhere
 
 ```bash

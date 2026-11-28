@@ -6,6 +6,10 @@ import {
   browserProofSessionForTarget,
   type BrowserNetworkEntry,
 } from "./browser-target.js";
+import {
+  browserNetworkStubEvidence,
+  type BrowserNetworkStubEvidence,
+} from "./browser-network-stubs.js";
 
 /** Server-only projection of one Playwright proof session. It exposes bounded
  * observations and file-producing operations, never a Page handle, so a
@@ -33,6 +37,7 @@ export type BrowserProofRuntime = Readonly<{
   pageErrorsDropped: number;
   network: ReadonlyArray<BrowserNetworkEntry>;
   networkDropped: number;
+  networkStubs: ReadonlyArray<BrowserNetworkStubEvidence>;
   stopTrace: (path: string) => Promise<void>;
 }>;
 
@@ -83,6 +88,9 @@ export async function browserProofRuntimeForTarget(targetId: string): Promise<Br
     pageErrorsDropped: session.pageErrorsDropped,
     network: [...session.network],
     networkDropped: session.networkDropped,
+    networkStubs: session.networkStubs.map((runtime, index) =>
+      browserNetworkStubEvidence(runtime, index),
+    ),
     stopTrace: async (path) => {
       if (!session.traceStarted)
         throw new Error("Playwright tracing was not started for this proof");

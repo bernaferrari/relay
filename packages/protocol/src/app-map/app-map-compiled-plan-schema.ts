@@ -15,6 +15,7 @@ import {
 } from "../execution/execution-queue.js";
 import { normalizedSemanticNodeSchema, recipeStepSchema } from "../recipe/recipe-step-schema.js";
 import { routeVariantConfigurationQuoteSchema } from "../route-variant-configuration.js";
+import { recipeNetworkStubsSchema } from "../recipe/recipe-network-stub.js";
 import { caseStackSchema, connectionDestinationSchema } from "./app-map-document-schema.js";
 import { executionTargetSchema } from "../execution/execution-operation-output-schemas.js";
 import type { AppMapCombinePreflight } from "./app-map-combine-types.js";
@@ -276,6 +277,7 @@ const compiledTestSchema = z
           id,
           title: z.string(),
           description: z.string().optional(),
+          stubs: recipeNetworkStubsSchema.optional(),
           parameters: z.array(recipeParameterSchema),
           steps: z.array(recipeStepSchema),
         })

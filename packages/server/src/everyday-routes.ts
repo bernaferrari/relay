@@ -193,6 +193,9 @@ export async function handleEverydayRoute(input: RouteInput): Promise<boolean> {
             kind: "scenario",
             intentSchemaVersion: 1,
             ...(parsed.url ? { startUrl: parsed.url } : {}),
+            ...(parsed.stubs?.length
+              ? { stubs: structuredClone(parsed.stubs) }
+              : { stubs: undefined }),
             steps,
             createdAt: current?.createdAt ?? context.at,
             updatedAt: context.at,

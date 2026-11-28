@@ -38,10 +38,12 @@ import { resolveScenarioTestCompileRoute } from "./app-map-test-compile-route.js
 import { appMapTestReturnRepairEndpoints } from "./app-map-test-return-repair.js";
 import { assertionRecipeStep } from "./app-map-test-assertion.js";
 import { compiledGraphPlatformBlocker } from "../recipe/recipe-platform-compile.js";
+import { parseRecipeNetworkStubs } from "../recipe/recipe-network-stubs.js";
 import { AppMapTestCompileError } from "./app-map-test-compile-error.js";
 import { compiledTestClaimedAbsentControl } from "./app-map-unrecorded-claimed-control.js";
 import {
   asRecipe,
+  assertNetworkStubsCompileOnPlatform,
   DESTINATION_SURVEY_MAX_SCROLLS,
   destEndCaptureScreenshot,
   fail,
@@ -71,11 +73,16 @@ export function compileAppMapScenarioTest(
 ): { root: Recipe; graph: Record<string, Recipe>; plan: AppMapCompiledTest } {
   validateAppMap(map);
   assertScenarioTest(authoredTest, `Test ${authoredTest.id}`);
+  assertNetworkStubsCompileOnPlatform(authoredTest, options.runtimeTargetProfile?.platform);
   const resolved = resolveScenarioTestCompileRoute(map, authoredTest, options.runtimeTargetProfile);
   const selectedRouteTargetProfile = resolved.selectedRouteTargetProfile;
   const selectedRouteVariant = resolved.selectedRouteVariant;
   const test = testWithSelectedRouteVariant(resolved.test, selectedRouteVariant);
   assertScenarioTest(test, `Selected Test ${test.id}`);
+  // A route variant can select a native target even when the compile call did
+  // not explicitly pass a runtime profile. Re-check after route resolution so
+  // stubs can never depend on how the native target was discovered.
+  assertNetworkStubsCompileOnPlatform(test, selectedRouteTargetProfile?.platform);
   try {
     throwIfUnsafeStartingState([
       ...assessIntraTestStartingState(map, test),
@@ -825,6 +832,8 @@ export function compileAppMapScenarioTest(
   };
 
   const rootRecipeId = compileSequence(test.steps, "root");
+  const networkStubs = parseRecipeNetworkStubs(test.stubs, `Test ${test.id} stubs`);
+  if (networkStubs?.length) graph[rootRecipeId]!.stubs = networkStubs;
   if (options.entryCheckpointScreenId && !graph[rootRecipeId]?.steps.length) {
     throw new AppMapTestCompileError(
       "missing-reference",

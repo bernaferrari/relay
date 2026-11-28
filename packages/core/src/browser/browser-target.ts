@@ -2,7 +2,11 @@ import { waitForBrowserContent } from "./browser-readiness.js";
 import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { BrowserContext, Page, Request, Video } from "playwright-core";
-import { parseBrowserCaseProfile, type BrowserCaseProfile } from "@relay/protocol";
+import {
+  parseBrowserCaseProfile,
+  type BrowserCaseProfile,
+  type RecipeNetworkStub,
+} from "@relay/protocol";
 import type { Device, SnapshotNode } from "../device/device.js";
 import { createBrowserContextFactory, type BrowserContextPurpose } from "./browser-context.js";
 import {
@@ -15,6 +19,11 @@ import {
   browserSessionStoreKey,
 } from "./browser-execution-identity.js";
 import { bindBrowserLiveSession } from "./browser-live-handles.js";
+import {
+  installBrowserNetworkStubs,
+  sameRecipeNetworkStubs,
+  type BrowserNetworkStubRuntime,
+} from "./browser-network-stubs.js";
 import { browserAccountSchedulingKey } from "./browser-account-lane.js";
 import { createDeviceObservationFacade } from "../device/device-observation-membrane.js";
 import { fillBrowserLocator, locatorFor, performBrowserFind } from "./browser-target-locator.js";
@@ -66,6 +75,7 @@ export type BrowserSession = {
   networkByRequest: WeakMap<Request, BrowserNetworkEntry>;
   networkInclude: "summary" | "headers" | "body" | "all";
   networkPending: Set<Promise<void>>;
+  networkStubs: BrowserNetworkStubRuntime[];
   crashes: Array<{ at: number; source: string; message: string }>;
   pageErrors: Array<{ at: number; source: string; message: string }>;
   pageErrorsDropped: number;
@@ -106,6 +116,7 @@ async function createSession(
     recordVideo?: boolean;
     projectId?: string;
     unsignedLaneId?: string;
+    networkStubs?: RecipeNetworkStub[];
   },
 ): Promise<BrowserSession> {
   const target = await readTarget(targetId);
@@ -174,6 +185,7 @@ async function createSession(
       networkByRequest: new WeakMap(),
       networkInclude: "summary",
       networkPending: new Set(),
+      networkStubs: [],
       crashes: [],
       pageErrors: [],
       pageErrorsDropped: 0,
@@ -184,6 +196,9 @@ async function createSession(
       traceStarted: false,
       ...(options.unsignedLaneId ? { unsignedLaneId: options.unsignedLaneId } : {}),
     };
+    if (options.networkStubs?.length) {
+      session.networkStubs = await installBrowserNetworkStubs(context, options.networkStubs);
+    }
     context.on("page", (next) => attachBrowserEvidence(session, next));
     if (options.mode === "proof") {
       try {
@@ -208,6 +223,16 @@ async function createSession(
 
 export { performBrowserFind } from "./browser-target-locator.js";
 
+function sameNetworkStubs(
+  left: readonly BrowserNetworkStubRuntime[],
+  right: readonly RecipeNetworkStub[] | undefined,
+): boolean {
+  return sameRecipeNetworkStubs(
+    left.map((entry) => entry.stub),
+    right ?? [],
+  );
+}
+
 export async function sessionFor(
   targetId: string,
   options: {
@@ -220,6 +245,7 @@ export async function sessionFor(
     requirePresentationMatch?: boolean;
     unsignedLaneId?: string;
     attachSessionId?: string;
+    networkStubs?: RecipeNetworkStub[];
   } = {},
 ): Promise<BrowserSession> {
   if (options.attachSessionId) {
@@ -270,7 +296,8 @@ export async function sessionFor(
         sessionRecordVideo: session.recordVideo,
         headless: options.headless,
         sessionHeadless: session.headless,
-      })
+      }) &&
+      sameNetworkStubs(session.networkStubs, options.networkStubs)
     ) {
       return session;
     }
@@ -286,6 +313,7 @@ export async function sessionFor(
       : browserSessionProfileMatches(session.profile, requestedProfile);
     if (
       profileMatches &&
+      sameNetworkStubs(session.networkStubs, options.networkStubs) &&
       (options.recordVideo === undefined || session.recordVideo === options.recordVideo) &&
       ((options.reuseMatchingIdentity && !options.requirePresentationMatch) ||
         options.headless === undefined ||
@@ -365,6 +393,7 @@ export type BrowserDeviceOptions = {
    * one the person is watching) instead of opening a separate one. */
   reuseMatchingIdentity?: boolean;
   attachSessionId?: string;
+  networkStubs?: RecipeNetworkStub[];
 };
 
 export async function getBrowserDevice(

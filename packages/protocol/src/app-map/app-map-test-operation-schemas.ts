@@ -1,4 +1,5 @@
 import * as z from "zod/v4";
+import { recipeNetworkStubsSchema } from "../recipe/recipe-network-stub.js";
 import type { AppMapScenarioTestStep } from "../test/test-intent.js";
 import {
   authoringTarget,
@@ -418,6 +419,7 @@ export const graphTest = z
       .regex(/^https?:\/\//iu, "Start URL must begin with http:// or https://")
       .optional(),
     startingState: appMapTestStartingStateSchema.optional(),
+    stubs: recipeNetworkStubsSchema.optional(),
     executionQueue: executionQueueSchema.optional(),
     requirementAction: requirementActionKind.optional(),
     steps: z.array(graphTestStep).max(200),

@@ -442,3 +442,37 @@ test("canonical plans persist dest-wait vs runner-recover iosReadiness", () => {
     undefined,
   );
 });
+
+test("stub body changes alter frozen recipe identity and replay intent digests", () => {
+  const withStubs = (items: unknown[]) => {
+    const current = fixture();
+    const rootId = current.plan.rootRecipeId;
+    const stubs = [
+      {
+        url: "**/api/cart/items",
+        method: "GET" as const,
+        status: 200,
+        json: items,
+      },
+    ];
+    current.recipeGraph[rootId]!.stubs = structuredClone(stubs);
+    current.plan.recipes[rootId]!.stubs = structuredClone(stubs);
+    current.preflight.planDigest = digestAppMapTestExecutionValue(current.plan);
+    current.preflight.executionRisk = compileExecutionRisk({
+      kind: "compiled-test",
+      test: current.plan,
+    });
+    return createAppMapTestExecutionIntent(current);
+  };
+  const empty = withStubs([]);
+  const oneItem = withStubs([{ id: "shirt" }]);
+  assert.notEqual(empty.sourcePlan.rootRecipeDigest, oneItem.sourcePlan.rootRecipeDigest);
+  assert.notEqual(empty.sourcePlan.recipeGraphDigest, oneItem.sourcePlan.recipeGraphDigest);
+  assert.ok(parseAppMapTestExecutionIntent(empty));
+  assert.equal(
+    empty.preflight.executionRisk.reasons.some(
+      (reason) => reason.code === "environment.network-fixture",
+    ),
+    true,
+  );
+});

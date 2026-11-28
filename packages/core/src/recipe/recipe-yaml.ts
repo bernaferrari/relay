@@ -2,6 +2,7 @@ import { readFile, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { isAlias, isMap, isNode, isScalar, isSeq, parseDocument, stringify } from "yaml";
 import { validateRecipeParameters, validateRecipeSteps } from "./recipe-validation.js";
+import { parseRecipeNetworkStubs } from "./recipe-network-stubs.js";
 import { assertStoredValueIsNotASecret } from "./recipe-validation-support.js";
 import type { Recipe, RecipeParameter, RecipeStep } from "./recipes.js";
 import { CURRENT_RECORDING_FORMAT_VERSION } from "../authoring/recording-format.js";
@@ -19,6 +20,7 @@ export type RecipeYamlDocument = {
   name: string;
   description?: string;
   variables?: Record<string, string>;
+  stubs?: Recipe["stubs"];
   parameters?: RecipeParameter[];
   steps: RecipeStep[];
   quarantined?: boolean;
@@ -93,6 +95,7 @@ function documentFromRecipe(recipe: Recipe): RecipeYamlDocument {
     ...(recipe.variables && Object.keys(recipe.variables).length > 0
       ? { variables: sortedStringRecord(recipe.variables) }
       : {}),
+    ...(recipe.stubs?.length ? { stubs: structuredClone(recipe.stubs) } : {}),
     ...(recipe.parameters?.length ? { parameters: recipe.parameters } : {}),
     steps: recipe.steps.map(canonicalStep),
     ...(recipe.quarantined ? { quarantined: true } : {}),
@@ -130,6 +133,7 @@ export function parseRecipeYaml(
     "name",
     "description",
     "variables",
+    "stubs",
     "parameters",
     "steps",
     "quarantined",
@@ -171,6 +175,7 @@ export function parseRecipeYaml(
   }
   const variables = validateRecipeVariables(value.variables);
   const parameters = validateRecipeParameters(value.parameters);
+  const stubs = parseRecipeNetworkStubs(value.stubs, "stubs");
   return {
     id: value.id,
     title: value.name,
@@ -181,6 +186,7 @@ export function parseRecipeYaml(
       : {}),
     ...(variables ? { variables } : {}),
     ...(parameters ? { parameters } : {}),
+    ...(stubs?.length ? { stubs } : {}),
     steps: validateRecipeSteps(value.steps),
     createdAt: metadata.createdAt,
     updatedAt: metadata.updatedAt,

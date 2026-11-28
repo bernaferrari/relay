@@ -7,6 +7,7 @@ import type {
   ExecutionRisk,
   ExecutionRiskLevel,
   RecipeStep,
+  RecipeNetworkStub,
 } from "@relay/protocol";
 import {
   AppMapTestCompileError,
@@ -30,6 +31,7 @@ export const EXECUTION_RISK_CODES = {
   missingRecipe: "execution.missing-recipe",
   audioCapture: "evidence.audio-capture",
   networkBodyCapture: "evidence.network-body-capture",
+  networkFixture: "environment.network-fixture",
   opaqueFlow: "execution.opaque-flow",
   opaqueScript: "execution.opaque-script",
   permissionChange: "interaction.permission-change",
@@ -51,6 +53,7 @@ export type ExecutionRiskCode = (typeof EXECUTION_RISK_CODES)[keyof typeof EXECU
 type FrozenRiskRecipe = {
   id: string;
   steps: readonly RecipeStep[];
+  stubs?: readonly RecipeNetworkStub[];
 };
 
 type FrozenRiskGraph = Readonly<Record<string, FrozenRiskRecipe>>;
@@ -665,6 +668,14 @@ function compileGraphRisk(
       });
       return {};
     }
+    if (recipe.stubs?.length) {
+      accumulator.addRisk({
+        level: "safe",
+        confirmation: "none",
+        code: EXECUTION_RISK_CODES.networkFixture,
+        explanation: `${recipe.stubs.length} declarative network stub${recipe.stubs.length === 1 ? " is" : "s are"} frozen with this Test; unmatched requests pass through unchanged.`,
+      });
+    }
     const nextStack = [...stack, recipeId];
     let recipeBounds: Bounds = { maximumActions: 0, maximumDurationMs: 0 };
     for (const [index, step] of recipe.steps.entries()) {
@@ -733,7 +744,7 @@ export function compileExecutionRisk(source: ExecutionRiskCompilationSource): Ex
   if (source.kind === "scenario-test") {
     try {
       const compiled = compileAppMapScenarioTest(source.appMap, source.test, source.options);
-      return compileGraphRisk(compiled.plan.rootRecipeId, compiled.plan.recipes);
+      return compileGraphRisk(compiled.root.id, compiled.graph);
     } catch (error) {
       return prohibitedRisk(
         EXECUTION_RISK_CODES.scenarioUncompilable,

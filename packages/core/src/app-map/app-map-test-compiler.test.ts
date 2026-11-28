@@ -3933,3 +3933,43 @@ test("canonical magic-link phrase compiles to an inbox open-link step and near m
   assert.equal(compiled.root.steps[1]?.kind, "act");
   assert.equal(compiled.root.steps[1]?.intent, "Open the magic link from the email");
 });
+
+test("plain-English Test stubs freeze into the compiled root recipe and plan", () => {
+  const work = scenario();
+  work.steps = [work.steps[0]!];
+  work.stubs = [
+    {
+      url: "**/api/cart/items",
+      method: "GET",
+      status: 200,
+      json: [],
+    },
+  ];
+
+  const compiled = compileAppMapTest(fixture(), work);
+  assert.deepEqual(compiled.root.stubs, work.stubs);
+  assert.deepEqual(compiled.plan.recipes[compiled.plan.rootRecipeId]?.stubs, work.stubs);
+  assert.deepEqual(compiled.graph[compiled.plan.rootRecipeId]?.stubs, work.stubs);
+});
+
+test("plain-English Test stubs fail closed for a native compile target", () => {
+  const work = scenario();
+  work.steps = [work.steps[0]!];
+  work.stubs = [{ url: "**/api/cart/items", json: [] }];
+
+  assert.throws(
+    () =>
+      compileAppMapTest(fixture(), work, {
+        runtimeTargetProfile: {
+          id: "android",
+          targetId: "pixel",
+          platform: "android",
+          capabilities: ["tap"],
+        },
+      }),
+    (error: unknown) =>
+      error instanceof AppMapTestCompileError &&
+      error.code === "unsupported-platform" &&
+      /Network stubs are supported only for browser tests/u.test(error.message),
+  );
+});

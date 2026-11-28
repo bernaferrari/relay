@@ -9,6 +9,7 @@
  */
 import {
   executionTargetRefKey,
+  recipeNetworkStubSummary,
   type ExecutionTargetRef,
   type TargetDefinition,
 } from "@relay/protocol";
@@ -113,6 +114,23 @@ function requireProviderExecutionPlan(
     throw new Error("Provider execution plan does not match the job's frozen execution target");
   }
   return plan;
+}
+
+/** Freeze the declarative browser network environment into ordinary run evidence. */
+export function pushBrowserNetworkStubArtifact(job: TestJob): void {
+  const stubs = job.recipeSnapshot?.stubs ?? [];
+  if (!stubs.length) return;
+  if (job.artifacts.some((artifact) => artifact.kind === "browser-network-stubs")) return;
+  job.artifacts.push({
+    kind: "browser-network-stubs",
+    capturedAt: now(),
+    data: {
+      schemaVersion: 1,
+      precedence: "first-match-wins",
+      passthrough: "unmatched-requests-continue",
+      stubs: stubs.map((stub, index) => recipeNetworkStubSummary(stub, index)),
+    },
+  });
 }
 
 /** Reject an unsupported provider before scheduler staging, durable assignment
@@ -227,7 +245,14 @@ export async function acquirePreparedSessionDevice(
   pushLog: (line: string) => void,
   options?: { requirePhysicalIosSemantics?: boolean },
 ): Promise<Device> {
-  if (target.providerDevice) return target.providerDevice;
+  const networkStubs = job.recipeSnapshot?.stubs ?? [];
+  if (networkStubs.length && job.targetKind !== "browser") {
+    throw new Error("Network stubs are supported only for browser tests");
+  }
+  if (target.providerDevice) {
+    if (networkStubs.length) throw new Error("Network stubs require a local browser proof target");
+    return target.providerDevice;
+  }
   if (job.targetKind === "browser" && target.browserTarget) {
     if (!job.browserCaseProfile) {
       throw new Error("Browser proof is missing its frozen browser case profile");
@@ -241,6 +266,7 @@ export async function acquirePreparedSessionDevice(
         .join("; ");
       throw new Error(`environment preflight failed: ${failures}`);
     }
+    pushBrowserNetworkStubArtifact(job);
     // A scheduled proof owns a fresh, non-persistent context. The persistent
     // authoring profile remains available only through the explicit authoring
     // path (openBrowserTarget/getBrowserDevice({ mode: "authoring" })).
@@ -248,6 +274,7 @@ export async function acquirePreparedSessionDevice(
       mode: "proof",
       headless: true,
       profile: job.browserCaseProfile,
+      ...(networkStubs.length ? { networkStubs } : {}),
       projectId: job.projectId ?? "default",
       ...(job.unsignedLaneId ? { unsignedLaneId: job.unsignedLaneId } : {}),
       // Browser proof contexts are acquired before generic collectors start.

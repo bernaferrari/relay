@@ -5,6 +5,7 @@ export {
 export type { DestinationRepairProposalsArtifactData } from "./core-operation-output-schemas.js";
 export * from "./recipes.js";
 export * from "./recipe/recipe-platform-support.js";
+export * from "./recipe/recipe-network-stub.js";
 export * from "./unrecorded/unrecorded-claimed-control.js";
 export * from "./test/test-rememberable-reply.js";
 export * from "./operations.js";
