@@ -592,16 +592,21 @@ export async function handleAppMapRunRoute(input: AppMapRunRouteContext): Promis
       : undefined;
     // Effects-aware overlap. Unsigned independent tests fan out as readers.
     // Runtime sign-in tests instead carry their project-scoped logical account
-    // keys: distinct local accounts may overlap, the same account serializes,
-    // and ambient/unknown identity fails closed. Restrictive declarations and
-    // Lane/fixture-bound work keep the legacy serialization.
-    const unsignedTestSharing = effectiveSharingPolicy(collectTestEffects(map, test));
+    // keys: distinct local accounts may overlap, while same-account overlap is
+    // allowed only by a proof-carrying sharing classification. The
+    // `collectTestEffects` result below is a mix of author declarations,
+    // narrow dest-end inference, and the safe default for absent leftover; it
+    // is not compiled-effect proof, so no proof token is passed here.
+    // Restrictive declarations and Lane/fixture-bound work keep the legacy
+    // serialization.
+    const testEffects = collectTestEffects(map, test);
     const overlapAdmission = browserTestRunOverlapAdmission({
       targetKind: executionTarget.kind,
       ...(body.laneId ? { laneId: body.laneId } : {}),
       ...(fixtureReference ? { authenticationFixtureId: fixtureReference } : {}),
       signIns: signInAdmission,
-      sharing: unsignedTestSharing,
+      sharing: effectiveSharingPolicy(testEffects),
+      ...(testEffects.accountIsolation ? { accountIsolation: testEffects.accountIsolation } : {}),
     });
     const browserIsolation = overlapAdmission.browserIsolation;
     const browserAccountOverlap = overlapAdmission.browserAccountOverlap;

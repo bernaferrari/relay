@@ -9,6 +9,7 @@ import type {
   RunOutcome,
   RunReview,
   TargetProfile,
+  RoutineAccountIsolation,
   SourceRevision,
 } from "@relay/protocol";
 import type { DevicePlatform } from "../device/device.js";
@@ -30,10 +31,16 @@ export type JobErrorCode =
 
 /** Non-secret runtime sign-in overlap admission. `accountKeys` are logical
  * project-scoped saved sign-in keys, never credentials. The frozen recipe
- * graph must declare exactly the same key set before the scheduler trusts it. */
+ * graph must declare exactly the same key set before the scheduler trusts it.
+ * `sharing` is the effective admission policy, not a raw author declaration:
+ * `safe-shared-read` is proof-carrying, while declared/defaulted safe
+ * classifications must be downgraded before they reach a job. */
 export type BrowserAccountOverlap = {
   accountKeys: readonly string[];
   sharing: "safe-shared-read" | "isolated-account" | "isolated-lane";
+  /** Isolation backing for isolated-lane placement. Absence means the
+   * conservative default, browser-lane-only. */
+  accountIsolation?: RoutineAccountIsolation;
 };
 
 export type TestJob = {
@@ -186,7 +193,9 @@ export type EnqueueJobInput = {
    * batched work, which keep their existing serialization. */
   browserIsolation?: "independent";
   /** Effects-and-sign-in-aware account overlap admission. Core revalidates
-   * the key set against the frozen graph before using it. */
+   * the key set against the frozen graph before using it. The sharing value
+   * must already be proof-carrying or conservatively downgraded by admission;
+   * core can validate identity shape but cannot prove application effects. */
   browserAccountOverlap?: BrowserAccountOverlap;
   /** Remembered fixture health frozen with the job for capture-review labels. */
   authenticationHealth?: BrowserAuthenticationHealth;

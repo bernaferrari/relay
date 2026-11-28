@@ -6,7 +6,7 @@ import { scheduledSessionJob } from "./session-batch-admission.js";
 import { jobSchedulingTargetId } from "../browser/browser-account-lane.js";
 import { executionTargetRefForJob } from "../target/target-driver.js";
 import { TargetWorkerScheduler } from "../target/target-worker.js";
-import type { EnqueueJobInput, TestJob } from "./session-contract.js";
+import type { BrowserAccountOverlap, EnqueueJobInput, TestJob } from "./session-contract.js";
 
 function deferred() {
   let resolve!: () => void;
@@ -254,22 +254,28 @@ function signInGraph(...accountKeys: string[]) {
 function accountBrowserInput(
   accountKey: string,
   input: Partial<EnqueueJobInput> = {},
+  sharing: BrowserAccountOverlap["sharing"] = "safe-shared-read",
+  accountIsolation?: BrowserAccountOverlap["accountIsolation"],
 ): EnqueueJobInput {
   const recipeGraph = signInGraph(accountKey);
   return browserInput({
     projectId: "project",
     recipeGraph,
-    browserAccountOverlap: { accountKeys: [accountKey], sharing: "safe-shared-read" },
+    browserAccountOverlap: {
+      accountKeys: [accountKey],
+      sharing,
+      ...(accountIsolation ? { accountIsolation } : {}),
+    },
     ...input,
   });
 }
 
-test("runtime sign-in accounts receive stable account lanes plus fresh session lanes", () => {
-  const admin = makeJob(accountBrowserInput("admin"));
-  const member = makeJob(accountBrowserInput("member"));
+test("isolated runtime sign-in accounts receive stable account lanes plus fresh session lanes", () => {
+  const admin = makeJob(accountBrowserInput("admin", {}, "isolated-account"));
+  const member = makeJob(accountBrowserInput("member", {}, "isolated-account"));
   assert.deepEqual(admin.browserAccountOverlap, {
     accountKeys: ["admin"],
-    sharing: "safe-shared-read",
+    sharing: "isolated-account",
   });
   assert.match(admin.unsignedLaneId!, /^unsigned-run:/u);
   assert.equal(admin.browserIsolation, undefined, "signed-in work is not an unsigned reader");
@@ -285,13 +291,50 @@ test("runtime sign-in accounts receive stable account lanes plus fresh session l
   );
 });
 
+test("proof-safe runtime sign-in accounts use fresh per-run scheduler lanes", () => {
+  const first = makeJob(accountBrowserInput("admin"));
+  const second = makeJob(accountBrowserInput("admin"));
+  const isolatedLaneServer = makeJob(
+    accountBrowserInput("admin", {}, "isolated-lane", "server-account"),
+  );
+  const isolatedLaneBrowser = makeJob(
+    accountBrowserInput("admin", {}, "isolated-lane", "browser-lane-only"),
+  );
+
+  const firstTarget = scheduledSessionJob({ job: first, run: async () => {} }).targetId;
+  const secondTarget = scheduledSessionJob({ job: second, run: async () => {} }).targetId;
+  assert.equal(firstTarget, `shop-web#signed-out:${first.unsignedLaneId}`);
+  assert.equal(secondTarget, `shop-web#signed-out:${second.unsignedLaneId}`);
+  assert.notEqual(firstTarget, secondTarget);
+  assert.equal(
+    scheduledSessionJob({ job: isolatedLaneServer, run: async () => {} }).targetId,
+    `shop-web#signed-out:${isolatedLaneServer.unsignedLaneId}`,
+    "server-account lane isolation may use distinct lanes for one account",
+  );
+  assert.match(
+    scheduledSessionJob({ job: isolatedLaneBrowser, run: async () => {} }).targetId,
+    /^shop-web#signed-out:account:/u,
+    "browser-only lane isolation still cannot separate one server-side account",
+  );
+});
+
 test("different sign-in accounts fan out while one account stays serialized in the scheduler", async () => {
   const firstAdmin = makeJob(
-    accountBrowserInput("admin", { title: "first admin", hostWorkerCapacity: 2 }),
+    accountBrowserInput(
+      "admin",
+      { title: "first admin", hostWorkerCapacity: 2 },
+      "isolated-account",
+    ),
   );
-  const member = makeJob(accountBrowserInput("member", { title: "member", hostWorkerCapacity: 2 }));
+  const member = makeJob(
+    accountBrowserInput("member", { title: "member", hostWorkerCapacity: 2 }, "isolated-account"),
+  );
   const secondAdmin = makeJob(
-    accountBrowserInput("admin", { title: "second admin", hostWorkerCapacity: 2 }),
+    accountBrowserInput(
+      "admin",
+      { title: "second admin", hostWorkerCapacity: 2 },
+      "isolated-account",
+    ),
   );
   const jobs = [firstAdmin, member, secondAdmin];
   assert.equal(
@@ -321,6 +364,35 @@ test("different sign-in accounts fan out while one account stays serialized in t
   assert.equal(started.includes("second admin"), true);
   gates[1]!.resolve();
   gates[2]!.resolve();
+});
+
+test("proof-safe same-account sign-in jobs fan out instead of sharing a scheduler lane", async () => {
+  const jobs = [
+    makeJob(accountBrowserInput("admin", { title: "first safe admin" })),
+    makeJob(accountBrowserInput("admin", { title: "second safe admin" })),
+  ];
+  assert.notEqual(
+    scheduledSessionJob({ job: jobs[0]!, run: async () => {} }).targetId,
+    scheduledSessionJob({ job: jobs[1]!, run: async () => {} }).targetId,
+  );
+
+  const scheduler = new TargetWorkerScheduler();
+  const gates = [deferred(), deferred()];
+  const started: string[] = [];
+  for (const [index, job] of jobs.entries()) {
+    scheduler.enqueue(
+      scheduledSessionJob({
+        job,
+        run: async () => {
+          started.push(job.title);
+          await gates[index]!.promise;
+        },
+      }),
+    );
+  }
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(started.sort(), ["first safe admin", "second safe admin"]);
+  for (const gate of gates) gate.resolve();
 });
 
 test("unknown or mismatched sign-in identity keeps the legacy exclusive lane", () => {
@@ -359,7 +431,7 @@ test("batched and Lane-bound sign-in work never earns account overlap", () => {
 });
 
 test("a retry of an account-overlap run earns a fresh session lane and keeps its account", () => {
-  const parent = makeJob(accountBrowserInput("member"));
+  const parent = makeJob(accountBrowserInput("member", {}, "isolated-account"));
   const retry = createSessionJob(browserInput({ retryOf: parent.id }), {
     findJob: () => parent,
     toTransport: (job) => job,

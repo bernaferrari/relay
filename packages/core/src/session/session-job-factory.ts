@@ -429,9 +429,11 @@ export function createSessionJob(
     : undefined;
   // A per-run `unsigned-run:` identity is single-use: a retry is a new run
   // and earns its own isolated proof-session lane rather than inheriting the
-  // parent's. Runtime sign-ins additionally receive a stable account-set
-  // scheduler lane below; the two lanes answer different questions (session
-  // freshness versus account serialization).
+  // parent's. Runtime sign-ins whose sharing matrix requires account
+  // serialization additionally receive a stable account-set scheduler lane
+  // below; proof-safe same-account work instead schedules on the fresh
+  // per-run lane. The lane kinds answer different questions (session freshness
+  // versus required account serialization).
   const rawUnsignedLaneId = input.unsignedLaneId ?? parent?.unsignedLaneId;
   const inheritedUnsignedLaneId = rawUnsignedLaneId?.startsWith("unsigned-run:")
     ? undefined

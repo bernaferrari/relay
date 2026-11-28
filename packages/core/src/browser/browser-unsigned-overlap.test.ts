@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ensureControl, requestCancel, clearControl } from "../execution/control.js";
+import type { RoutineAccountIsolation } from "@relay/protocol";
 import {
   acquireUnsignedBrowserOverlap,
   resetUnsignedBrowserOverlapForTests,
   unsignedBrowserOverlapAdmissionForJob,
   unsignedBrowserOverlapSnapshot,
+  type BrowserAccountOverlapSharing,
 } from "./browser-unsigned-overlap.js";
 
 test("shared holders overlap while an exclusive holder waits for them to drain", async () => {
@@ -207,6 +209,8 @@ function accountJob(input: {
   targetId?: string;
   accountKeys?: string[];
   sharing?: "safe-shared-read" | "isolated-account" | "isolated-lane";
+  accountIsolation?: RoutineAccountIsolation;
+  unsignedLaneId?: string;
   projectId?: string;
   batchId?: string;
 }) {
@@ -218,34 +222,90 @@ function accountJob(input: {
     browserAccountOverlap: {
       accountKeys,
       sharing: input.sharing ?? "safe-shared-read",
+      ...(input.accountIsolation ? { accountIsolation: input.accountIsolation } : {}),
     },
     recipeGraph: signInGraph(...accountKeys),
+    ...(input.unsignedLaneId ? { unsignedLaneId: input.unsignedLaneId } : {}),
     ...(input.batchId ? { batchId: input.batchId } : {}),
   } as const;
 }
 
-test("different runtime sign-in accounts overlap while the same account serializes", async () => {
+type MatrixPlacement = {
+  accountKeys: readonly string[];
+  sharing: BrowserAccountOverlapSharing;
+  accountIsolation?: RoutineAccountIsolation;
+  laneId?: string;
+};
+
+async function accountPairOverlaps(
+  left: MatrixPlacement,
+  right: MatrixPlacement,
+): Promise<boolean> {
+  resetUnsignedBrowserOverlapForTests();
+  const targetId = "web-sharing-matrix";
+  const acquire = (placement: MatrixPlacement) =>
+    acquireUnsignedBrowserOverlap({
+      targetId,
+      mode: "account",
+      accountKeys: placement.accountKeys,
+      accountSharing: placement.sharing,
+      ...(placement.accountIsolation ? { accountIsolation: placement.accountIsolation } : {}),
+      ...(placement.laneId ? { laneId: placement.laneId } : {}),
+    });
+  const releaseLeft = await acquire(left);
+  let rightGranted = false;
+  const pendingRight = acquire(right).then((release) => {
+    rightGranted = true;
+    return release;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  if (rightGranted) {
+    (await pendingRight)();
+    releaseLeft();
+    return true;
+  }
+  releaseLeft();
+  (await pendingRight)();
+  return false;
+}
+
+test("proven safe-shared-read account holders overlap even on the same account", async () => {
   resetUnsignedBrowserOverlapForTests();
   const first = await acquireUnsignedBrowserOverlap({
     targetId: "web-account-gate",
     mode: "account",
     accountKeys: ['["project","admin"]'],
     accountSharing: "safe-shared-read",
+    laneId: "unsigned-run:first",
   });
-  const different = await acquireUnsignedBrowserOverlap({
-    targetId: "web-account-gate",
-    mode: "account",
-    accountKeys: ['["project","member"]'],
-    accountSharing: "safe-shared-read",
-  });
-  assert.equal(unsignedBrowserOverlapSnapshot("web-account-gate").readers, 2);
-
-  let sameGranted = false;
-  const same = acquireUnsignedBrowserOverlap({
+  const same = await acquireUnsignedBrowserOverlap({
     targetId: "web-account-gate",
     mode: "account",
     accountKeys: ['["project","admin"]'],
     accountSharing: "safe-shared-read",
+    laneId: "unsigned-run:second",
+  });
+  assert.equal(unsignedBrowserOverlapSnapshot("web-account-gate").readers, 2);
+  first();
+  same();
+});
+
+test("same-account isolated-account holders still serialize", async () => {
+  resetUnsignedBrowserOverlapForTests();
+  const first = await acquireUnsignedBrowserOverlap({
+    targetId: "web-account-isolated",
+    mode: "account",
+    accountKeys: ['["project","admin"]'],
+    accountSharing: "isolated-account",
+    laneId: "unsigned-run:first",
+  });
+  let sameGranted = false;
+  const same = acquireUnsignedBrowserOverlap({
+    targetId: "web-account-isolated",
+    mode: "account",
+    accountKeys: ['["project","admin"]'],
+    accountSharing: "isolated-account",
+    laneId: "unsigned-run:second",
   }).then((release) => {
     sameGranted = true;
     return release;
@@ -256,7 +316,108 @@ test("different runtime sign-in accounts overlap while the same account serializ
   const releaseSame = await same;
   assert.equal(sameGranted, true);
   releaseSame();
-  different();
+});
+
+test("the mutatingWorkMayShare matrix is enforced pairwise through the gate", async () => {
+  const admin = ['["project","admin"]'] as const;
+  const member = ['["project","member"]'] as const;
+  const placement = (
+    accountKeys: readonly string[],
+    sharing: BrowserAccountOverlapSharing,
+    laneId: string | undefined,
+    accountIsolation?: RoutineAccountIsolation,
+  ): MatrixPlacement => ({
+    accountKeys,
+    sharing,
+    ...(laneId ? { laneId } : {}),
+    ...(accountIsolation ? { accountIsolation } : {}),
+  });
+  const cases: Array<{
+    name: string;
+    left: MatrixPlacement;
+    right: MatrixPlacement;
+    expected: boolean;
+  }> = [
+    {
+      name: "safe-shared-read allows the same account on the same lane",
+      left: placement(admin, "safe-shared-read", "lane-a"),
+      right: placement(admin, "safe-shared-read", "lane-a"),
+      expected: true,
+    },
+    {
+      name: "safe-shared-read allows the same account without lane facts",
+      left: placement(admin, "safe-shared-read", undefined),
+      right: placement(admin, "safe-shared-read", undefined),
+      expected: true,
+    },
+    {
+      name: "isolated-account allows distinct accounts even on one lane",
+      left: placement(admin, "isolated-account", "lane-a"),
+      right: placement(member, "isolated-account", "lane-a"),
+      expected: true,
+    },
+    {
+      name: "isolated-account rejects the same account across lanes",
+      left: placement(admin, "isolated-account", "lane-a"),
+      right: placement(admin, "isolated-account", "lane-b"),
+      expected: false,
+    },
+    {
+      name: "browser-lane isolated-lane allows distinct accounts on distinct lanes",
+      left: placement(admin, "isolated-lane", "lane-a", "browser-lane-only"),
+      right: placement(member, "isolated-lane", "lane-b", "browser-lane-only"),
+      expected: true,
+    },
+    {
+      name: "browser-lane isolated-lane rejects distinct accounts on one lane",
+      left: placement(admin, "isolated-lane", "lane-a", "browser-lane-only"),
+      right: placement(member, "isolated-lane", "lane-a", "browser-lane-only"),
+      expected: false,
+    },
+    {
+      name: "browser-lane isolated-lane rejects the same account across lanes",
+      left: placement(admin, "isolated-lane", "lane-a", "browser-lane-only"),
+      right: placement(admin, "isolated-lane", "lane-b", "browser-lane-only"),
+      expected: false,
+    },
+    {
+      name: "browser-lane isolated-lane rejects distinct accounts when lane facts are missing",
+      left: placement(admin, "isolated-lane", undefined, "browser-lane-only"),
+      right: placement(member, "isolated-lane", "lane-b", "browser-lane-only"),
+      expected: false,
+    },
+    {
+      name: "server-account isolated-lane allows distinct accounts on one lane",
+      left: placement(admin, "isolated-lane", "lane-a", "server-account"),
+      right: placement(member, "isolated-lane", "lane-a", "server-account"),
+      expected: true,
+    },
+    {
+      name: "server-account isolated-lane allows one account across distinct lanes",
+      left: placement(admin, "isolated-lane", "lane-a", "server-account"),
+      right: placement(admin, "isolated-lane", "lane-b", "server-account"),
+      expected: true,
+    },
+    {
+      name: "server-account isolated-lane rejects one account on one lane",
+      left: placement(admin, "isolated-lane", "lane-a", "server-account"),
+      right: placement(admin, "isolated-lane", "lane-a", "server-account"),
+      expected: false,
+    },
+    {
+      name: "isolated-lane rejects same-account overlap when lane facts are missing",
+      left: placement(admin, "isolated-lane", undefined, "server-account"),
+      right: placement(admin, "isolated-lane", undefined, "server-account"),
+      expected: false,
+    },
+  ];
+  for (const testCase of cases) {
+    assert.equal(
+      await accountPairOverlaps(testCase.left, testCase.right),
+      testCase.expected,
+      testCase.name,
+    );
+  }
 });
 
 test("multi-account runs serialize when their account sets intersect", async () => {
@@ -281,6 +442,25 @@ test("multi-account runs serialize when their account sets intersect", async () 
   assert.equal(overlappingGranted, false);
   first();
   (await overlapping)();
+});
+
+test("multi-account isolated holders overlap when every account is distinct", async () => {
+  resetUnsignedBrowserOverlapForTests();
+  const first = await acquireUnsignedBrowserOverlap({
+    targetId: "web-multi-account-disjoint",
+    mode: "account",
+    accountKeys: ['["project","admin"]', '["project","member"]'],
+    accountSharing: "isolated-account",
+  });
+  const second = await acquireUnsignedBrowserOverlap({
+    targetId: "web-multi-account-disjoint",
+    mode: "account",
+    accountKeys: ['["project","owner"]', '["project","viewer"]'],
+    accountSharing: "isolated-account",
+  });
+  assert.equal(unsignedBrowserOverlapSnapshot("web-multi-account-disjoint").readers, 2);
+  first();
+  second();
 });
 
 test("safe account lanes overlap unsigned readers but isolated account lanes do not", async () => {
@@ -312,6 +492,75 @@ test("safe account lanes overlap unsigned readers but isolated account lanes do 
   unsigned();
   safeAccount();
   (await isolated)();
+});
+
+test("a restrictive account policy is not weakened by a safe peer", async () => {
+  resetUnsignedBrowserOverlapForTests();
+  const safe = await acquireUnsignedBrowserOverlap({
+    targetId: "web-mixed-policy",
+    mode: "account",
+    accountKeys: ['["project","member"]'],
+    accountSharing: "safe-shared-read",
+    laneId: "unsigned-run:safe",
+  });
+  let restrictiveGranted = false;
+  const restrictive = acquireUnsignedBrowserOverlap({
+    targetId: "web-mixed-policy",
+    mode: "account",
+    accountKeys: ['["project","member"]'],
+    accountSharing: "isolated-account",
+    laneId: "unsigned-run:restrictive",
+  }).then((release) => {
+    restrictiveGranted = true;
+    return release;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(
+    restrictiveGranted,
+    false,
+    "safe-shared-read is directional proof only; the isolated peer still fails closed",
+  );
+  safe();
+  (await restrictive)();
+});
+
+test("isolated-lane accounts overlap unsigned readers only when distinct lanes are proven", async () => {
+  resetUnsignedBrowserOverlapForTests();
+  const unsigned = await acquireUnsignedBrowserOverlap({
+    targetId: "web-lane-unsigned",
+    mode: "shared",
+    laneId: "unsigned-run:unsigned",
+  });
+  const distinctLane = await acquireUnsignedBrowserOverlap({
+    targetId: "web-lane-unsigned",
+    mode: "account",
+    accountKeys: ['["project","member"]'],
+    accountSharing: "isolated-lane",
+    accountIsolation: "browser-lane-only",
+    laneId: "unsigned-run:member",
+  });
+  unsigned();
+  distinctLane();
+
+  const unsignedWithoutLane = await acquireUnsignedBrowserOverlap({
+    targetId: "web-lane-unsigned",
+    mode: "shared",
+  });
+  let accountGranted = false;
+  const accountWithoutLaneProof = acquireUnsignedBrowserOverlap({
+    targetId: "web-lane-unsigned",
+    mode: "account",
+    accountKeys: ['["project","member"]'],
+    accountSharing: "isolated-lane",
+    accountIsolation: "browser-lane-only",
+  }).then((release) => {
+    accountGranted = true;
+    return release;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(accountGranted, false, "missing lane identity cannot prove isolated-lane placement");
+  unsignedWithoutLane();
+  (await accountWithoutLaneProof)();
 });
 
 test("account lanes preserve FIFO fairness with exclusive work and unsigned readers", async () => {
@@ -346,11 +595,30 @@ test("account lanes preserve FIFO fairness with exclusive work and unsigned read
 });
 
 test("validated sign-in jobs derive account admission; unknown identity stays exclusive", () => {
-  const admission = unsignedBrowserOverlapAdmissionForJob(accountJob({ projectId: "project" }));
+  const admission = unsignedBrowserOverlapAdmissionForJob(
+    accountJob({
+      projectId: "project",
+      sharing: "isolated-lane",
+      accountIsolation: "server-account",
+      unsignedLaneId: "unsigned-run:admission",
+    }),
+  );
   assert.equal(admission?.mode, "account");
   assert.deepEqual(admission?.accountKeys, ['["project","member"]']);
-  assert.equal(admission?.accountSharing, "safe-shared-read");
+  assert.equal(admission?.accountSharing, "isolated-lane");
+  assert.equal(admission?.accountIsolation, "server-account");
+  assert.equal(admission?.laneId, "unsigned-run:admission");
 
+  assert.equal(
+    unsignedBrowserOverlapAdmissionForJob(
+      accountJob({
+        projectId: "project",
+        accountIsolation: "invented-isolation" as RoutineAccountIsolation,
+      }),
+    )?.mode,
+    "exclusive",
+    "unknown isolation cannot use an account lane",
+  );
   assert.equal(
     unsignedBrowserOverlapAdmissionForJob(accountJob({}))?.mode,
     "exclusive",

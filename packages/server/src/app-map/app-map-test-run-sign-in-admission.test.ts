@@ -409,7 +409,7 @@ test("a local saved sign-in reaches enqueue as non-secret account overlap admiss
       const enqueueInput = control.enqueueInputs[0] as Record<string, unknown>;
       assert.deepEqual(enqueueInput.browserAccountOverlap, {
         accountKeys: [key],
-        sharing: "safe-shared-read",
+        sharing: "isolated-account",
       });
       assert.equal(enqueueInput.browserIsolation, undefined);
       const serialized = JSON.stringify(enqueueInput);

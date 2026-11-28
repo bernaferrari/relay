@@ -4,7 +4,7 @@
  * Browser proof runs share no Playwright state: each Run owns a fresh
  * ephemeral context. The shared surfaces left are the application backend
  * behind one managed target and, for a run that executes a saved sign-in, the
- * server-side account it signs into. The declared-effects model is the only
+ * server-side account it signs into. The protocol sharing matrix is the only
  * honest signal about the backend; the frozen recipe graph is the only honest
  * scheduling-time signal about saved sign-in use.
  *
@@ -14,11 +14,13 @@
  * rather than only a scheduler identity. This module is a small FIFO-fair
  * gate per managed browser target:
  *
- * - `shared` holders overlap each other (independent unsigned tests).
- * - `account` holders overlap other account holders whose account sets are
- *   disjoint. A safe-shared-read account may also overlap unsigned readers;
- *   an isolated account may not, because an unsigned/unknown placement is not
- *   proof of a distinct server-side account.
+ * - `shared` holders overlap each other (the existing unsigned independent
+ *   reader admission; signed-in accounts never join that group).
+ * - `account` holders follow `mutatingWorkMayShare` pairwise in both
+ *   directions. Proven safe-shared-read work may overlap even on one account;
+ *   isolated-account work requires disjoint accounts; isolated-lane work also
+ *   evaluates the browser-lane-only/server-account isolation distinction.
+ *   Missing account or lane facts fail closed rather than being invented.
  * - `exclusive` holders overlap nothing (fail-closed tests, ambient or
  *   unknown sign-in identity, unclassified legacy enqueue paths, batched
  *   Combine/scheduler cells).
@@ -30,18 +32,31 @@
  * ahead of the head, and active holders are finite-duration runs. Gate
  * waiters always already hold their scheduler lane and host slot, and no job
  * ever waits on a scheduler lane while holding the gate, so the acquisition
- * order cannot deadlock. The scheduler additionally gives one runtime sign-in
- * account set one target lane, so ordinary same-account work usually serializes
- * before it consumes a host slot; this gate remains the authoritative atomic
- * multi-account/exclusive boundary.
+ * order cannot deadlock. The scheduler additionally keeps one runtime sign-in
+ * account set on one target lane when its sharing policy requires same-account
+ * serialization, avoiding host-slot consumption for the common case. Policies
+ * that permit same-account overlap use fresh per-run scheduler lanes instead;
+ * this gate remains the authoritative atomic multi-account/exclusive boundary.
  */
+import {
+  mutatingWorkMayShare,
+  type RoutineAccountIsolation,
+  type RoutineEffects,
+  type StartingStateShareContext,
+} from "@relay/protocol";
 import { raceCancel } from "../execution/control.js";
 import { savedSignInKeysForRecipeGraph } from "../sign-in/sign-in-admission.js";
 import type { Recipe } from "../recipe/recipes.js";
 
 export type UnsignedBrowserOverlapMode = "shared" | "exclusive" | "account";
 
-/** Runtime-sharing declaration admitted for per-account overlap. */
+/**
+ * Effective runtime-sharing admission for per-account overlap. This is not the
+ * raw author declaration: `safe-shared-read` may reach the gate only when the
+ * admitting caller has effect-analysis proof for that classification. Callers
+ * with a declared or defaulted safe classification must downgrade it to
+ * `isolated-account` before enqueueing.
+ */
 export type BrowserAccountOverlapSharing =
   | "safe-shared-read"
   | "isolated-account"
@@ -55,9 +70,12 @@ export type UnsignedBrowserOverlapSnapshot = {
 };
 
 type Waiter = {
+  placementId: string;
   mode: UnsignedBrowserOverlapMode;
   accountKeys: readonly string[];
   accountSharing?: BrowserAccountOverlapSharing;
+  accountIsolation?: RoutineAccountIsolation;
+  laneId?: string;
   granted: boolean;
   released: boolean;
   grant: (release: () => void) => void;
@@ -69,6 +87,7 @@ type TargetGate = {
 };
 
 const gates = new Map<string, TargetGate>();
+let nextPlacementId = 0;
 
 function gateFor(targetId: string): TargetGate {
   let gate = gates.get(targetId);
@@ -85,24 +104,45 @@ function sweep(targetId: string, gate: TargetGate): void {
   }
 }
 
-function accountSetsDisjoint(left: readonly string[], right: readonly string[]): boolean {
-  const keys = new Set(left);
-  return right.every((key) => !keys.has(key));
+function overlapEffects(holder: Waiter): RoutineEffects {
+  if (holder.mode === "shared") return { sharing: "safe-shared-read" };
+  if (holder.mode === "exclusive") return { sharing: "fail-closed" };
+  return {
+    sharing: holder.accountSharing!,
+    ...(holder.accountIsolation ? { accountIsolation: holder.accountIsolation } : {}),
+  };
 }
 
-/** Pairwise compatibility for active holders. Account-safe work may meet the
- * unsigned reader group; isolated-account work may meet only a provably
- * disjoint account group. Same-account intersection always fails closed,
- * even when the declared test effects are read-only, because concurrent
- * product sessions are not safe browser-state isolation. */
+function shareContext(holder: Waiter, accountId: string | undefined): StartingStateShareContext {
+  return {
+    testId: holder.placementId,
+    ...(accountId ? { accountId } : {}),
+    ...(holder.laneId ? { laneId: holder.laneId } : {}),
+  };
+}
+
+/**
+ * Evaluate one direction of the protocol sharing matrix. Account holders can
+ * carry a set of accounts while the protocol context names one placement at a
+ * time: an intersection selects the shared account (the dangerous case), and
+ * disjoint sets can use their first keys because every pair is distinct.
+ */
+function holderMayShare(actor: Waiter, other: Waiter): boolean {
+  const intersectingAccount = actor.accountKeys.find((key) => other.accountKeys.includes(key));
+  return mutatingWorkMayShare(
+    overlapEffects(actor),
+    shareContext(actor, intersectingAccount ?? actor.accountKeys[0]),
+    shareContext(other, intersectingAccount ?? other.accountKeys[0]),
+  );
+}
+
+/** Pairwise compatibility for active holders. Both directions must admit the
+ * overlap: one run's proof of read-only safety must not weaken another run's
+ * isolated-account or isolated-lane requirement. Missing lane or account facts
+ * fail closed inside `mutatingWorkMayShare` instead of being invented here. */
 function holdersCompatible(left: Waiter, right: Waiter): boolean {
   if (left.mode === "exclusive" || right.mode === "exclusive") return false;
-  if (left.mode === "shared" || right.mode === "shared") {
-    const other = left.mode === "shared" ? right : left;
-    if (other.mode === "shared") return true;
-    return other.accountSharing === "safe-shared-read";
-  }
-  return accountSetsDisjoint(left.accountKeys, right.accountKeys);
+  return holderMayShare(left, right) && holderMayShare(right, left);
 }
 
 function drainGate(targetId: string, gate: TargetGate): void {
@@ -139,6 +179,19 @@ function normalizedAccountKeys(keys: readonly string[] | undefined): readonly st
   return [...new Set(normalized)].sort((left, right) => left.localeCompare(right));
 }
 
+function normalizedAccountIsolation(
+  isolation: RoutineAccountIsolation | undefined,
+): RoutineAccountIsolation | undefined {
+  if (
+    isolation === undefined ||
+    isolation === "browser-lane-only" ||
+    isolation === "server-account"
+  ) {
+    return isolation;
+  }
+  throw new Error("Account browser overlap requires a known account isolation kind");
+}
+
 /**
  * Acquire one overlap slot for one browser run. Cancelling the job while it
  * waits removes the waiter without consuming a grant; a grant that raced the
@@ -150,6 +203,12 @@ export async function acquireUnsignedBrowserOverlap(input: {
   mode: UnsignedBrowserOverlapMode;
   accountKeys?: readonly string[];
   accountSharing?: BrowserAccountOverlapSharing;
+  accountIsolation?: RoutineAccountIsolation;
+  /** Browser/server lane placement for isolated-lane evaluation. For ordinary
+   * proof runs this is the fresh per-run unsignedLaneId, not user-invoked
+   * provenance. Omitting it is conservative: lane-dependent sharing cannot be
+   * proven and therefore serializes. */
+  laneId?: string;
   jobId?: string;
 }): Promise<() => void> {
   const targetId = input.targetId.trim();
@@ -158,14 +217,19 @@ export async function acquireUnsignedBrowserOverlap(input: {
   if (input.mode === "account" && !input.accountSharing) {
     throw new Error("Account browser overlap requires a sharing declaration");
   }
+  const accountIsolation = normalizedAccountIsolation(input.accountIsolation);
+  const laneId = input.laneId?.trim() || undefined;
   const gate = gateFor(targetId);
   let waiter: Waiter | undefined;
   let grantedRelease: (() => void) | undefined;
   const granted = new Promise<() => void>((resolve) => {
     waiter = {
+      placementId: `browser-overlap:${++nextPlacementId}`,
       mode: input.mode,
       accountKeys,
       accountSharing: input.accountSharing,
+      ...(accountIsolation ? { accountIsolation } : {}),
+      ...(laneId ? { laneId } : {}),
       granted: false,
       released: false,
       grant: (release) => {
@@ -200,6 +264,8 @@ export async function runWithUnsignedBrowserOverlap<T>(
     mode: UnsignedBrowserOverlapMode;
     accountKeys?: readonly string[];
     accountSharing?: BrowserAccountOverlapSharing;
+    accountIsolation?: RoutineAccountIsolation;
+    laneId?: string;
     jobId?: string;
   },
   operation: () => Promise<T>,
@@ -232,9 +298,16 @@ function validAccountOverlapForJob(job: {
   browserAccountOverlap?: {
     accountKeys?: readonly string[];
     sharing?: string;
+    accountIsolation?: string;
   };
   recipeGraph?: Record<string, Recipe>;
-}): { accountKeys: string[]; sharing: BrowserAccountOverlapSharing } | undefined {
+}):
+  | {
+      accountKeys: string[];
+      sharing: BrowserAccountOverlapSharing;
+      accountIsolation?: RoutineAccountIsolation;
+    }
+  | undefined {
   const overlap = job.browserAccountOverlap;
   const projectId = job.projectId?.trim();
   if (!overlap || !projectId) return undefined;
@@ -242,6 +315,13 @@ function validAccountOverlapForJob(job: {
     overlap.sharing !== "safe-shared-read" &&
     overlap.sharing !== "isolated-account" &&
     overlap.sharing !== "isolated-lane"
+  ) {
+    return undefined;
+  }
+  if (
+    overlap.accountIsolation !== undefined &&
+    overlap.accountIsolation !== "browser-lane-only" &&
+    overlap.accountIsolation !== "server-account"
   ) {
     return undefined;
   }
@@ -261,6 +341,9 @@ function validAccountOverlapForJob(job: {
   return {
     accountKeys: keys.map((key) => JSON.stringify([projectId, key])),
     sharing: overlap.sharing,
+    ...(overlap.accountIsolation
+      ? { accountIsolation: overlap.accountIsolation as RoutineAccountIsolation }
+      : {}),
   };
 }
 
@@ -277,10 +360,12 @@ export function unsignedBrowserOverlapAdmissionForJob(job: {
   browserTargetId?: string;
   browserCaseProfile?: { authenticationFixtureId?: string };
   laneId?: string;
+  unsignedLaneId?: string;
   browserIsolation?: "independent";
   browserAccountOverlap?: {
     accountKeys?: readonly string[];
     sharing?: string;
+    accountIsolation?: string;
   };
   recipeGraph?: Record<string, Recipe>;
   projectId?: string;
@@ -291,6 +376,8 @@ export function unsignedBrowserOverlapAdmissionForJob(job: {
       mode: UnsignedBrowserOverlapMode;
       accountKeys?: string[];
       accountSharing?: BrowserAccountOverlapSharing;
+      accountIsolation?: RoutineAccountIsolation;
+      laneId?: string;
     }
   | undefined {
   if (job.targetKind !== "browser") return undefined;
@@ -298,6 +385,8 @@ export function unsignedBrowserOverlapAdmissionForJob(job: {
   if (!targetId) return undefined;
   if (job.browserCaseProfile?.authenticationFixtureId?.trim()) return undefined;
   if (job.laneId?.trim()) return undefined;
+  const laneId = job.unsignedLaneId?.trim() || undefined;
+  const lane = laneId ? { laneId } : {};
   const accountOverlap = job.batchId?.trim() ? undefined : validAccountOverlapForJob(job);
   if (accountOverlap) {
     return {
@@ -305,14 +394,19 @@ export function unsignedBrowserOverlapAdmissionForJob(job: {
       mode: "account",
       accountKeys: accountOverlap.accountKeys,
       accountSharing: accountOverlap.sharing,
+      ...(accountOverlap.accountIsolation
+        ? { accountIsolation: accountOverlap.accountIsolation }
+        : {}),
+      ...lane,
     };
   }
   if (recipeSignInKeys(job.recipeGraph).length) {
-    return { targetId, mode: "exclusive" };
+    return { targetId, mode: "exclusive", ...lane };
   }
   return {
     targetId,
     mode: job.browserIsolation === "independent" ? "shared" : "exclusive",
+    ...lane,
   };
 }
 
@@ -330,4 +424,5 @@ export function unsignedBrowserOverlapSnapshot(targetId: string): UnsignedBrowse
 /** Test-only reset so one temporary state root cannot leak gate state into another. */
 export function resetUnsignedBrowserOverlapForTests(): void {
   gates.clear();
+  nextPlacementId = 0;
 }
