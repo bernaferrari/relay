@@ -310,10 +310,10 @@ export function MapCanvasWorld({
             </span>
             <button
               type="button"
-              aria-label={`Select ${screen.title}`}
               aria-pressed={selectedNode}
               className="relative h-(--image-height) w-full shrink-0 rounded-xl focus-visible:outline-2 focus-visible:outline-foreground/60"
             >
+              <span className="sr-only">Select {screen.title}</span>
               <MapScreenPreview
                 dimensions={imageDimensions.get(screen.id)}
                 selected={selectedNode}

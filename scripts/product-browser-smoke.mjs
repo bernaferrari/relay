@@ -94,7 +94,6 @@ function startRenderer({ apiUrl, appPort }) {
       "--filter",
       "@relay/app",
       "dev",
-      "--",
       "--host",
       "localhost",
       "--port",
@@ -322,7 +321,16 @@ async function runSmoke(options) {
     trace("checking Tests, Devices, Runs and Settings routes");
     await clickNav(page, "Tests", "/tests");
     await checkAccessibility();
-    await clickNav(page, "Devices", "/devices");
+    await Promise.all([
+      page.waitForEvent("requestfinished", {
+        timeout: CHECK_TIMEOUT_MS,
+        predicate: async (request) =>
+          request.method() === "GET" &&
+          ["/devices", "/relay/devices"].includes(new URL(request.url()).pathname) &&
+          (await request.response())?.ok() === true,
+      }),
+      clickNav(page, "Devices", "/devices"),
+    ]);
     await checkAccessibility();
     await clickNav(page, "Runs", "/runs");
     await checkAccessibility();

@@ -170,11 +170,16 @@ it("inspects a product mismatch before offering to edit a valid saved check", as
   });
 });
 
+const errorTrigger = (root: ParentNode) =>
+  [...root.querySelectorAll("button")].find(
+    (item) => item.textContent?.trim() === "Full error message",
+  );
+
 it("shows exact failed-trace technical detail once while preserving unrelated notices", async () => {
   const container = await render(report());
   expect(container.querySelectorAll("summary")).toHaveLength(1);
   expect(container.querySelector("summary")?.textContent).toBe("Technical details");
-  expect(container.querySelector('button[aria-label="Technical details"]')).toBeNull();
+  expect(errorTrigger(container)).toBeUndefined();
   expect(container.querySelector("pre")?.textContent).toContain(error);
   expect(container.textContent).toContain("Team seats and Save overlap.");
   expect(container.textContent).toContain("Replay recovery notice");
@@ -207,16 +212,14 @@ it.each([
     const inCard = [...container.querySelectorAll("summary")].some(
       (summary) => summary.textContent === "Technical details",
     );
-    expect(
-      container.querySelector('button[aria-label="Technical details"]') !== null || inCard,
-    ).toBe(true);
+    expect(errorTrigger(container) !== undefined || inCard).toBe(true);
   },
 );
 
 it("keeps run-level technical details available outside the story", async () => {
   route.search = { reportView: "steps" };
   const container = await render(report());
-  expect(container.querySelector('button[aria-label="Technical details"]')).not.toBeNull();
+  expect(errorTrigger(container)).toBeDefined();
 });
 
 it("shows persisted account context without inferring it from the test title", async () => {

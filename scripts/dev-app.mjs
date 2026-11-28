@@ -48,7 +48,6 @@ export function relayAppLaunchArgs(port, args = []) {
     "--filter",
     appPackage,
     "dev",
-    "--",
     "--config",
     join(root, "packages", "app", "vite.config.ts"),
     "--host",

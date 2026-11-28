@@ -126,7 +126,7 @@ async function assertDesktopChrome(page) {
         'header[aria-label="Window navigation"] button[aria-label="Go forward"] svg',
       ),
       command: rect(
-        'header[aria-label="Window navigation"] button[aria-label="Open command palette"]',
+        'header[aria-label="Window navigation"] button[data-slot="command-palette-trigger"]',
       ),
     };
   });

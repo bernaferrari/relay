@@ -63,7 +63,7 @@ export function AppSwitcher({ children }: { children?: ReactNode } = {}) {
       <DropdownMenu>
         <DropdownMenuTrigger
           className="flex min-h-11 w-full items-center gap-2.5 rounded-lg border border-border bg-card px-2 py-1.5 text-left text-foreground shadow-xs transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none"
-          aria-label={`App: ${contextName}`}
+          data-slot="app-switcher"
         >
           <span
             aria-hidden="true"
@@ -72,6 +72,7 @@ export function AppSwitcher({ children }: { children?: ReactNode } = {}) {
             {triggerName.trim().charAt(0).toUpperCase() || "A"}
           </span>
           <span className="flex min-w-0 flex-1 flex-col">
+            <span className="sr-only">Choose app: </span>
             <span className="truncate text-sm font-medium leading-5">{triggerName}</span>
             <span className="truncate text-xs leading-4 text-muted-foreground">
               {triggerSubtitle}

@@ -108,10 +108,7 @@ export function RunReport({
   );
   const failureNotice = failure ? (
     <Dialog>
-      <DialogTrigger
-        aria-label="Technical details"
-        className="flex min-h-10 w-full cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-muted-foreground transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
-      >
+      <DialogTrigger className="flex min-h-10 w-full cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-muted-foreground transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">
         <CircleAlert className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
         <span className="min-w-0 flex-1 truncate">Full error message</span>
         <ChevronRight className="size-3.5 shrink-0" aria-hidden="true" />

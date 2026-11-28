@@ -242,7 +242,10 @@ export function RunWorkbench({
   const selectView = (value: string) =>
     value === "story" ? onViewChange?.("story") : setPanel(value as typeof panel);
   return (
-    <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Run workbench">
+    <section
+      className="flex min-h-0 min-w-0 flex-1 flex-col [@media(max-width:48rem)_and_(max-height:30rem)]:min-h-144"
+      aria-label="Run workbench"
+    >
       <Tabs value={panel} onValueChange={selectView} className="flex min-h-0 flex-1 flex-col gap-0">
         <RunViewTabs report={report} value={panel} onSelect={selectView} />
         {panel === "network" || panel === "logs" ? (

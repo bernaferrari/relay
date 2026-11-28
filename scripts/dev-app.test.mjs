@@ -75,6 +75,8 @@ test("the launcher keeps the same-origin API proxy when its config is temporaril
   const fixtureConfig = join(fixtureRoot, "vite.config.mjs");
   const appConfig = fileURLToPath(new URL("../packages/app/vite.config.ts", import.meta.url));
   const launchArgs = relayAppLaunchArgs(3001);
+  assert.equal(launchArgs.includes("--"), false);
+  assert.equal(launchArgs[launchArgs.indexOf("--port") + 1], "3001");
   const configIndex = launchArgs.indexOf("--config");
   const originalRelayUrl = process.env.RELAY_URL;
   process.env.RELAY_URL = `http://127.0.0.1:${backend.address().port}`;

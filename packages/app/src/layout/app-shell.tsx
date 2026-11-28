@@ -133,11 +133,15 @@ export function AppShell({ platform, children }: { platform: Platform; children?
                 } as CSSProperties
               }
               onClick={() => changeCommandOpen(true)}
-              aria-label="Open command palette"
+              data-slot="command-palette-trigger"
+              aria-keyshortcuts="Control+k Meta+k"
             >
               <Search className="size-3.5" aria-hidden="true" />
               <span>Search or run a command</span>
-              <kbd className="min-w-7 rounded-sm border border-border bg-sidebar px-1.5 py-0.5 text-center text-xs leading-snug text-muted-foreground">
+              <kbd
+                className="min-w-7 rounded-sm border border-border bg-sidebar px-1.5 py-0.5 text-center text-xs leading-snug text-muted-foreground"
+                aria-hidden="true"
+              >
                 {modifierKey()} K
               </kbd>
             </button>

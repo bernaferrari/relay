@@ -654,7 +654,7 @@ function reportOutcome(): string | undefined {
 function expectLatestRunPassed() {
   const header = document.querySelector('[data-slot="test-workspace-header"]')?.textContent ?? "";
   expect(header).toContain("Passed");
-  expect(header).toContain("Last run");
+  expect(header).toContain("Open report");
 }
 
 function button(label: string): HTMLButtonElement {
@@ -784,7 +784,7 @@ describe("Run and report", () => {
     expect(editorIsHidden()).toBe(false);
     expect(editorSteps()).toHaveLength(3);
     // The latest result is one click away in the header.
-    expect(document.body.textContent).toContain("Last run");
+    expect(document.body.textContent).toContain("Open report");
     expect(document.querySelector('a[href="/runs/other-failed-run"]')).not.toBeNull();
     const steps = editorSteps();
     await click(steps[1]!);
@@ -2148,11 +2148,9 @@ describe("Run and report", () => {
 
     expect(document.body.textContent).toContain("Could not run");
     expect(document.body.textContent).not.toContain("The app took too long to respond");
-    expect(document.querySelector('button[aria-label="Technical details"]')).not.toBeNull();
+    expect(button("Full error message")).toBeDefined();
     expect(document.body.textContent).not.toContain("ERR_CONNECTION_REFUSED");
-    await click(
-      document.querySelector<HTMLButtonElement>('button[aria-label="Technical details"]')!,
-    );
+    await click(button("Full error message"));
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Browser connection");
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
       "Reconnect the device or browser",

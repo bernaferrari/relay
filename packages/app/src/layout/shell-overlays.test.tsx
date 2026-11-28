@@ -209,8 +209,9 @@ describe("shell overlays", () => {
       resolveRun = resolve;
     });
     await renderShell({ initialEntries: ["/runs/new-run?app=wrong-app"], runs: [], runDetail });
-    const pending = document.querySelector('[aria-label="App: Loading app"]');
+    const pending = document.querySelector('[data-slot="app-switcher"]');
     expect(pending).not.toBeNull();
+    expect(pending?.textContent).toContain("Loading app");
     expect(pending?.textContent).not.toContain("Across apps");
     await act(async () =>
       resolveRun({
@@ -230,7 +231,7 @@ describe("shell overlays", () => {
       }),
     );
     await settle();
-    expect(document.querySelector('[aria-label="App: Checkout"]')).not.toBeNull();
+    expect(document.querySelector('[data-slot="app-switcher"]')?.textContent).toContain("Checkout");
     expect(document.querySelector('nav[aria-label="App navigation"] a')?.getAttribute("href")).toBe(
       "/apps/checkout/map",
     );
@@ -284,7 +285,7 @@ describe("shell overlays", () => {
         stepCount: 0,
       },
     });
-    expect(document.querySelector('[aria-label="App: Checkout"]')).not.toBeNull();
+    expect(document.querySelector('[data-slot="app-switcher"]')?.textContent).toContain("Checkout");
     const navigation = document.querySelector(`nav[aria-label="${label}"]`)!;
     const tests = [...navigation.querySelectorAll("a")].find(
       (link) => link.textContent?.trim() === "Tests",
@@ -578,7 +579,7 @@ describe("shell overlays", () => {
   it("wraps keyboard selection and returns focus when Escape closes the palette", async () => {
     await renderShell({});
     const trigger = document.querySelector<HTMLButtonElement>(
-      '[aria-label="Open command palette"]',
+      '[data-slot="command-palette-trigger"]',
     );
     expect(trigger).toBeTruthy();
     trigger!.focus();

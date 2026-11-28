@@ -85,7 +85,6 @@ function startRenderer() {
       "--filter",
       "@relay/app",
       "dev",
-      "--",
       "--host",
       "localhost",
       "--port",

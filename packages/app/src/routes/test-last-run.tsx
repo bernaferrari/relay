@@ -6,7 +6,7 @@ import { ChevronRight } from "lucide-react";
 import type { ProductRunSummary } from "@relay/product/catalog";
 import { EvidenceImageViewer } from "../components/evidence-image-viewer";
 import { WorkspaceScreenshot } from "../components/test-workspace";
-import { StatusPill, runStateLabel, runStateOf } from "../components/run-status";
+import { StatusPill, runStateOf } from "../components/run-status";
 import { storyFromReport } from "../data/run-story";
 import { relativeTime } from "#lib/relative-time";
 import { ScreenshotPlaceholder } from "../components/screenshot-placeholder";
@@ -53,13 +53,12 @@ export function TestLastRunLine({
             ...(typeof search.planApp === "string" ? { planApp: search.planApp } : {}),
             ...(typeof search.app === "string" ? { app: search.app } : {}),
           }}
-          aria-label={`Open report: ${runStateLabel(runStateOf(run))}, last run ${relativeTime(run.finishedAt ?? run.startedAt ?? run.queuedAt)}`}
           title={`Last run${run.targetName ? ` on ${run.targetName}` : ""} · open the report`}
         >
           <StatusPill state={runStateOf(run)} />
           <span className="min-w-0 truncate">
-            <span className="sr-only">Last run </span>
             {relativeTime(run.finishedAt ?? run.startedAt ?? run.queuedAt)}
+            <span className="sr-only"> — Open report</span>
           </span>
           <ChevronRight
             className="size-3.5 shrink-0 opacity-60 group-hover:opacity-100"

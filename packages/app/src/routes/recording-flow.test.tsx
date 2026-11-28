@@ -370,6 +370,14 @@ function button(label: string): HTMLButtonElement {
   return match;
 }
 
+function stepRowButton(title: string): HTMLButtonElement {
+  const match = [...document.querySelectorAll("button[aria-pressed]")].find((candidate) =>
+    candidate.textContent?.includes(title),
+  );
+  if (!(match instanceof HTMLButtonElement)) throw new Error(`Step row not found: ${title}`);
+  return match;
+}
+
 async function click(element: HTMLElement) {
   await act(async () => element.click());
   await settle();
@@ -1816,7 +1824,7 @@ describe("record, review, replay, and save", () => {
         fake.service,
         platformWithStorage().platform,
       );
-      await click(button("Open Settings"));
+      await click(stepRowButton("Open Settings"));
       const recordedSource = document.querySelector<HTMLImageElement>(
         'img[alt="After the step: Open Settings"]',
       )?.src;

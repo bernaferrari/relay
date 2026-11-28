@@ -385,22 +385,15 @@ export function RecordingActionsPanel({
                   <button
                     type="button"
                     aria-pressed={selected}
-                    // The number is decorative; name the row by its step and state.
-                    aria-label={
-                      step.id === failedActionId
-                        ? `${copy.title}, failed`
-                        : step.proofStatus === "unresolved"
-                          ? `${copy.title}, needs setup`
-                          : copy.title
-                    }
                     className="grid min-w-0 flex-1 grid-cols-[20px_16px_minmax(0,1fr)] items-center gap-2.5 px-3 py-2.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                     onClick={() => onSelect(step.id)}
                   >
-                    <span
-                      className="flex justify-center text-xs tabular-nums text-muted-foreground"
-                      aria-hidden="true"
-                    >
-                      {copy.kind === "pause" ? <MoreHorizontal className="size-3.5" /> : ordinal}
+                    <span className="flex justify-center text-xs tabular-nums text-muted-foreground">
+                      {copy.kind === "pause" ? (
+                        <MoreHorizontal className="size-3.5" aria-hidden="true" />
+                      ) : (
+                        ordinal
+                      )}
                     </span>
                     <span className="flex justify-center text-muted-foreground [&_svg]:size-4">
                       <RecordingActionIcon action={step} />
