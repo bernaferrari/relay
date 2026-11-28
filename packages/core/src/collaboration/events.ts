@@ -8,7 +8,10 @@ import type {
   ProofExecutionChangedPayload,
   WorkflowChangedPayload,
 } from "@relay/protocol";
+import { redactValue } from "../evidence/redaction.js";
+import { redactValueForEnabledPolicy } from "../evidence/redaction-primitives.js";
 import { currentOperationContext, type OperationContext } from "../execution/operation-context.js";
+import { redactPrivateJobs } from "../input/private-inputs.js";
 import { now } from "../time.js";
 
 export { now } from "../time.js";
@@ -86,21 +89,43 @@ function isDurableControlEvent(payload: DeviceEventPayload): payload is Resource
   return true;
 }
 
+/**
+ * Transport copy with the same layering as the JSON HTTP boundary: private
+ * run inputs are always masked first, then credential-shaped content follows
+ * the active redaction policy. The in-process bus remains full-fidelity for
+ * trusted host code; this copy is only for a process/network boundary.
+ */
+export function redactedEventForTransport(event: DeviceEvent): DeviceEvent {
+  return redactValue(redactPrivateJobs(event)) as DeviceEvent;
+}
+
+/**
+ * Durable control events are synchronization metadata that a future hosted
+ * adapter may tail. Unlike the in-process bus, that database copy is a
+ * disclosure boundary, so credential-shaped redaction is unconditional here.
+ * The payload shape is compact invalidation metadata, which makes the copy
+ * effectively lossless for supported local inspection.
+ */
+function redactedEventForPersistence(event: DeviceEvent): DeviceEvent {
+  return redactValueForEnabledPolicy(redactPrivateJobs(event), "", true) as DeviceEvent;
+}
+
 function persistControlEvent(db: DatabaseSync, event: DeviceEvent): void {
-  const payload = event.payload;
+  const persisted = redactedEventForPersistence(event);
+  const payload = persisted.payload;
   const inserted = db
     .prepare(
       `INSERT INTO control_events(id, at, project_id, type, resource, resource_id, payload)
      VALUES(?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
-      event.eventId,
-      event.occurredAt,
-      event.projectId,
+      persisted.eventId,
+      persisted.occurredAt,
+      persisted.projectId,
       payload.type,
       "resource" in payload && typeof payload.resource === "string" ? payload.resource : null,
       "resourceId" in payload && typeof payload.resourceId === "string" ? payload.resourceId : null,
-      JSON.stringify(event),
+      JSON.stringify(persisted),
     );
   if (Number(inserted.lastInsertRowid) % 32 === 0) {
     db.prepare(
