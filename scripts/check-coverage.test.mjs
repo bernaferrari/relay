@@ -88,6 +88,8 @@ test("runtime detection keeps every executable statement measurable", () => {
   assert.equal(hasRuntimeLines('import { x } from "./x.js";\nexport type Y = typeof x;\n'), true);
   // Invalid or unparsable input keeps its coverage obligation.
   assert.equal(hasRuntimeLines("export const = ;\n"), true);
+  assert.equal(hasRuntimeLines("/* first */ const x = 1; /* second */"), true);
+  assert.equal(hasRuntimeLines("/* first */\nexport type X = number; // second\n"), false);
 });
 
 test("a type-only changed file absent from LCOV is unmeasurable rather than missing", () => {

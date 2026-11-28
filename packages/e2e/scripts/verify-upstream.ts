@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { runE2EProject } from "../src/run-project.js";
 import { runDirectory } from "../src/import-run.js";
+import { pinnedRunnerVersion } from "../src/runner-version.js";
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const root = resolve(packageRoot, "../../.relay/e2e-conformance");
@@ -135,9 +136,15 @@ try {
       assert.equal(receipt.upstream.status, "interrupted");
     }
   }
+  for (const report of reports) {
+    assert.equal(
+      report.run.runner.version,
+      pinnedRunnerVersion,
+      "upstream parity reports must come from the pinned runner",
+    );
+  }
   const proof = {
-    upstreamRunner: "0.20.0",
-    reviewedUpstreamSource: "fc9064415d427060fad1d406c4c491dda248ad4f",
+    upstreamRunner: reports[0].run.runner.version,
     testSourceSha256: createHash("sha256").update(source).digest("hex"),
     semanticsEqual: true,
     results: normalize(reports[0]),

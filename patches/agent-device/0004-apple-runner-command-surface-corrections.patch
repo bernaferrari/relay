@@ -1,0 +1,228 @@
+diff --git a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerSelectorCandidateReceipt.swift b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerSelectorCandidateReceipt.swift
+index 34ab129b1..d80961d97 100644
+--- a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerSelectorCandidateReceipt.swift
++++ b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerSelectorCandidateReceipt.swift
+@@ -62,7 +62,7 @@ enum RunnerSelectorCandidateReceipt {
+     expectedPoint: CGPoint?,
+     readState: () -> String,
+     hasSystemSurface: () -> Bool,
+-    readMatch: () -> SelectorCandidateMatchObservation,
++    readMatch: () -> SelectorCandidateMatchObservation?,
+     readSelected: () -> (exists: Bool, hittable: Bool, frame: CGRect)?,
+     readWindow: () -> CGRect?
+   ) -> SelectorCandidateReceipt? {
+@@ -73,7 +73,7 @@ enum RunnerSelectorCandidateReceipt {
+     else { return nil }
+     let before = readState()
+     guard before == "runningForeground", !hasSystemSurface() else { return nil }
+-    let match = readMatch()
++    guard let match = readMatch() else { return nil }
+     guard match.candidateCount >= 0,
+       !match.ambiguous || match.candidateCount >= 2,
+       match.selectedFrame == nil || match.candidateCount >= 1
+diff --git a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerSurfacePolicy.swift b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerSurfacePolicy.swift
+index c42d0e5e2..425ddda01 100644
+--- a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerSurfacePolicy.swift
++++ b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerSurfacePolicy.swift
+@@ -17,7 +17,8 @@ extension CommandType {
+       return .none
+     case .tap, .longPress, .drag, .type, .swipe, .scroll, .findText, .querySelector, .readText,
+       .snapshot, .accessibilityAudit, .backInApp, .gesture, .gestureViewport, .appSwitcher,
+-      .keyboardDismiss, .keyboardStatus, .sequence:
++      .keyboardDismiss, .keyboardStatus, .sequence, .appWindowBounds, .querySelectorTapCandidate,
++      .querySelectorCatalog, .clipboardCopy, .clipboardPaste:
+       return .appWindows
+     case .screenshot, .recordStart:
+       return .observedScreen
+diff --git a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+CommandExecution.swift b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+CommandExecution.swift
+index f587b1e65..943216d57 100644
+--- a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+CommandExecution.swift
++++ b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+CommandExecution.swift
+@@ -122,7 +122,7 @@ extension RunnerTests {
+           error: ErrorPayload(message: "clipboardPaste requires selectorKey and selectorValue")
+         )
+       }
+-      let match = findElement(
++      let match = try findElement(
+         app: activeApp,
+         selectorKey: selectorKey,
+         selectorValue: selectorValue,
+@@ -172,7 +172,7 @@ extension RunnerTests {
+         // and re-resolve the target before Paste — a stale unique match can
+         // become missing or ambiguous.
+         activeApp.activate()
+-        let reactivated = findElement(
++        let reactivated = try findElement(
+           app: activeApp,
+           selectorKey: selectorKey,
+           selectorValue: selectorValue,
+@@ -222,7 +222,7 @@ extension RunnerTests {
+       var observed = ""
+       var matchState = ClipboardPasteFieldMatch.pending
+       repeat {
+-        let refreshed = findElement(
++        let refreshed = try findElement(
+           app: activeApp,
+           selectorKey: selectorKey,
+           selectorValue: selectorValue,
+@@ -261,7 +261,7 @@ extension RunnerTests {
+           error: ErrorPayload(message: "clipboardCopy requires selectorKey and selectorValue")
+         )
+       }
+-      let match = findElement(
++      let match = try findElement(
+         app: activeApp,
+         selectorKey: selectorKey,
+         selectorValue: selectorValue,
+@@ -298,7 +298,7 @@ extension RunnerTests {
+       }
+       activeApp.activate()
+       sleepFor(0.2)
+-      let refreshedMatch = findElement(
++      let refreshedMatch = try findElement(
+         app: activeApp,
+         selectorKey: selectorKey,
+         selectorValue: selectorValue,
+@@ -1152,13 +1152,17 @@ extension RunnerTests {
+     guard copy.waitForExistence(timeout: 2), copy.isHittable else {
+       return false
+     }
+-    _ = activateElement(app: app, element: copy, action: "copy Relay clipboard probe")
++    guard case .performed? = try? activateElement(app: app, element: copy, action: "copy Relay clipboard probe") else {
++      return false
++    }
+     sleepFor(0.15)
+     return true
+   }
+ 
+   private func copyFromElement(_ element: XCUIElement, in application: XCUIApplication) -> Bool {
+-    _ = activateElement(app: application, element: element, action: "focus clipboard copy source")
++    guard case .performed? = try? activateElement(app: application, element: element, action: "focus clipboard copy source") else {
++      return false
++    }
+     sleepFor(0.15)
+     element.typeKey("a", modifierFlags: .command)
+     sleepFor(0.1)
+@@ -1168,14 +1172,18 @@ extension RunnerTests {
+   }
+ 
+   private func pasteIntoElement(_ element: XCUIElement, in application: XCUIApplication) -> Bool {
+-    _ = activateElement(app: application, element: element, action: "focus clipboard paste target")
++    guard case .performed? = try? activateElement(app: application, element: element, action: "focus clipboard paste target") else {
++      return false
++    }
+     sleepFor(0.15)
+ 
+     let pasteShortcut = application.descendants(matching: .any)
+       .matching(NSPredicate(format: "identifier == %@", "assistantPaste:forEvent:"))
+       .firstMatch
+     if pasteShortcut.waitForExistence(timeout: 1.5), pasteShortcut.isHittable {
+-      _ = activateElement(app: application, element: pasteShortcut, action: "keyboard paste")
++      guard case .performed? = try? activateElement(app: application, element: pasteShortcut, action: "keyboard paste") else {
++        return false
++      }
+       return true
+     }
+ 
+@@ -1187,7 +1195,9 @@ extension RunnerTests {
+     ) else {
+       return false
+     }
+-    _ = activateElement(app: application, element: paste, action: "system paste")
++    guard case .performed? = try? activateElement(app: application, element: paste, action: "system paste") else {
++      return false
++    }
+     return true
+   }
+ 
+@@ -1198,7 +1208,9 @@ extension RunnerTests {
+   }
+ 
+   private func clearEntireField(_ element: XCUIElement, in application: XCUIApplication) -> Bool {
+-    _ = activateElement(app: application, element: element, action: "focus clipboard clear target")
++    guard case .performed? = try? activateElement(app: application, element: element, action: "focus clipboard clear target") else {
++      return false
++    }
+     sleepFor(0.15)
+     selectEntireField(element)
+     element.typeText(XCUIKeyboardKey.delete.rawValue)
+@@ -1209,7 +1221,9 @@ extension RunnerTests {
+     _ element: XCUIElement,
+     in application: XCUIApplication
+   ) -> Bool {
+-    _ = activateElement(app: application, element: element, action: "focus clipboard replace target")
++    guard case .performed? = try? activateElement(app: application, element: element, action: "focus clipboard replace target") else {
++      return false
++    }
+     sleepFor(0.15)
+     selectEntireField(element)
+     return pasteIntoElement(element, in: application)
+diff --git a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+Models.swift b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+Models.swift
+index 1a956100f..941f77f36 100644
+--- a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+Models.swift
++++ b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+Models.swift
+@@ -180,7 +180,8 @@ fileprivate extension CommandTraits {
+   )
+ 
+   static let selectorCatalog = CommandTraits(
+-    launchPolicy: .noApp, convertsRecordedFailure: true, retainsJournalResponseJson: true
++    launchPolicy: .noApp, convertsRecordedFailure: true, retainsJournalResponseJson: true,
++    isReadOnly: true
+   )
+ 
+   /// Reads the runner answers from its own capture and state, so preparation never brings an app
+diff --git a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+SelectorCandidateReceipt.swift b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+SelectorCandidateReceipt.swift
+index 717a2a889..cbc1be770 100644
+--- a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+SelectorCandidateReceipt.swift
++++ b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+SelectorCandidateReceipt.swift
+@@ -34,10 +34,12 @@ extension RunnerTests {
+         readState: { Self.applicationStateName(application.state) },
+         hasSystemSurface: { self.hasForegroundSystemSurfaceForSelectorReceipt() },
+         readMatch: {
+-          let match = self.findElement(
+-            app: application, selectorKey: key, selectorValue: value,
+-            allowNonHittableFallback: allowFallback, expectedPoint: point
+-          )
++          guard
++            let match = try? self.findElement(
++              app: application, selectorKey: key, selectorValue: value,
++              allowNonHittableFallback: allowFallback, expectedPoint: point
++            )
++          else { return nil }
+           selected = match.element
+           return SelectorCandidateMatchObservation(
+             candidateCount: match.rawMatchCount, ambiguous: match.isAmbiguous,
+diff --git a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/UnitTests/RunnerSelectorCandidateReceiptTests.swift b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/UnitTests/RunnerSelectorCandidateReceiptTests.swift
+index ebc795b77..61b6eef02 100644
+--- a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/UnitTests/RunnerSelectorCandidateReceiptTests.swift
++++ b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/UnitTests/RunnerSelectorCandidateReceiptTests.swift
+@@ -34,6 +34,7 @@ import XCTest
+       states: [String] = ["runningForeground", "runningForeground"],
+       surfaces: [Bool] = [false, false], selectedFrames: [CGRect]? = nil,
+       windows: [CGRect?]? = nil, selectedExists: Bool = true, selectedHittable: Bool = true,
++      matchFails: Bool = false,
+       census: (() -> Void)? = nil
+     ) -> SelectorCandidateReceipt? {
+       var stateIndex = 0
+@@ -55,6 +56,7 @@ import XCTest
+         },
+         readMatch: {
+           census?()
++          if matchFails { return nil }
+           return self.match(facts)
+         },
+         readSelected: {
+@@ -132,6 +134,13 @@ import XCTest
+       XCTAssertEqual(count, 0)
+     }
+ 
++    func testUnreadableMatchMeansUnavailableNeverUnresolvedOrSuccess() {
++      let facts = [SelectorCandidateFacts(isHittable: true, hasTappableFrame: true)]
++      var count = 0
++      XCTAssertNil(observe(facts, matchFails: true, census: { count += 1 }))
++      XCTAssertEqual(count, 1)
++    }
++
+     func testForegroundOrSystemSurfaceChangeInvalidatesCurrentReceipt() {
+       let facts = [SelectorCandidateFacts(isHittable: true, hasTappableFrame: true)]
+       XCTAssertNil(observe(facts, states: ["runningForeground", "runningBackground"]))

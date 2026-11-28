@@ -42,6 +42,7 @@ function fakeDevice(calls: { opens: OpenCall[]; openError?: Error }): Device {
 }
 
 function useInboxEnvironment(t: test.TestContext): void {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_700_000_000_000 });
   process.env.RELAY_INBOX_MEMBER_HOST = "imap.example.test";
   process.env.RELAY_INBOX_MEMBER_PORT = "993";
   process.env.RELAY_INBOX_MEMBER_SECURE = "true";
@@ -66,7 +67,7 @@ function message(bodyText: string, bodyHtml?: string): TestInboxMessage {
   };
 }
 
-function harness(messages: TestInboxMessage[]) {
+function harness(messages: TestInboxMessage[], afterFetch?: () => void) {
   const artifacts: { kind: string; capturedAt: number; data: unknown }[] = [];
   const job = {
     id: `job-link-${Math.random()}`,
@@ -92,10 +93,12 @@ function harness(messages: TestInboxMessage[]) {
   };
   const unregisterInbox = registerTestInboxClientFactory(async () => ({
     async fetchMessagesSince(input) {
-      return messages.map((item) => ({
+      const snapped = messages.map((item) => ({
         ...item,
         internalDateMs: Math.max(item.internalDateMs, input.sinceMs + 1),
       }));
+      afterFetch?.();
+      return snapped;
     },
     async close() {},
   }));
@@ -188,7 +191,7 @@ test("magic-link failures are typed as timeout, no-link, and ambiguous-link", as
     },
   ] as const;
   for (const item of cases) {
-    const { ctx, unregisterInbox } = harness([...item.messages]);
+    const { ctx, unregisterInbox } = harness([...item.messages], () => t.mock.timers.tick(11));
     const calls = { opens: [] as OpenCall[] };
     await assert.rejects(
       runLinkStep(fakeDevice(calls), ctx, {

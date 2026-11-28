@@ -15,6 +15,7 @@ import {
   replayInputFromPersistedRun,
   buildRunVerdict,
 } from "@relay/core";
+import { currentE2ERunnerVersion, e2eOperationOutputSchemas } from "@relay/protocol";
 import { createE2EProjectService } from "./e2e-project-service.js";
 
 const wait = async (service: ReturnType<typeof createE2EProjectService>, id: string) => {
@@ -91,6 +92,21 @@ test('delayed save',async({app,screen})=>{await app.open();await screen.getByRol
         scope = { projectId: "local", ownerId: "local-human" };
       await assert.rejects(service.open(path, "untrusted"), /trust/i);
       const project = await service.open(path, "trusted-project");
+      assert.equal(project.version, currentE2ERunnerVersion);
+      assert.deepEqual(e2eOperationOutputSchemas["e2e.project.open"].parse({ project }), {
+        project,
+      });
+      const legacy = { ...project, version: "0.20.0" as const };
+      assert.deepEqual(
+        e2eOperationOutputSchemas["e2e.project.list"].parse({ projects: [legacy], executions: [] }),
+        { projects: [legacy], executions: [] },
+      );
+      assert.throws(() =>
+        e2eOperationOutputSchemas["e2e.project.list"].parse({
+          projects: [{ ...project, version: "99.0.0" }],
+          executions: [],
+        }),
+      );
       assert.equal(project.tests.length, 2);
       assert.equal((await service.source(project.id, project.tests[0]!.file)).text, source);
       await assert.rejects(service.source(project.id, "../package.json"), /Source/);

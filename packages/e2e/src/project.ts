@@ -1,16 +1,19 @@
 import { createRequire } from "node:module";
+import { pinnedRunnerVersion } from "./runner-version.js";
 import { readFile, realpath } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { spawn } from "node:child_process";
 
-export async function pinnedE2EProject(projectRoot: string) {
+export async function pinnedE2EProject(
+  projectRoot: string,
+): Promise<{ root: string; executable: string; version: typeof pinnedRunnerVersion }> {
   const root = await realpath(projectRoot);
   const require = createRequire(join(root, "package.json"));
   const packageRoot = dirname(dirname(require.resolve("e2e")));
   const pkg = JSON.parse(await readFile(join(packageRoot, "package.json"), "utf8"));
-  if (pkg.name !== "e2e" || pkg.version !== "0.25.0")
-    throw new Error("This integration requires the project's installed e2e@0.25.0");
-  return { root, executable: resolve(packageRoot, pkg.bin.e2e) };
+  if (pkg.name !== "e2e" || pkg.version !== pinnedRunnerVersion)
+    throw new Error(`This integration requires the project's installed e2e@${pinnedRunnerVersion}`);
+  return { root, executable: resolve(packageRoot, pkg.bin.e2e), version: pinnedRunnerVersion };
 }
 
 export type DiscoveredE2ETest = {

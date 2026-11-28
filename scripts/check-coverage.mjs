@@ -61,14 +61,18 @@ export function parseLcov(content, packageDirectory, root = repositoryRoot) {
 /**
  * A type-only module compiles to an empty runtime: it has no lines a test
  * could ever hit, so it can never appear in an lcov report no matter how well
- * its contract is exercised. Transforming the source the same way Node strips
- * types is exact here — any executable statement, value import, or runtime
- * re-export survives the transform. The conservative direction is safe: a
- * transformation error means the file keeps its coverage obligation.
+ * its contract is exercised. Node 24+ strip mode blanks type-only constructs
+ * to whitespace without evaluating anything, so after stripping only a file
+ * made of whitespace and comments carries no coverage obligation. Text inside
+ * code or literals is never removed; executable statements and unsupported
+ * syntax keep their coverage obligation, and a stripping failure conservatively
+ * keeps it too.
  */
+const triviaOnly = /^(?:\s|\/\/[^\r\n\u2028\u2029]*|\/\*(?:[^*]|\*(?!\/))*\*\/)*$/u;
+
 export function hasRuntimeLines(source) {
   try {
-    return stripTypeScriptTypes(source, { mode: "transform" }).trim().length > 0;
+    return !triviaOnly.test(stripTypeScriptTypes(source, { mode: "strip" }));
   } catch {
     return true;
   }

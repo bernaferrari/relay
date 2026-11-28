@@ -50,8 +50,6 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
-        with:
-          version: 12.23.0
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -62,6 +60,12 @@ jobs:
         with:
           go-version: "1.26.x"
           cache-dependency-path: packages/ios-preview-producer/go.sum
+
+      - name: Install and build the vendored device runtime
+        # vendor/agent-device is a pinned upstream submodule carrying Relay's
+        # runtime patch. The link: dependency in @relay/core needs its manifest
+        # before the workspace install, and typecheck/tests need its dist.
+        run: pnpm run agent-device:install && pnpm run agent-device:build
 
       - name: Install
         run: pnpm install --frozen-lockfile

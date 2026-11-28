@@ -3,10 +3,26 @@ import { link, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { FinishedRun } from "e2e";
 import { copyArtifact, type ImportedArtifact } from "./artifacts.js";
-
 import { freezeImportSpec, type ImportOptions } from "./import-spec.js";
 import { resolveCaptureObligations } from "./capture-obligations.js";
+import { pinnedRunnerVersion } from "./runner-version.js";
 export type { CaptureObligation, ImportOptions } from "./import-spec.js";
+
+/** The exact upstream finished-run facts an import consumes. Process-scoped
+ * outputDir/redact never cross this boundary: evidence provenance and the
+ * canonical report are sufficient, and reconstructed imports cannot supply them. */
+export type ImportableRun = Pick<
+  FinishedRun,
+  | "report"
+  | "status"
+  | "exitCode"
+  | "projectRoot"
+  | "reportPath"
+  | "artifactsRoot"
+  | "traces"
+  | "aiTracePath"
+  | "lastRun"
+>;
 export async function atomicJson(path: string, value: unknown, signal?: AbortSignal) {
   const temp = `${path}.${randomUUID()}.tmp`;
   try {
@@ -22,12 +38,16 @@ export const runDirectory = (directory: string, runId: string) =>
 
 /** Imports evidence, never executes code or reinterprets the upstream verdict. */
 export async function importFinishedRun(
-  run: FinishedRun,
+  run: ImportableRun,
   options: ImportOptions,
   signal: AbortSignal,
 ) {
   signal.throwIfAborted();
-  if (run.report.schemaVersion !== "report-1" || run.report.run.runner.version !== "0.25.0")
+  if (
+    run.report.schemaVersion !== "report-1" ||
+    run.report.run.runner.name !== "e2e" ||
+    !["0.20.0", pinnedRunnerVersion].includes(run.report.run.runner.version)
+  )
     throw new Error("Unsupported e2e report or runner version");
   if (run.status !== run.report.run.status || run.exitCode !== run.report.run.exitCode)
     throw new Error("Finished run disagrees with its canonical report");

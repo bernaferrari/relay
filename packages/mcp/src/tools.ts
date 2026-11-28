@@ -1,4 +1,5 @@
 import {
+  currentE2ERunnerVersion,
   operationDefinition,
   operationDefinitions,
   type OperationDefinition,
@@ -91,8 +92,7 @@ function isToolOperation(
 }
 
 const extraGuidance: Partial<Record<OperationId, string>> = {
-  "e2e.project.open":
-    " Execute collection only after explicit user trust in this local project. Supports installed e2e 0.20.0. Project UI execution currently qualifies web engines only.",
+  "e2e.project.open": ` Execute collection only after explicit user trust in this local project. Supports installed e2e ${currentE2ERunnerVersion}. Project UI execution currently qualifies web engines only.`,
   "e2e.project.run":
     " Run the original upstream program. e2e owns fixtures, hooks, assertions and retries. Poll e2e.execution.get; process completion and evidence import are separate. Human capture review stays pending.",
   "e2e.execution.retry-import":

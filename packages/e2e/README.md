@@ -1,10 +1,10 @@
 # Relay support for upstream e2e
 
-Opt-in, pinned integration for `e2e@0.20.0`. Relay's existing visual/YAML execution remains available. This package runs the real upstream program; it never translates TypeScript into Relay instructions.
+Opt-in, pinned integration for `e2e@0.25.0`. Relay's existing visual/YAML execution remains available. This package runs the real upstream program; it never translates TypeScript into Relay instructions.
 
 ## Add a reporter to a trusted project
 
-Build this workspace package (`pnpm --filter @relay/e2e build`) and make it available to the project alongside `e2e@0.20.0`:
+Build this workspace package (`pnpm --filter @relay/e2e build`) and make it available to the project alongside `e2e@0.25.0`:
 
 ```ts
 import { relayReporter } from "@relay/e2e";
@@ -27,7 +27,7 @@ Import is idempotent for an identical report. A different report under the same 
 
 ## Open a project in Relay
 
-Build this package, start Relay, and choose **Tests → Import code tests**. The project must install e2e 0.20.0 with its configured web engine. Explicitly trust its executable configuration before collection. Relay generates a temporary reporter wrapper without rewriting Test source or config. Results use the existing Run gallery, review decisions, and exports. The original upstream report is included in the evidence export.
+Build this package, start Relay, and choose **Tests → Import code tests**. The project must install e2e 0.25.0 with its configured web engine. Explicitly trust its executable configuration before collection. Relay generates a temporary reporter wrapper without rewriting Test source or config. Results use the existing Run gallery, review decisions, and exports. The original upstream report is included in the evidence export.
 
 A `relay.evidence.json` file can declare `obligations`, `requiredArtifactKinds`, and `maxArtifactBytes`. The project workflow always requires human review. Required capture declarations are frozen per execution. Optional diagnostics do not block screenshot-only acceptance. Retry evidence import uses retained reports and artifacts only; it never reruns application actions. `import-progress.json` permits recovery after an interrupted artifact copy, and `import-spec.json` preserves report and policy identity.
 

@@ -1,9 +1,9 @@
-import type { FinishedRun } from "e2e";
+import type { ImportableRun } from "./import-run.js";
 import type { ImportedArtifact } from "./artifacts.js";
 import type { CaptureObligation } from "./import-spec.js";
 
 export function resolveCaptureObligations(
-  run: FinishedRun,
+  run: Pick<ImportableRun, "report">,
   artifacts: readonly ImportedArtifact[],
   obligations?: readonly CaptureObligation[],
 ) {

@@ -108,7 +108,7 @@ export function createE2EProjectService(
       name: basename(resolved.root),
       configFile,
       harness: "e2e",
-      version: "0.25.0",
+      version: resolved.version,
       tests,
       openedAt: prior?.openedAt ?? Date.now(),
       updatedAt: Date.now(),
@@ -172,14 +172,10 @@ export function createE2EProjectService(
               exitCode: report.run.exitCode,
               projectRoot: p.path,
               reportPath: join(value.output, "report.json"),
-              outputDir: value.output,
-              // Pinned 0.25.0 output layout; final reporter provenance retains this root.
+              // Pinned output layout; final reporter provenance retains this root.
               artifactsRoot: join(value.output, "results"),
               traces: new Map(),
               aiTracePath: undefined,
-              // Reconstruction scope: the upstream run's fixed-value secrets are not
-              // knowable here, and the imported report content is already redacted.
-              redact: (text: string) => text,
             },
             { directory: value.evidence, ...value.requirements },
             new AbortController().signal,

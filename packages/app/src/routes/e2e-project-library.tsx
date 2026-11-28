@@ -240,7 +240,8 @@ export function E2EProjectLibrary({
         <DialogContent className="max-h-dvh overflow-y-auto sm:max-w-3xl">
           <DialogTitle>{current?.name ?? "e2e project"}</DialogTitle>
           <DialogDescription>
-            e2e 0.20.0 · {current?.configFile}. Edit the source files to change these Tests.
+            e2e {current?.version} · {current?.configFile}. Edit the source files to change these
+            Tests.
           </DialogDescription>
           {current ? (
             <>

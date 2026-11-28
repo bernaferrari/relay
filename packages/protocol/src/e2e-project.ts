@@ -1,5 +1,7 @@
 import * as z from "zod/v4";
 
+export const currentE2ERunnerVersion = "0.25.0";
+
 const test = z
   .object({
     id: z.string(),
@@ -18,7 +20,7 @@ export const e2eProjectSchema = z
     path: z.string(),
     configFile: z.string(),
     harness: z.literal("e2e"),
-    version: z.literal("0.20.0"),
+    version: z.enum(["0.20.0", currentE2ERunnerVersion]),
     tests: z.array(test),
     openedAt: z.number(),
     updatedAt: z.number(),

@@ -3,7 +3,7 @@ title: Use upstream e2e
 description: Open an existing code project, run its original Tests, and review retained screenshots in Relay.
 ---
 
-Use **Relay** for visually managed Tests and **e2e** for code-managed Tests. Your `.e2e.ts` files remain authoritative: Relay invokes the project's installed `e2e@0.20.0`, preserves its result, and adds evidence review around it.
+Use **Relay** for visually managed Tests and **e2e** for code-managed Tests. Your `.e2e.ts` files remain authoritative: Relay invokes the project's installed `e2e@0.25.0`, preserves its result, and adds evidence review around it.
 
 This source-checkout pilot qualifies **web engines**. Mobile project execution, recording-to-code generation, authentication fixtures, and a public reporter release still need qualification. Arbitrary TypeScript is executable; it is not automatically visually editable.
 
@@ -16,7 +16,7 @@ This source-checkout pilot qualifies **web engines**. Mobile project execution, 
    pnpm --filter @relay/e2e exec e2e-web install chromium
    ```
 
-2. Your existing project must install **e2e 0.20.0**, its configured engine and matching browser, and an `e2e.config.ts`, `e2e.config.mjs`, or `e2e.config.js` at its root.
+2. Your existing project must install **e2e 0.25.0**, its configured engine and matching browser, and an `e2e.config.ts`, `e2e.config.mjs`, or `e2e.config.js` at its root.
 3. In Relay, open **Tests → Open project** and enter its absolute folder path.
 4. Choose **Trust project and open**. Collection executes configuration and Test modules with local process permissions. Only open code you trust; a child process is not a sandbox.
 5. Inspect the discovered Tests and configured targets. **Source** displays the original file. Edit it in your project, then choose **Refresh Tests**.

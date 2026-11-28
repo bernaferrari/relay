@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { applyPatchSeries } from "./agent-device-patch-series.mjs";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -24,23 +25,12 @@ if (head !== upstreamCommit) {
   throw new Error(`agent-device must be pinned to ${upstreamCommit}; found ${head}`);
 }
 
-for (const patch of readdirSync(patchDir)
+const patchPaths = readdirSync(patchDir)
   .filter((name) => name.endsWith(".patch"))
-  .sort()) {
-  const patchPath = join(patchDir, patch);
-  try {
-    git(["apply", "--check", patchPath], { stdio: "pipe" });
-    git(["apply", patchPath], { stdio: "inherit" });
-    console.log(`applied ${patch}`);
-  } catch {
-    try {
-      git(["apply", "--reverse", "--check", patchPath], { stdio: "pipe" });
-      console.log(`${patch} already applied`);
-    } catch {
-      throw new Error(`${patch} neither applies cleanly nor matches the applied agent-device tree`);
-    }
-  }
-}
+  .sort()
+  .map((name) => join(patchDir, name));
+applyPatchSeries(vendorDir, patchPaths);
+console.log(`applied ${patchPaths.length} agent-device patches`);
 
 execFileSync("pnpm", ["install", "--frozen-lockfile", "--ignore-scripts"], {
   cwd: vendorDir,
@@ -54,12 +44,15 @@ const helperDist = join(vendorDir, "android", "snapshot-helper", "dist");
 const helperTarget = join(root, "packages", "core", "android-helpers");
 const version = JSON.parse(readFileSync(join(vendorDir, "package.json"), "utf8")).version;
 const artifactBase = `agent-device-android-snapshot-helper-${version}`;
-for (const stale of readdirSync(helperTarget).filter((name) =>
-  /^agent-device-android-snapshot-helper-.*\.(apk|manifest\.json)$/u.test(name),
-)) {
-  rmSync(join(helperTarget, stale));
-}
 for (const suffix of [".apk", ".manifest.json"]) {
   copyFileSync(join(helperDist, artifactBase + suffix), join(helperTarget, artifactBase + suffix));
+}
+const currentArtifacts = new Set([`${artifactBase}.apk`, `${artifactBase}.manifest.json`]);
+for (const stale of readdirSync(helperTarget).filter(
+  (name) =>
+    /^agent-device-android-snapshot-helper-.*\.(apk|manifest\.json)$/u.test(name) &&
+    !currentArtifacts.has(name),
+)) {
+  rmSync(join(helperTarget, stale));
 }
 console.log(`synced ${artifactBase} into packages/core/android-helpers`);
