@@ -18,7 +18,7 @@ async function fixture(artifacts: Artifact[] = []) {
     schemaVersion: "report-1",
     run: {
       id: "upstream-run",
-      runner: { name: "e2e", version: "0.20.0" },
+      runner: { name: "e2e", version: "0.25.0" },
       status: "passed",
       exitCode: 0,
       results: [
@@ -49,9 +49,11 @@ async function fixture(artifacts: Artifact[] = []) {
     exitCode: 0,
     projectRoot: root,
     artifactsRoot,
+    outputDir: root,
     reportPath: undefined,
     aiTracePath: undefined,
     traces: new Map(),
+    redact: (text: string) => text,
   };
   return { run, output, root };
 }

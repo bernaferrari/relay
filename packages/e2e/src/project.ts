@@ -8,8 +8,8 @@ export async function pinnedE2EProject(projectRoot: string) {
   const require = createRequire(join(root, "package.json"));
   const packageRoot = dirname(dirname(require.resolve("e2e")));
   const pkg = JSON.parse(await readFile(join(packageRoot, "package.json"), "utf8"));
-  if (pkg.name !== "e2e" || pkg.version !== "0.20.0")
-    throw new Error("This integration requires the project's installed e2e@0.20.0");
+  if (pkg.name !== "e2e" || pkg.version !== "0.25.0")
+    throw new Error("This integration requires the project's installed e2e@0.25.0");
   return { root, executable: resolve(packageRoot, pkg.bin.e2e) };
 }
 

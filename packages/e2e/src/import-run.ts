@@ -27,7 +27,7 @@ export async function importFinishedRun(
   signal: AbortSignal,
 ) {
   signal.throwIfAborted();
-  if (run.report.schemaVersion !== "report-1" || run.report.run.runner.version !== "0.20.0")
+  if (run.report.schemaVersion !== "report-1" || run.report.run.runner.version !== "0.25.0")
     throw new Error("Unsupported e2e report or runner version");
   if (run.status !== run.report.run.status || run.exitCode !== run.report.run.exitCode)
     throw new Error("Finished run disagrees with its canonical report");

@@ -64,24 +64,24 @@
     "test:e2e": "pnpm --filter @relay/e2e build && pnpm --filter @relay/e2e test && E2E_TELEMETRY_DISABLED=1 pnpm --filter @relay/e2e test:upstream"
   },
   "devDependencies": {
-    "@axe-core/playwright": "^4.13.0",
-    "@shadcn/lint": "0.2.0",
-    "@types/node": "^26.6.4",
+    "@axe-core/playwright": "^4.14.1",
+    "@shadcn/lint": "0.2.5",
+    "@types/node": "^26.6.11",
     "tsx": "^4.23.15",
     "typescript": "catalog:",
     "vite": "catalog:",
     "vite-plus": "catalog:",
-    "vitest": "^5.0.3"
+    "vitest": "^5.1.2"
   },
   "devEngines": {
     "packageManager": {
       "name": "pnpm",
-      "version": "11.11.0",
+      "version": "12.23.0",
       "onFail": "download"
     }
   },
   "engines": {
     "node": ">=24"
   },
-  "packageManager": "pnpm@11.11.0"
+  "packageManager": "pnpm@12.23.0"
 }

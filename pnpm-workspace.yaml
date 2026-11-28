@@ -9,12 +9,12 @@ allowBuilds:
 
 catalog:
   vite: npm:@voidzero-dev/vite-plus-core@1.1.0
-  vite-plus: 1.1.0
+  vite-plus: 1.8.0
   typescript: ^7.0.2
 
 minimumReleaseAgeExclude:
   - "@types/react-dom@19.2.7"
-  - e2e@0.20.0
+  - e2e@0.25.0
   - fumadocs-core@16.17.2
   - fumadocs-ui@16.17.2
 
