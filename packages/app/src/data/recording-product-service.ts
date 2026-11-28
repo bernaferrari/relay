@@ -9,6 +9,7 @@ import type {
   ProductRecordingState,
 } from "@relay/product/recording-journey";
 import { failedReplayEvidence } from "./recording-replay-evidence";
+import { appFamilies } from "./app-families";
 import { reviewAndroidTalkBack } from "@relay/protocol";
 import type { Platform } from "../platform/types";
 import { productClientForPlatform } from "./product-client";
@@ -270,7 +271,6 @@ export function createRecordingProductService(
     },
     async listApps() {
       const { appMaps } = await (await product()).client.invoke("app-map.list", {});
-      const { appFamilies } = await import("./app-families");
       const families = appFamilies(appMaps);
       return appMaps.map((app) => ({ id: app.id, name: app.name, ...families.get(app.id) }));
     },

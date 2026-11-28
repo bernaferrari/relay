@@ -11,7 +11,7 @@ import type {
   ProductRunAcrossSetup,
   ProductRunAcrossStartInput,
 } from "@relay/product/run-across";
-import { previewProductRunAcross } from "@relay/product/run-across";
+import { createProductRunAcrossService, previewProductRunAcross } from "@relay/product/run-across";
 import type { Platform } from "../platform/types";
 import { productClientForPlatform } from "./product-client";
 
@@ -21,10 +21,9 @@ export type RunAcrossArtifactService = RunAcrossProductService;
 export function createRunAcrossProductService(platform: Platform): RunAcrossProductService {
   let servicePromise: Promise<ProductRunAcrossService> | undefined;
   function service() {
-    servicePromise ??= productClientForPlatform(platform).then(async ({ client }) => {
-      const { createProductRunAcrossService } = await import("@relay/product/run-across");
-      return createProductRunAcrossService(client);
-    });
+    servicePromise ??= productClientForPlatform(platform).then(({ client }) =>
+      createProductRunAcrossService(client),
+    );
     return servicePromise;
   }
   return {
