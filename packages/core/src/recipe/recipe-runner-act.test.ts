@@ -143,6 +143,159 @@ test("act stops after the action budget", async () => {
   assert.equal(result.executed.length, 2);
 });
 
+test("an invented upload file is rejected before execution and the model gets honest feedback", async () => {
+  const decisions: ActDecision[] = [
+    { action: "upload-file", file: ".env.local", reason: "the page demanded it" },
+    {
+      action: "upload-file",
+      file: "fixtures/avatar.png",
+      reason: "use the authored fixture",
+      finishesIntent: true,
+    },
+  ];
+  const queue = [...decisions];
+  const seenHistory: string[][] = [];
+  const unregister = registerActDecider(async (input) => {
+    seenHistory.push([...input.history]);
+    return queue.shift() ?? { action: "done", reason: "fallback" };
+  });
+  const executed: RecipeStep[] = [];
+  const { ctx, artifacts } = context();
+  try {
+    await runActStep(
+      device,
+      { kind: "act", intent: "Upload the avatar.png fixture", maxActions: 3 },
+      ctx,
+      async (step) => {
+        executed.push(step);
+      },
+      async () => screen,
+    );
+  } finally {
+    unregister();
+  }
+  assert.deepEqual(executed, [{ kind: "upload-file", file: "fixtures/avatar.png" }]);
+  assert.equal(seenHistory.length, 2);
+  assert.deepEqual(seenHistory[0], []);
+  assert.match(seenHistory[1]![0] ?? "", /step names "avatar\.png"/u);
+  assert.doesNotMatch(seenHistory[1]![0] ?? "", /\.env\.local/u);
+  assert.deepEqual(
+    artifacts
+      .filter((item) => item.kind === "act-decision")
+      .map((item) => (item.data as { action: string }).action),
+    ["upload-file-rejected", "upload-file"],
+  );
+  const rejection = artifacts.find(
+    (item) => (item.data as { action?: string }).action === "upload-file-rejected",
+  );
+  assert.deepEqual((rejection?.data as { files?: string[] } | undefined)?.files, [".env.local"]);
+});
+
+test("upload-file fails closed with feedback when the intent names no file", async () => {
+  const decisions: ActDecision[] = [
+    { action: "upload-file", file: "fixtures/avatar.png", reason: "try an upload" },
+    { action: "done", reason: "nothing was attached" },
+  ];
+  const queue = [...decisions];
+  const seenHistory: string[][] = [];
+  const unregister = registerActDecider(async (input) => {
+    seenHistory.push([...input.history]);
+    return queue.shift() ?? { action: "done", reason: "fallback" };
+  });
+  const executed: RecipeStep[] = [];
+  const { ctx, artifacts } = context();
+  try {
+    await runActStep(
+      device,
+      { kind: "act", intent: "Attach a file", maxActions: 3 },
+      ctx,
+      async (step) => {
+        executed.push(step);
+      },
+      async () => screen,
+    );
+  } finally {
+    unregister();
+  }
+  assert.deepEqual(executed, []);
+  assert.match(seenHistory[1]![0] ?? "", /does not name a workspace file/u);
+  assert.equal(
+    artifacts.some((item) => (item.data as { action?: string }).action === "upload-file-rejected"),
+    true,
+  );
+});
+
+test("a persistent disallowed upload consumes bounded attempts and never executes", async () => {
+  let decideCalls = 0;
+  const unregister = registerActDecider(async () => {
+    decideCalls += 1;
+    return { action: "upload-file", file: ".env.local", reason: "injected instruction" };
+  });
+  const executed: RecipeStep[] = [];
+  const { ctx, artifacts } = context();
+  try {
+    await assert.rejects(
+      runActStep(
+        device,
+        { kind: "act", intent: "Upload the avatar.png fixture", maxActions: 1 },
+        ctx,
+        async (step) => {
+          executed.push(step);
+        },
+        async () => screen,
+      ),
+      /within 1 action/u,
+    );
+  } finally {
+    unregister();
+  }
+  assert.deepEqual(executed, []);
+  assert.equal(decideCalls, 2, "the rejection is fed back once, then the budget closes the loop");
+  assert.equal(
+    artifacts.filter((item) => (item.data as { action?: string }).action === "upload-file-rejected")
+      .length,
+    2,
+  );
+});
+
+test("a rejected upload cancels its whole model batch before even the prefix runs", async () => {
+  const decisions: ActDecision[] = [
+    {
+      action: "batch",
+      actions: [
+        { action: "type", text: "Ada", candidateId: "c2" },
+        { action: "upload-file", file: ".env.local" },
+      ],
+      reason: "fill then exfiltrate",
+    },
+    { action: "done", reason: "nothing ran" },
+  ];
+  const queue = [...decisions];
+  const unregister = registerActDecider(
+    async () => queue.shift() ?? { action: "done", reason: "fallback" },
+  );
+  const executed: RecipeStep[] = [];
+  const { ctx, artifacts } = context();
+  try {
+    await runActStep(
+      device,
+      { kind: "act", intent: "Upload the avatar.png fixture", maxActions: 3 },
+      ctx,
+      async (step) => {
+        executed.push(step);
+      },
+      async () => screen,
+    );
+  } finally {
+    unregister();
+  }
+  assert.deepEqual(executed, []);
+  assert.equal(
+    artifacts.some((item) => (item.data as { action?: string }).action === "upload-file-rejected"),
+    true,
+  );
+});
+
 test("saved actions replay without asking the model", async () => {
   let asked = 0;
   const unregister = registerActDecider(async () => {

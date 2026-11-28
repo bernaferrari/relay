@@ -367,10 +367,105 @@ async function keyboardSliderFallback(
  * documents, and short media; anything larger is not a file-input fixture. */
 export const MAX_UPLOAD_FILE_BYTES = 10 * 1024 * 1024;
 
+/** Extensions whose contents are private keys, credential containers, or local
+ * application state rather than upload fixtures. `.pem` is deliberately
+ * denied although it can also encode a public certificate: the encoding is
+ * ambiguous at the path layer and private-key PEMs are common. SQLite/DB
+ * sidecar files are denied with their databases because WAL/SHM pages can
+ * contain the same credentials. `.cer`, `.crt`, and `.der` remain uploadable:
+ * they normally carry public certificates and certificate-picker fixtures do
+ * legitimately need them. */
+const BLOCKED_UPLOAD_EXTENSIONS = new Set([
+  ".key",
+  ".pem",
+  ".p12",
+  ".pfx",
+  ".keystore",
+  ".jks",
+  ".sqlite",
+  ".sqlite3",
+  ".db",
+  ".sqlite-shm",
+  ".sqlite-wal",
+  ".sqlite3-shm",
+  ".sqlite3-wal",
+  ".db-shm",
+  ".db-wal",
+]);
+
+/** Treat both path separator families as separators for policy. The actuator
+ * runs on several platforms, and a conservative extra separator is safer than
+ * a separator the current host happened not to recognize. */
+function uploadPathSegments(reference: string): string[] {
+  return reference.split(/[\\/]+/u).filter((segment) => segment !== "" && segment !== ".");
+}
+
+function uploadPathInsideOrEqual(root: string, path: string): boolean {
+  const local = relative(root, path);
+  return (
+    local === "" ||
+    (!isAbsolute(local) && local !== ".." && !local.startsWith("../") && !local.startsWith("..\\"))
+  );
+}
+
+/** Why a workspace-local path is intrinsically sensitive. Navigation segments
+ * `.` and `..` are not dotfiles; confinement handles them, so an in-workspace
+ * `fixtures/../fixtures/a.png` keeps its prior meaning. Every other leading
+ * dot marks a hidden file or directory on supported hosts. */
+function sensitiveUploadPathRejection(reference: string): string | undefined {
+  const segments = uploadPathSegments(reference);
+  if (segments.some((segment) => segment.toLowerCase() === ".relay")) {
+    return "is inside Relay's control/state directory; Relay state and secrets are not upload fixtures";
+  }
+  const dotfile = segments.find((segment) => segment !== ".." && segment.startsWith("."));
+  if (dotfile) {
+    return `contains dotfile path segment ${JSON.stringify(dotfile)}; dotfiles and dot-directories may contain secrets`;
+  }
+  const basename = segments.at(-1)?.replace(/[. ]+$/u, "") ?? "";
+  const extensionIndex = basename.lastIndexOf(".");
+  const extension = extensionIndex >= 0 ? basename.slice(extensionIndex).toLowerCase() : "";
+  if (BLOCKED_UPLOAD_EXTENSIONS.has(extension)) {
+    return `uses blocked extension ${JSON.stringify(extension)}; private keys, credential containers, and local databases are not upload fixtures`;
+  }
+  return undefined;
+}
+
+async function realpathIfExists(path: string): Promise<string | undefined> {
+  try {
+    return await realpath(path);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Relay's state root is `.relay` by default but can be relocated with
+ * RELAY_STATE_DIR. Check the real configured root as well as the default so a
+ * non-dot state directory inside the workspace does not become a secret-store
+ * bypass. */
+async function relayUploadStateRoots(workspaceRoot: string): Promise<string[]> {
+  const candidates = new Set([resolve(workspaceRoot, ".relay")]);
+  const configured = process.env.RELAY_STATE_DIR?.trim();
+  if (configured) candidates.add(configured);
+  const roots: string[] = [];
+  for (const candidate of candidates) {
+    const real = await realpathIfExists(candidate);
+    if (real) roots.push(real);
+  }
+  return roots;
+}
+
+function rejectSensitiveUploadPath(reference: string): void {
+  const rejection = sensitiveUploadPathRejection(reference);
+  if (rejection) throw new Error(`upload-file: ${JSON.stringify(reference)} ${rejection}`);
+}
+
 /** Resolve a workspace-relative upload reference to a real file inside the
  * workspace root. Absolute paths, `..` escapes, and symlinks pointing outside
  * the workspace are all traversal: an act decision must never become a path
- * to arbitrary host files. */
+ * to arbitrary host files. Dotfiles, Relay state, private keys, credential
+ * containers, and local databases stay closed even when they are inside the
+ * workspace: a web page must not turn a file input into a secret reader. Both
+ * the written reference and the resolved symlink target are checked. */
 export async function resolveWorkspaceUploadFile(
   file: string,
   workspaceRoot?: string,
@@ -380,6 +475,7 @@ export async function resolveWorkspaceUploadFile(
   if (isAbsolute(trimmed)) {
     throw new Error("upload-file: file must be workspace-relative, not absolute");
   }
+  rejectSensitiveUploadPath(trimmed);
   const rootInput =
     workspaceRoot ?? process.env.RELAY_WORKSPACE_ROOT?.trim() ?? findWorkspaceRoot();
   const root = await realpath(rootInput);
@@ -389,9 +485,22 @@ export async function resolveWorkspaceUploadFile(
   } catch {
     throw new Error(`upload-file: ${JSON.stringify(trimmed)} does not exist in the workspace`);
   }
-  const local = relative(root, real);
-  if (isAbsolute(local) || local === ".." || local.startsWith("../") || local === "") {
+  if (!uploadPathInsideOrEqual(root, real) || real === root) {
     throw new Error(`upload-file: ${JSON.stringify(trimmed)} escapes the workspace root`);
+  }
+  const local = relative(root, real);
+  const resolvedRejection = sensitiveUploadPathRejection(local);
+  if (resolvedRejection) {
+    throw new Error(
+      `upload-file: ${JSON.stringify(trimmed)} resolves to ${JSON.stringify(local)}, which ${resolvedRejection}`,
+    );
+  }
+  for (const stateRoot of await relayUploadStateRoots(root)) {
+    if (uploadPathInsideOrEqual(stateRoot, real)) {
+      throw new Error(
+        `upload-file: ${JSON.stringify(trimmed)} is inside Relay's control/state directory; Relay state and secrets are not upload fixtures`,
+      );
+    }
   }
   const stats = await stat(real);
   if (!stats.isFile()) throw new Error(`upload-file: ${JSON.stringify(trimmed)} is not a file`);

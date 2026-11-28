@@ -21,9 +21,11 @@ import { browserSessionForDevice } from "../browser/browser-live-handles.js";
 import {
   actCandidates,
   actDecisionSchema,
+  actDecisionUploadFiles,
   actPrompt,
   concreteStepsForDecision,
   normalizeActDecision,
+  uploadFileActDecisionRejection,
   type ActAtomicDecision,
   type ActCandidate,
   type ActDecision,
@@ -361,6 +363,29 @@ async function runActStepLoop(
     if (decision.action === "impossible") {
       record({ action: "impossible", reason, history });
       throw new Error(`Could not ${lowerFirst(step.intent)}: ${reason}`);
+    }
+    const uploadRejection = uploadFileActDecisionRejection(decision, step.intent);
+    if (uploadRejection) {
+      // A page can pressure the model toward a workspace secret, but it cannot
+      // broaden the authored step. Reject before concrete translation so even
+      // a batch's innocent-looking prefix never runs, then tell the model the
+      // exact authored constraint on the next round trip. This policy applies
+      // only here in the model loop; cached replay and exact authored steps
+      // are already trusted recipe content and never pass through it.
+      const feedback = secretText(uploadRejection);
+      // The blocked reference is local security evidence, but it is kept out
+      // of `feedback`/history because untrusted model output must not become
+      // the next prompt. Bound it so a pathological string cannot flood the
+      // artifact stream either.
+      const files = actDecisionUploadFiles(decision).map((file) => {
+        const scrubbed = secretText(file);
+        return scrubbed.length > 240 ? `${scrubbed.slice(0, 237)}...` : scrubbed;
+      });
+      record({ action: "upload-file-rejected", reason: feedback, files });
+      ctx.log(`act: ${feedback}`);
+      history.push(feedback);
+      if (attempt === max) break;
+      continue;
     }
     if (decisionNeedsUnavailableGeometry(decision, geometry)) {
       // Coordinate actuation without a proven screenshot-to-logical mapping

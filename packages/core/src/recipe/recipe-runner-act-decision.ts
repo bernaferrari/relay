@@ -215,6 +215,165 @@ export type ActDecision =
       finishesIntent?: boolean;
     };
 
+const INTENT_FILE_TOKEN = /"([^"\n]+)"|'([^'\n]+)'|`([^`\n]+)`|(\S+)/gu;
+
+function stripFileMentionPunctuation(value: string): string {
+  return value
+    .trim()
+    .replace(/^[\s"'`“”‘’([{<]+/u, "")
+    .replace(/[\s"'`“”‘’)\]}<>.,;:!?]+$/u, "");
+}
+
+/** Basename for policy comparison on either separator family. This is policy
+ * only — filesystem resolution still belongs to the browser actuator. */
+export function uploadFileBasename(reference: string): string {
+  return (
+    reference
+      .split(/[\\/]+/u)
+      .filter((segment) => segment !== "")
+      .at(-1)
+      ?.trim() ?? ""
+  );
+}
+
+function fileMentionReference(mention: string): string {
+  if (!/^https?:\/\//iu.test(mention)) return mention;
+  try {
+    const url = new URL(mention);
+    return url.pathname === "/" ? "" : url.pathname;
+  } catch {
+    return "";
+  }
+}
+
+/** Common bare web suffixes. A bare host or email address is ambiguous with a
+ * dotted file name (`design.ai` in particular), so when an author means one of
+ * those files they can disambiguate it by writing a workspace path. Failing
+ * closed on this ambiguity is safer than treating every destination host in a
+ * navigation sentence as permission to upload a same-named workspace file. */
+const COMMON_WEB_SUFFIXES = new Set([
+  "ai",
+  "app",
+  "au",
+  "biz",
+  "ca",
+  "cn",
+  "co",
+  "com",
+  "de",
+  "dev",
+  "edu",
+  "fr",
+  "gov",
+  "info",
+  "io",
+  "jp",
+  "me",
+  "mil",
+  "net",
+  "online",
+  "org",
+  "site",
+  "store",
+  "tech",
+  "uk",
+  "us",
+  "xyz",
+]);
+
+function bareWebAddressMention(mention: string, reference: string): boolean {
+  if (reference.includes("/") || reference.includes("\\")) return false;
+  const parts = mention.toLowerCase().split("@");
+  if (parts.length > 2) return false;
+  const host = parts.at(-1) ?? "";
+  if (!/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,24}$/u.test(host)) return false;
+  const suffix = host.split(".").at(-1) ?? "";
+  return COMMON_WEB_SUFFIXES.has(suffix);
+}
+
+function filenameMention(candidate: string): string | undefined {
+  const mention = stripFileMentionPunctuation(candidate);
+  if (!mention) return undefined;
+  const reference = fileMentionReference(mention);
+  if (!reference || bareWebAddressMention(mention, reference)) return undefined;
+  const basename = uploadFileBasename(reference);
+  if (!basename) return undefined;
+  const extension = /\.([a-z0-9]{1,16})$/iu.exec(basename)?.[1];
+  if (extension && /[a-z]/iu.test(extension)) return basename;
+  // Extensionless files are still nameable when the author wrote a path;
+  // bare English words are not file mentions.
+  if (reference.includes("/") || reference.includes("\\")) return basename;
+  return undefined;
+}
+
+/** File basenames the authored plain-English step plausibly names. Quoted
+ * mentions can contain spaces; unquoted mentions are whitespace-delimited.
+ * Version-looking tokens such as `1.2` do not count because their extension
+ * has no letter. */
+export function actIntentUploadFileNames(intent: string): string[] {
+  const mentions = new Map<string, string>();
+  for (const match of intent.matchAll(INTENT_FILE_TOKEN)) {
+    const token = match[1] ?? match[2] ?? match[3] ?? match[4] ?? "";
+    const mention = filenameMention(token);
+    if (!mention) continue;
+    const key = mention.toLowerCase();
+    if (!mentions.has(key)) mentions.set(key, mention);
+  }
+  return [...mentions.values()];
+}
+
+function uploadFileActions(
+  decision: ActDecision,
+): Extract<ActAtomicDecision, { action: "upload-file" }>[] {
+  if (decision.action === "upload-file") return [decision];
+  if (decision.action !== "batch") return [];
+  return decision.actions.filter(
+    (item): item is Extract<ActAtomicDecision, { action: "upload-file" }> =>
+      item.action === "upload-file",
+  );
+}
+
+/** Raw upload references in a model decision, for local evidence only. These
+ * strings must not be copied into model feedback: they are untrusted output. */
+export function actDecisionUploadFiles(decision: ActDecision): string[] {
+  return uploadFileActions(decision).map((upload) => upload.file);
+}
+
+function disjunction(values: readonly string[]): string {
+  const quoted = values.map((value) => JSON.stringify(value));
+  if (quoted.length <= 1) return quoted.join("");
+  if (quoted.length === 2) return `${quoted[0]} or ${quoted[1]}`;
+  return `${quoted.slice(0, -1).join(", ")}, or ${quoted.at(-1)}`;
+}
+
+/** Model-emitted upload decisions are confined to files the authored step
+ * itself names. The comparison is basename-only by design: plain English
+ * ordinarily names `avatar.png`, not the workspace layout that contains it,
+ * and case-insensitive matching mirrors user-facing file pickers. Recorded
+ * or hand-authored exact steps never pass through this decision policy.
+ *
+ * The feedback deliberately does not echo the model-chosen path: that string
+ * is untrusted model output and would otherwise become prompt content. */
+export function uploadFileActDecisionRejection(
+  decision: ActDecision,
+  intent: string,
+): string | undefined {
+  const uploads = uploadFileActions(decision);
+  if (!uploads.length) return undefined;
+  const allowed = actIntentUploadFileNames(intent);
+  if (!allowed.length) {
+    return "upload-file is not allowed for this step because the step does not name a workspace file; name the exact file in the step or record the upload as an exact step";
+  }
+  const allowedKeys = new Set(allowed.map((name) => name.toLowerCase()));
+  for (const upload of uploads) {
+    const chosen = uploadFileBasename(upload.file);
+    if (!chosen || !allowedKeys.has(chosen.toLowerCase())) {
+      return `upload-file is not allowed for this step: the step names ${disjunction(allowed)}; choose one of those file names or record the upload as an exact step`;
+    }
+  }
+  return undefined;
+}
+
 export function normalizeAtomicDecision(
   raw: Omit<z.infer<typeof atomicActionSchema>, "action"> & {
     action: z.infer<typeof atomicActionSchema>["action"];
@@ -364,7 +523,7 @@ export function actPrompt(input: {
     '- "select" with candidateId and option for a native dropdown.',
     '- "press-key" with key (and modifiers) for keyboard shortcuts like Escape, Tab, or controlOrMeta+k.',
     '- "drag" with candidateId (what to drag) and targetCandidateId (where to drop it) for reordering, drag-and-drop, or a slider.',
-    '- "upload-file" with file (a workspace-relative path) and candidateId of the file input when the step attaches a file.',
+    '- "upload-file" with file (a workspace-relative path) and candidateId of the file input when the step attaches a file. The file basename must be one explicitly named in the step; if the step names no file, do not use upload-file.',
     '- "switch-tab" with index (zero-based) or url (matching exactly one open page) when the step continues in another browser tab.',
     ...(input.coordinateActuation
       ? [

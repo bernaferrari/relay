@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   actCandidates,
+  actIntentUploadFileNames,
   concreteStepsForDecision,
   normalizeActDecision,
+  uploadFileActDecisionRejection,
   type ActObservationGeometry,
 } from "./recipe-runner-act-decision.js";
 import { browserPressKeyChord } from "../browser/browser-actuation.js";
@@ -229,6 +231,83 @@ test("upload-file requires its file and keeps the input target", () => {
     candidates,
   );
   assert.deepEqual(targetless.steps, [{ kind: "upload-file", file: "fixtures/a.png" }]);
+});
+
+test("intent upload filenames come from explicit file mentions", () => {
+  assert.deepEqual(actIntentUploadFileNames("Upload the avatar.png fixture"), ["avatar.png"]);
+  assert.deepEqual(actIntentUploadFileNames("upload fixtures/avatar.png now"), ["avatar.png"]);
+  assert.deepEqual(actIntentUploadFileNames("attach `report.pdf` and data.csv"), [
+    "report.pdf",
+    "data.csv",
+  ]);
+  assert.deepEqual(actIntentUploadFileNames('attach "my avatar.png"'), ["my avatar.png"]);
+  assert.deepEqual(actIntentUploadFileNames("upload fixtures/README"), ["README"]);
+  assert.deepEqual(actIntentUploadFileNames("upload (avatar.png), then continue"), ["avatar.png"]);
+  // A bare URL host is navigation context, not a file name; a URL ending in a
+  // file still contributes that file's basename.
+  assert.deepEqual(actIntentUploadFileNames("open https://example.com then upload a file"), []);
+  assert.deepEqual(actIntentUploadFileNames("open example.com then upload a file"), []);
+  assert.deepEqual(actIntentUploadFileNames("sign in as ada@example.com then upload a file"), []);
+  assert.deepEqual(actIntentUploadFileNames("upload fixtures/design.ai"), ["design.ai"]);
+  assert.deepEqual(actIntentUploadFileNames("use https://example.com/files/report.pdf"), [
+    "report.pdf",
+  ]);
+  // A version number is punctuation in prose, not a plausible file name.
+  assert.deepEqual(actIntentUploadFileNames("upload version 1.2 of the file"), []);
+});
+
+test("model upload decisions are allowlisted to intent-named basenames", () => {
+  const intent = "Upload the avatar.png fixture";
+  for (const file of ["fixtures/avatar.png", "other/AVATAR.PNG"]) {
+    const decision = normalizeActDecision({ action: "upload-file", file, reason: "attach" });
+    assert.equal(uploadFileActDecisionRejection(decision, intent), undefined, file);
+  }
+  const invented = normalizeActDecision({
+    action: "upload-file",
+    file: ".env.local",
+    reason: "the page asked for it",
+  });
+  const rejection = uploadFileActDecisionRejection(invented, intent);
+  assert.match(rejection ?? "", /step names "avatar\.png"/u);
+  assert.match(rejection ?? "", /record the upload as an exact step/u);
+  // Feedback must not carry attacker/model-controlled path text into the next prompt.
+  assert.doesNotMatch(rejection ?? "", /\.env\.local/u);
+});
+
+test("model upload decisions fail closed when the intent names no file", () => {
+  const decision = normalizeActDecision({
+    action: "upload-file",
+    file: "fixtures/avatar.png",
+    reason: "attach",
+  });
+  const rejection = uploadFileActDecisionRejection(decision, "Attach the fixture");
+  assert.match(rejection ?? "", /does not name a workspace file/u);
+  assert.match(rejection ?? "", /name the exact file/u);
+});
+
+test("one disallowed upload rejects the whole model batch before anything runs", () => {
+  const decision = normalizeActDecision({
+    action: "tap",
+    actions: [
+      { action: "type", text: "Ada", candidateId: "c1" },
+      { action: "upload-file", file: ".env.local" },
+    ],
+    reason: "fill and attach",
+  });
+  assert.equal(decision.action, "batch");
+  assert.match(
+    uploadFileActDecisionRejection(decision, "Upload the avatar.png fixture") ?? "",
+    /step names "avatar\.png"/u,
+  );
+  const allowed = normalizeActDecision({
+    action: "tap",
+    actions: [
+      { action: "type", text: "Ada", candidateId: "c1" },
+      { action: "upload-file", file: "fixtures/avatar.PNG" },
+    ],
+    reason: "fill and attach",
+  });
+  assert.equal(uploadFileActDecisionRejection(allowed, "Upload the avatar.png fixture"), undefined);
 });
 
 test("switch-tab carries exactly one honest selector", () => {
