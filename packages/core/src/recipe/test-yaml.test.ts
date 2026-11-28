@@ -126,3 +126,73 @@ test("a saved Test round-trips through its file", () => {
     ],
   });
 });
+
+test("network stubs round-trip through a test file", () => {
+  const yaml = testToYaml(
+    {
+      name: "Empty cart",
+      startUrl: "https://shop.example/cart",
+      stubs: [
+        {
+          url: "**/api/cart/items",
+          method: "GET",
+          status: 200,
+          json: [],
+        },
+        {
+          url: "**/api/payment",
+          method: "POST",
+          status: 500,
+          json: { error: "payment_unavailable" },
+          delayMs: 25,
+        },
+      ],
+      steps: [
+        {
+          id: "a",
+          kind: "instruction",
+          intent: "Open the cart",
+          binding: { status: "unresolved", reason: "x" },
+        },
+      ],
+    } as never,
+    "shop.example",
+    "empty-cart",
+  );
+  assert.match(yaml, /stubs:\n {2}- url: "\*\*\/api\/cart\/items"/u);
+  const parsed = parseTestYaml(yaml);
+  assert.equal(parsed.stubs?.length, 2);
+  assert.deepEqual(parsed.stubs?.[1], {
+    url: "**/api/payment",
+    method: "POST",
+    status: 500,
+    json: { error: "payment_unavailable" },
+    delayMs: 25,
+  });
+});
+
+test("network stub validation names static-value mistakes", () => {
+  assert.throws(
+    () =>
+      parseTestYaml(`name: x
+url: https://shop.example
+stubs:
+  - url: "**/api/session"
+    json:
+      token: "{{session_token}}"
+steps: [Open the cart]
+`),
+    /static.*interpolation|interpolation.*static/u,
+  );
+  assert.throws(
+    () =>
+      parseTestYaml(`name: x
+url: https://shop.example
+stubs:
+  - url: "**/api/a"
+  - url: "**/api/a"
+steps: [Open the cart]
+`),
+    /duplicates an earlier stub matcher/u,
+  );
+});

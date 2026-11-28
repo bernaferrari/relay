@@ -1834,3 +1834,62 @@ describe("describeRecipeStep", () => {
     assert.deepEqual(glyphsForStep({ kind: "flow", flow: "logout" }), ["store"]);
   });
 });
+
+describe("execution-plan network stubs", () => {
+  it("round-trips static browser fixtures in the execution plan", () => {
+    const recipe = parseRecipeYaml(`schemaVersion: 1
+id: stubbed-checkout
+name: Stubbed checkout
+stubs:
+  - url: "**/api/cart/items"
+    method: get
+    json: []
+  - url: "**/api/payment"
+    method: POST
+    status: 500
+    json:
+      error: payment_unavailable
+    delayMs: 20
+steps:
+  - kind: sleep
+    ms: 1
+`);
+    assert.equal(recipe.stubs?.length, 2);
+    assert.equal(recipe.stubs?.[0]?.method, "GET");
+    const output = formatRecipeYaml(recipe);
+    assert.match(output, /^stubs:/mu);
+    assert.equal(output, formatRecipeYaml(parseRecipeYaml(output)));
+    assert.deepEqual(parseRecipeYaml(output).stubs, recipe.stubs);
+  });
+
+  it("rejects interpolation, duplicate matchers, unknown fields, and impossible bodies", () => {
+    const source = (stub: string) => `schemaVersion: 1
+id: bad-stubs
+name: Bad stubs
+stubs:
+${stub}
+steps: []
+`;
+    assert.throws(
+      () => parseRecipeYaml(source('  - url: "**/api/session"\n    json: "{{token}}"\n')),
+      /static.*interpolation|interpolation.*static/u,
+    );
+    assert.throws(
+      () => parseRecipeYaml(source('  - url: "**/api/a"\n  - url: "**/api/a"\n')),
+      /duplicates an earlier stub matcher/u,
+    );
+    assert.throws(
+      () => parseRecipeYaml(source('  - url: "**/api/a"\n    headers:\n      x: y\n')),
+      /unrecognized key|headers/u,
+    );
+    assert.throws(
+      () => parseRecipeYaml(source('  - url: "**/api/a"\n    status: 204\n    json: []\n')),
+      /not valid for status 204/u,
+    );
+    assert.throws(
+      () => parseRecipeYaml(source('  - url: "/api/a"\n')),
+      /absolute URL or a glob beginning with \*/u,
+    );
+    assert.throws(() => parseRecipeYaml(source('  - url: "**/api/{a"\n')), /unmatched '\{'/u);
+  });
+});

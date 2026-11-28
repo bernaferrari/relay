@@ -39,6 +39,11 @@ export function compileAppMapCombine(
   for (const testId of combine.testIds) {
     const test = map.tests?.[testId];
     if (!test) throw new Error(`Test ${testId} is missing`);
+    if (test.stubs?.length) {
+      throw new Error(
+        `Network stubs in ${test.name} cannot be scoped inside a combined test; run it individually`,
+      );
+    }
     const effectiveTest = {
       ...test,
       ...(combine.captures?.[testId] ? { capture: combine.captures[testId] } : {}),

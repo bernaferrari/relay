@@ -93,6 +93,7 @@ test("browser proof collection denies visual and body secrets before durable wri
       },
     ],
     networkDropped: 0,
+    networkStubs: [],
     stopTrace: async () => {
       calls.trace += 1;
     },
@@ -189,6 +190,7 @@ test("browser proof popup topology masks credentials even when broad redaction i
     pageErrorsDropped: 0,
     network: [],
     networkDropped: 0,
+    networkStubs: [],
     stopTrace: async (path) => {
       traceCalls += 1;
       await writeFile(path, "trace contains Authorization: Bearer popup-secret");

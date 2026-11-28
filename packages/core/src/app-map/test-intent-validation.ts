@@ -16,6 +16,7 @@ import {
 } from "@relay/protocol";
 import { BROWSER_ENGINES } from "@relay/protocol";
 import { validateRecipeSteps } from "../recipe/recipe-validation.js";
+import { parseRecipeNetworkStubs } from "../recipe/recipe-network-stubs.js";
 import { appMapFail } from "./errors.js";
 import { isCacheablePlainEnglishStepKind } from "./act-cache-steps.js";
 import { assertActions, assertTarget } from "./action-validation.js";
@@ -542,6 +543,7 @@ export function assertScenarioTest(test: AppMapScenarioTest, label: string): voi
       "family",
       "nativeRouteCompanions",
       "capture",
+      "stubs",
       "surfaceBindings",
       "validation",
       "startingState",
@@ -562,6 +564,13 @@ export function assertScenarioTest(test: AppMapScenarioTest, label: string): voi
     (typeof test.startUrl !== "string" || !/^https?:\/\/\S+$/iu.test(test.startUrl))
   ) {
     appMapFail("invalid-map", `${label}.startUrl must be an http(s) address`);
+  }
+  if (test.stubs !== undefined) {
+    try {
+      parseRecipeNetworkStubs(test.stubs, `${label}.stubs`);
+    } catch (error) {
+      appMapFail("invalid-map", error instanceof Error ? error.message : String(error));
+    }
   }
   if (test.kind !== "scenario") appMapFail("invalid-map", `${label}.kind must be scenario`);
   if (test.intentSchemaVersion !== APP_MAP_TEST_INTENT_SCHEMA_VERSION) {
