@@ -62,7 +62,27 @@ export type ProductTestSummary = {
   recentRun?: ProductRunSummary;
   /** Recent runs keep flipping between passing and not passing. */
   flaky?: boolean;
+  /** Where the Test runs, from its latest Run, else its recording's device. */
+  platform?: ProductTestPlatform;
+  /** The last screen the Test reached: `relay-run-thumbnail://<runId>` for the
+   * latest Run's final frame, else the recording's last `relay-evidence://` frame. */
+  thumbnailUri?: string;
 };
+
+export type ProductTestPlatform = "web" | "ios" | "android";
+
+const RUN_THUMBNAIL_SCHEME = "relay-run-thumbnail://";
+
+export function runThumbnailUri(runId: string): string {
+  return `${RUN_THUMBNAIL_SCHEME}${encodeURIComponent(runId)}`;
+}
+
+/** The Run id behind a `relay-run-thumbnail://` reference, if it is one. */
+export function runIdFromThumbnailUri(uri: string): string | undefined {
+  if (!uri.startsWith(RUN_THUMBNAIL_SCHEME)) return undefined;
+  const id = decodeURIComponent(uri.slice(RUN_THUMBNAIL_SCHEME.length));
+  return id || undefined;
+}
 
 export type ProductTestDetail = ProductTestSummary & {
   description?: string;
@@ -551,6 +571,11 @@ function projectTestSummary(
     );
   const recentRun = history[0];
   const flaky = isFlaky(history);
+  const platform = testPlatform(map, test, recentRun);
+  const thumbnailUri =
+    recentRun && (recentRun.frameCount ?? 0) > 0
+      ? runThumbnailUri(recentRun.id)
+      : lastRecordingFrame(map, test.steps)?.uri;
   return {
     id: test.id,
     name: test.name,
@@ -563,7 +588,62 @@ function projectTestSummary(
     href: routeUrls.test(test.id),
     ...(recentRun ? { recentRun } : {}),
     ...(flaky ? { flaky } : {}),
+    ...(platform ? { platform } : {}),
+    ...(thumbnailUri ? { thumbnailUri } : {}),
   };
+}
+
+function productPlatform(value: string | undefined): ProductTestPlatform | undefined {
+  if (value === "ios" || value === "android") return value;
+  if (value === "browser" || value === "web") return "web";
+  return undefined;
+}
+
+function testPlatform(
+  map: AppMap,
+  test: AppMapScenarioTest,
+  recentRun: ProductRunSummary | undefined,
+): ProductTestPlatform | undefined {
+  const fromRun = productPlatform(recentRun?.platform);
+  if (fromRun) return fromRun;
+  const profileId = map.connections ? recordedTestProfileId(map, test) : undefined;
+  // Partial or legacy maps may omit these records.
+  const variants = Object.values(map.screenVariants ?? {});
+  const recorded = profileId
+    ? variants.find((variant) => variant.targetProfile?.id === profileId)
+    : undefined;
+  const fromRecording = productPlatform(recorded?.targetProfile?.platform);
+  if (fromRecording) return fromRecording;
+  // An app captured on one platform only can still say which.
+  const seen = new Set(
+    variants.map((variant) => productPlatform(variant.targetProfile?.platform)).filter(Boolean),
+  );
+  return seen.size === 1 ? ([...seen][0] as ProductTestPlatform) : undefined;
+}
+
+/** The final saved frame of a Test's recording, walking steps in order. */
+function lastRecordingFrame(
+  map: AppMap,
+  steps: readonly AppMapScenarioTestStep[],
+): { uri: string } | undefined {
+  let last: { uri: string } | undefined;
+  for (const step of steps) {
+    if (step.binding?.status === "resolved" && step.binding.kind === "connections") {
+      for (const id of step.binding.connectionIds) {
+        const frame = map.connections?.[id]?.recordingSource?.frames?.at(-1);
+        if (frame) last = frame;
+      }
+    }
+    const children =
+      step.kind === "decision"
+        ? [...step.thenSteps, ...(step.elseSteps ?? [])]
+        : step.kind === "loop"
+          ? step.steps
+          : [];
+    const nested = lastRecordingFrame(map, children);
+    if (nested) last = nested;
+  }
+  return last;
 }
 
 /** At least two flips between passing and not passing in the last six finished runs. */

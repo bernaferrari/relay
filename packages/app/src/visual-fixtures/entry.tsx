@@ -273,9 +273,13 @@ const catalogService: CatalogProductService = {
             status: "ready",
             updatedAt: FIXTURE_TIME - 60_000,
             href: "/tests/test-checkout",
+            platform: "web",
+            thumbnailUri: "relay-run-thumbnail://run-1",
           },
         ]
       : [],
+  getTestThumbnail: async () =>
+    new Blob([planCaptureSvg("frames/0-5.png")], { type: "image/svg+xml" }),
   getTest: async () => undefined,
   listRuns: async () =>
     fixture === "runs-large"

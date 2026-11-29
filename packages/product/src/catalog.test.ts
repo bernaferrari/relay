@@ -11,6 +11,8 @@ import {
   projectProductRuns,
   projectProductTests,
   isFlaky,
+  runIdFromThumbnailUri,
+  runThumbnailUri,
 } from "./catalog.js";
 
 function app(id: string, name: string, tests: Record<string, AppMapScenarioTest>): AppMap {
@@ -109,6 +111,48 @@ test("projects production app Maps into app-scoped tests with recent run links",
   assert.equal(summaries[0]?.recentRun?.id, "run-new");
   assert.equal(summaries[0]?.recentRun?.links.test, "/tests/ready");
   assert.equal(summaries[1]?.href, "/tests/attention");
+});
+
+test("summaries carry the platform and the last screen the test reached", () => {
+  const map = app("app-one", "Shopping", { ready: scenario("ready", "Checkout") });
+  map.connections = {
+    "connection-1": {
+      recordingSource: {
+        evidenceIds: ["e1", "e2"],
+        frames: [
+          { evidenceId: "e1", uri: "relay-evidence://first", role: "before" },
+          { evidenceId: "e2", uri: "relay-evidence://last", role: "after" },
+        ],
+      },
+    },
+  } as unknown as AppMap["connections"];
+  map.screenVariants = {
+    home: { evidenceIds: ["e1"], targetProfile: { id: "phone", platform: "ios" } },
+  } as unknown as AppMap["screenVariants"];
+  const recorded = projectProductTests([map])[0];
+  assert.equal(recorded?.platform, "ios");
+  assert.equal(recorded?.thumbnailUri, "relay-evidence://last");
+
+  const ran = projectProductTests(
+    [map],
+    [
+      run({
+        id: "run 1",
+        action: "app-map:app-one:test:ready:run",
+        status: "ok",
+        queuedAt: 2,
+        frameCount: 3,
+        platform: "browser",
+      }),
+    ],
+  )[0];
+  assert.equal(ran?.platform, "web");
+  assert.equal(ran?.thumbnailUri, runThumbnailUri("run 1"));
+  assert.equal(runIdFromThumbnailUri(ran!.thumbnailUri!), "run 1");
+
+  const bare = projectProductTests([app("app-two", "Admin", { x: scenario("x", "X") })])[0];
+  assert.equal(bare?.platform, undefined);
+  assert.equal(bare?.thumbnailUri, undefined);
 });
 
 test("a test not yet confirmed by a run stays runnable; running it confirms it", () => {

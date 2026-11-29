@@ -139,6 +139,7 @@ async function render(
     listSuites?: () => Promise<readonly ProductSuite[]>;
     platform?: Platform;
     productService?: RecordingProductService;
+    getTestThumbnail?: CatalogProductService["getTestThumbnail"];
   } = {},
 ) {
   const history = createMemoryHistory({ initialEntries: [path] });
@@ -151,6 +152,7 @@ async function render(
     getTest: async () => undefined,
     listRuns: async () => options.runs ?? [],
     getRun: async () => undefined,
+    ...(options.getTestThumbnail ? { getTestThumbnail: options.getTestThumbnail } : {}),
   };
   await act(async () => {
     root.render(
@@ -285,6 +287,42 @@ describe("Tests home", () => {
         (link) => link.textContent === "Edit draft",
       ),
     ).toBe(true);
+  });
+  it("shows each test's platform and the last screen it reached", async () => {
+    const requested: string[] = [];
+    const getTestThumbnail = async (uri: string) => {
+      requested.push(uri);
+      return new Blob([new Uint8Array([1])], { type: "image/png" });
+    };
+    vi.stubGlobal("IntersectionObserver", undefined);
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static createObjectURL = vi.fn(() => "blob:thumb");
+        static revokeObjectURL = vi.fn();
+      },
+    );
+    try {
+      await render("/tests?app=app-shop", {
+        tests: [
+          { ...login, platform: "ios", thumbnailUri: "relay-run-thumbnail://run-login" },
+          { ...cart, platform: "web" },
+        ],
+        getTestThumbnail,
+      });
+      const loginRow = main().querySelector('a[href="/tests/test-login"]')!;
+      const cartRow = main().querySelector('a[href="/tests/test-cart"]')!;
+      expect(loginRow.textContent).toContain("iOS");
+      expect(cartRow.textContent).toContain("Web");
+      expect(requested).toEqual(["relay-run-thumbnail://run-login"]);
+      expect(loginRow.querySelector('[data-slot="test-thumb"] img')?.getAttribute("src")).toBe(
+        "blob:thumb",
+      );
+      // No screen yet: a quiet empty frame, not an error.
+      expect(cartRow.querySelector('[data-slot="test-thumb"]')?.children).toHaveLength(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
   it("preserves the app on an Edit draft link when two apps share a test id", async () => {
     const drafts = [

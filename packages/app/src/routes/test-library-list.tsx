@@ -1,11 +1,13 @@
 /** @jsxImportSource react */
-import type { ProductTestSummary } from "@relay/product/catalog";
+import type { ProductTestPlatform, ProductTestSummary } from "@relay/product/catalog";
+import { Badge } from "@relay/ui-react/components/badge";
 import { Button } from "@relay/ui-react/components/button";
 import { Link } from "@tanstack/react-router";
 import { Play } from "lucide-react";
 import { ReadinessMark } from "../components/product-patterns";
 import { StatusPill, runStateOf } from "../components/run-status";
 import { libraryRowSurface } from "../components/library-row-styles";
+import { TestThumb } from "../components/test-thumb";
 import type { ProductSuite } from "../data/suite-profile-product-service";
 import { isTestDraft, testLibraryName, runTime, relativeTime } from "./test-library-presentation";
 
@@ -67,13 +69,27 @@ function TestRow({
           }}
           className="flex min-h-12 min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3 pl-3 focus-visible:relative focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-ring"
         >
-          <span className="grid min-w-0 flex-1 basis-48 gap-0.5">
-            <strong className="text-sm font-normal text-foreground text-pretty">
-              {testLibraryName(test)}
-            </strong>
-            <span className="text-xs text-muted-foreground">
-              {showAppName ? `${test.appName} · ` : ""}
-              {test.stepCount} {test.stepCount === 1 ? "step" : "steps"}
+          <span className="flex min-w-0 flex-1 basis-48 items-center gap-3">
+            <TestThumb {...(test.thumbnailUri ? { uri: test.thumbnailUri } : {})} />
+            <span className="grid min-w-0 flex-1 gap-0.5">
+              <strong className="text-sm font-normal text-foreground text-pretty">
+                {testLibraryName(test)}
+              </strong>
+              <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+                {showAppName ? <span>{test.appName}</span> : null}
+                {test.platform ? (
+                  <Badge
+                    variant="outline"
+                    className="h-4 rounded-sm px-1 text-caption font-normal text-muted-foreground"
+                  >
+                    {platformLabel(test.platform)}
+                  </Badge>
+                ) : null}
+                {showAppName || test.platform ? <span aria-hidden="true">·</span> : null}
+                <span>
+                  {test.stepCount} {test.stepCount === 1 ? "step" : "steps"}
+                </span>
+              </span>
             </span>
           </span>
           <span
@@ -149,4 +165,8 @@ function TestRow({
       </div>
     </li>
   );
+}
+
+function platformLabel(platform: ProductTestPlatform): string {
+  return platform === "web" ? "Web" : platform === "ios" ? "iOS" : "Android";
 }
