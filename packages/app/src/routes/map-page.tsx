@@ -13,7 +13,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, getRouteApi, useRouteContext } from "@tanstack/react-router";
 import { InfiniteMapCanvas } from "../components/infinite-map-canvas";
 import { ChevronLeft, Plus } from "lucide-react";
-import { mapCoverageLine } from "../components/map-status";
+import { MapHealth, mapCoverageLine } from "../components/map-status";
 import { useScreensNewSinceVisit } from "../components/use-screens-new-since-visit";
 import { EmptyState } from "../components/product-patterns";
 import { PageLoading, RecordingProblem } from "./recording-shared";
@@ -153,9 +153,21 @@ export function MapPage() {
             <h1 className="truncate text-base leading-5 font-semibold tracking-tight">
               {map.data?.appName ?? "App"} map
             </h1>
-            <p className="truncate text-xs text-muted-foreground">
-              {coverage ?? "Run a test to see which screens it reaches"}
-            </p>
+            {coverage ? (
+              <MapHealth
+                observed={observed.data}
+                fresh={newSinceVisit.size}
+                moves={
+                  map.data?.paths.filter(
+                    (path) => path.toScreenId && path.toScreenId !== path.fromScreenId,
+                  ).length
+                }
+              />
+            ) : (
+              <p className="truncate text-xs text-muted-foreground">
+                Run a test to see which screens it reaches
+              </p>
+            )}
           </div>
         </div>
         <div

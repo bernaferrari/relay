@@ -154,7 +154,8 @@ export function InfiniteMapCanvas({
   const showScreens = screensPreference ?? !isMobile;
   const [handTool, setHandTool] = useState(false);
   const [showInteractionTargets, setShowInteractionTargets] = useState(false);
-  const [showControlOrigins, setShowControlOrigins] = useState(false);
+  // Arrows leave from the control that caused them, like a prototype hotspot.
+  const [showControlOrigins, setShowControlOrigins] = useState(true);
   const [spacePan, setSpacePan] = useState(false);
   const panningTool = handTool || spacePan;
   const [selectedPathId, setSelectedPathId] = useMapSelection(initialPathId, onPathChange);

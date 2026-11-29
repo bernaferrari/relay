@@ -8,7 +8,7 @@ export function RecordingDraftList({ drafts }: { drafts: readonly ProductRecordi
   if (!drafts.length) return null;
   return (
     <ul
-      className="m-0 grid list-none divide-y divide-border p-0"
+      className="m-0 grid list-none divide-y divide-border overflow-hidden rounded-xl border border-border bg-card p-0"
       aria-label="Saved recording drafts"
     >
       {drafts.map((draft) => (

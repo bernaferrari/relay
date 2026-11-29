@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import { Layers } from "lucide-react";
+import { ImageOff, Layers } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRouteContext } from "@tanstack/react-router";
@@ -88,7 +88,11 @@ export function RunThumb({
           }
         >
           {/* A missing preview is normal, not an error: keep the frame quiet. */}
-          {!runId ? <Layers className="size-4" /> : null}
+          {!runId ? (
+            <Layers className="size-4" />
+          ) : !loading ? (
+            <ImageOff className="size-3.5 opacity-50" />
+          ) : null}
         </span>
       )}
     </div>

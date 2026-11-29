@@ -242,7 +242,7 @@ function fixtureRun(index: number): ProductRunSummary {
     id: `run-${index + 1}`,
     title: index % 3 === 0 ? "Complete checkout" : "Apply discount and confirm total",
     testName: index % 3 === 0 ? "Complete checkout" : "Apply discount and confirm total",
-    testId: `test-${index + 1}`,
+    testId: index % 3 === 0 ? "test-checkout" : "test-discount",
     appMapId: "checkout-app",
     appName: "Checkout",
     targetName: index % 2 ? "Pixel 9" : "Golden Chromium",

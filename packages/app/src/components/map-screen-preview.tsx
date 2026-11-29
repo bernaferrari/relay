@@ -89,11 +89,18 @@ export function MapScreenPreview({
         >
           <ImageOff className={thumbnail ? "size-3.5" : "size-5"} aria-hidden="true" />
           {!thumbnail &&
-            (preview.isFetching
-              ? "Loading screen…"
-              : preview.isError
-                ? "Preview couldn’t load"
-                : "No screenshot yet")}
+            (preview.isFetching ? (
+              "Loading screen…"
+            ) : preview.isError ? (
+              "Preview couldn’t load"
+            ) : (
+              <>
+                <span className="font-medium text-foreground/80">No screenshot yet</span>
+                <span className="max-w-44 text-pretty">
+                  Run a test that reaches this screen to capture it.
+                </span>
+              </>
+            ))}
         </div>
       )}
       {uri && load && !preview.isError && (!url || loadedUrl !== url) ? (

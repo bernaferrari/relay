@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import type { PresentedMapPath } from "./map-presentation";
-import { MapEdges } from "./map-edges";
+import { ALWAYS_LABEL_LIMIT, MapEdges } from "./map-edges";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let cleanup: (() => Promise<void>) | undefined;
@@ -61,11 +61,23 @@ const lines = (container: HTMLElement, slot = "map-edge") =>
     (line) => line.getAttribute("d") ?? "",
   );
 
-it("draws forward moves quietly and keeps labels off the map", async () => {
+it("draws forward moves quietly, each labelled with what caused it", async () => {
   const container = await render([path("up", "home", "a"), path("down", "home", "b")]);
   expect(lines(container)).toHaveLength(2);
-  expect(container.querySelector('[data-slot="map-edge-label"]')).toBeNull();
+  expect(
+    [...container.querySelectorAll('[data-slot="map-edge-label"]')].map(
+      (label) => label.textContent,
+    ),
+  ).toEqual(["Open a", "Open b"]);
   expect(container.querySelectorAll('[data-slot="map-edge-arrow"]')).toHaveLength(2);
+});
+
+it("keeps labels for the active path only on busy maps", async () => {
+  const many = Array.from({ length: ALWAYS_LABEL_LIMIT + 1 }, (_, index) =>
+    path(`p${index}`, "home", index % 2 ? "a" : "b"),
+  );
+  const container = await render(many);
+  expect(container.querySelector('[data-slot="map-edge-label"]')).toBeNull();
 });
 
 it("hides moves back to an earlier screen until their screen is selected", async () => {

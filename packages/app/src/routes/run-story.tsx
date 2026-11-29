@@ -4,7 +4,7 @@ import {
   WorkspaceScreenshot,
 } from "../components/test-workspace";
 /** @jsxImportSource react */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@relay/ui-react/components/button";
 import {
@@ -40,6 +40,11 @@ import {
 import { EvidenceImageViewer } from "../components/evidence-image-viewer";
 import { ReferenceCompareLine } from "./reference-compare-dialog";
 import { StatusPill, type RunState } from "../components/run-status";
+import {
+  ReportVideoInspector,
+  type ReportVideoInterval,
+} from "../components/report-video-inspector";
+import type { ReportVideoMedia } from "../data/run-report-model";
 import { ScreenshotPlaceholder } from "../components/screenshot-placeholder";
 
 export type RunStoryStatus = "running" | "passed" | "review" | "failed" | "blocked" | "cancelled";
@@ -81,6 +86,21 @@ function StateMark({ state }: { state: StoryState }) {
   return <Circle className="size-4 shrink-0 text-muted-foreground/60" aria-label="Waiting" />;
 }
 
+/** Natural pixel size of an image URL, once it has loaded. */
+function useNaturalSize(src?: string): { width: number; height: number } | undefined {
+  const [size, setSize] = useState<{ src: string; width: number; height: number }>();
+  useEffect(() => {
+    if (!src) return;
+    const image = new Image();
+    image.onload = () => setSize({ src, width: image.naturalWidth, height: image.naturalHeight });
+    image.src = src;
+    return () => {
+      image.onload = null;
+    };
+  }, [src]);
+  return size && size.src === src && size.width > 0 ? size : undefined;
+}
+
 function useBlobUrl(blob?: Blob): string | undefined {
   const [image, setImage] = useState<{ blob: Blob; url: string }>();
   useEffect(() => {
@@ -110,6 +130,7 @@ export function RunStoryView({
   footer,
   runId,
   finishedAt,
+  video,
   crumbs,
   summary,
   notice,
@@ -142,9 +163,16 @@ export function RunStoryView({
   footer?: ReactNode;
   runId?: string;
   finishedAt?: number;
+  /** A saved run's recording; the stage can switch to it, following the selected step. */
+  video?: {
+    media: ReportVideoMedia;
+    intervalFor(actionId: string): ReportVideoInterval | undefined;
+  };
 }) {
   const allActions = useMemo(() => steps.flatMap((step) => step.actions), [steps]);
   const [pinned, setPinned] = useState<string>();
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const [stage, setStage] = useState<"screenshot" | "video">("screenshot");
   const selected =
     allActions.find((action) => action.id === pinned) ??
     [...allActions].reverse().find((action) => action.framePath);
@@ -167,18 +195,52 @@ export function RunStoryView({
   useEffect(() => {
     if (status === "running" && !pinned) currentRow.current?.scrollIntoView?.({ block: "nearest" });
   }, [currentStep?.id, status, pinned]);
+  const foldFor = (step: StoryStep) =>
+    visibleActions(step, {
+      live: status === "running",
+      open: expanded.has(step.id),
+      keep: (action) =>
+        action.id === selected?.id ||
+        Boolean(captures?.some((item) => item.framePath && item.framePath === action.framePath)),
+    });
+  const target = selected?.target && selected.framePath === framePath ? selected.target : undefined;
+  // The video follows the chosen step; before any choice it starts at the beginning.
+  const videoInterval = video && pinned ? video.intervalFor(pinned) : undefined;
+  const natural = useNaturalSize(url);
+  // Tall captures are phones (or mobile-sized browsers): show them in a device
+  // bezel so a run reads as "on a phone" at a glance, like the map does.
+  const phone = Boolean(natural && natural.height / natural.width >= 1.6);
+  const ring = natural && target ? <TargetRing size={natural} target={target} /> : null;
+  const viewer = url ? (
+    <EvidenceImageViewer
+      key={`${runId}:${framePath}`}
+      frame={{
+        id: framePath ?? "current",
+        title: "Screen at this step",
+        media: { kind: "image", src: url },
+      }}
+      {...(phone ? { className: "block size-full object-contain" } : {})}
+      onError={() => {}}
+    />
+  ) : null;
   const capturedScreen = (
     <WorkspaceScreenshot>
-      {url ? (
-        <EvidenceImageViewer
-          key={`${runId}:${framePath}`}
-          frame={{
-            id: framePath ?? "current",
-            title: "Screen at this step",
-            media: { kind: "image", src: url },
-          }}
-          onError={() => {}}
-        />
+      {url && phone && natural ? (
+        <div
+          data-slot="run-device-bezel"
+          className="relative aspect-(--device-ratio) h-full max-h-full max-w-full overflow-hidden rounded-4xl border-10 border-bezel bg-bezel shadow-xl"
+          style={{ "--device-ratio": `${natural.width} / ${natural.height}` } as CSSProperties}
+        >
+          <div className="relative size-full overflow-hidden rounded-3xl bg-card">
+            {ring}
+            {viewer}
+          </div>
+        </div>
+      ) : url ? (
+        <>
+          {ring}
+          {viewer}
+        </>
       ) : loadingFrame ? (
         <div
           role="status"
@@ -198,11 +260,19 @@ export function RunStoryView({
         />
       ) : (
         <ScreenshotPlaceholder
-          title={status === "running" ? "Starting…" : "No screenshot for this step"}
+          title={
+            status === "running"
+              ? "Starting…"
+              : status === "blocked" && !allActions.some((action) => action.framePath)
+                ? "The app never loaded"
+                : "No screenshot for this step"
+          }
           detail={
             status === "running"
               ? "The first screen appears as soon as the run reaches it."
-              : "Relay didn’t save a screen for this step. Choose another step to see its screen."
+              : status === "blocked" && !allActions.some((action) => action.framePath)
+                ? "Relay stopped before it could see a screen. Fix the problem on the left and run again."
+                : "Relay didn’t save a screen for this step. Choose another step to see its screen."
           }
         />
       )}
@@ -286,7 +356,7 @@ export function RunStoryView({
                     }
                   >
                     <ul className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-0.5">
-                      {step.actions.map((action) => (
+                      {foldFor(step).shown.map((action) => (
                         <ActionRow
                           key={action.id}
                           action={action}
@@ -304,6 +374,19 @@ export function RunStoryView({
                           onSelect={() => setPinned(action.id === pinned ? undefined : action.id)}
                         />
                       ))}
+                      <FoldToggle
+                        step={step}
+                        folded={foldFor(step).hidden}
+                        open={expanded.has(step.id)}
+                        onToggle={() =>
+                          setExpanded((current) => {
+                            const next = new Set(current);
+                            if (next.has(step.id)) next.delete(step.id);
+                            else next.add(step.id);
+                            return next;
+                          })
+                        }
+                      />
                     </ul>
                   </StepDetails>
                 </li>
@@ -314,9 +397,42 @@ export function RunStoryView({
         }
         preview={
           <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col items-center gap-4 overflow-hidden bg-stage p-4">
-            {livePreview && !pinned
-              ? livePreview(framePath ? capturedScreen : undefined)
-              : capturedScreen}
+            {video && !livePreview ? (
+              <div
+                role="group"
+                aria-label="Stage view"
+                className="flex shrink-0 items-center gap-0.5 self-center rounded-lg border border-border bg-muted/30 p-0.5"
+              >
+                {(
+                  [
+                    ["screenshot", "Screenshot"],
+                    ["video", "Video"],
+                  ] as const
+                ).map(([id, label]) => (
+                  <Button
+                    key={id}
+                    size="sm"
+                    variant={stage === id ? "secondary" : "ghost"}
+                    aria-pressed={stage === id}
+                    onClick={() => setStage(id)}
+                  >
+                    {label}
+                  </Button>
+                ))}
+              </div>
+            ) : null}
+            {video && !livePreview && stage === "video" ? (
+              <div className="grid w-full max-w-4xl min-h-0 flex-1 content-center">
+                <ReportVideoInspector
+                  video={video.media}
+                  {...(videoInterval ? { interval: videoInterval } : {})}
+                />
+              </div>
+            ) : livePreview && !pinned ? (
+              livePreview(framePath ? capturedScreen : undefined)
+            ) : (
+              capturedScreen
+            )}
             {livePreview && pinned ? (
               <div className="flex w-full shrink-0 flex-wrap items-center justify-between gap-2">
                 <span className="text-xs text-muted-foreground">Captured screenshot</span>
@@ -325,7 +441,7 @@ export function RunStoryView({
                 </Button>
               </div>
             ) : null}
-            {capture ? (
+            {capture && stage === "screenshot" ? (
               <CaptureBar
                 item={capture}
                 {...(runId ? { runId } : {})}
@@ -337,6 +453,114 @@ export function RunStoryView({
         }
       />
     </section>
+  );
+}
+
+/** Kinds that confirm what Relay saw rather than what the person did. */
+const DETAIL_KINDS = new Set<StoryActionKind>(["verify", "wait", "screenshot", "other"]);
+
+/**
+ * A finished step reads as what the person would do (tap, type, check);
+ * passing look-ups, waits and plain screenshots fold behind one disclosure.
+ * Failures, review items and the shown action always stay visible.
+ */
+export function visibleActions(
+  step: StoryStep,
+  options: { live: boolean; open: boolean; keep(action: StoryAction): boolean },
+): { shown: StoryAction[]; hidden: number } {
+  if (options.live) return { shown: step.actions, hidden: 0 };
+  const quiet = (action: StoryAction) =>
+    DETAIL_KINDS.has(action.kind) && action.state === "passed" && !options.keep(action);
+  const folded = step.actions.filter(quiet).length;
+  // Never fold a step down to nothing, and never hide a single row behind a toggle.
+  if (folded < 2 || folded === step.actions.length) return { shown: step.actions, hidden: 0 };
+  if (options.open) return { shown: step.actions, hidden: folded };
+  return { shown: step.actions.filter((action) => !quiet(action)), hidden: folded };
+}
+
+function FoldToggle({
+  step,
+  folded,
+  open,
+  onToggle,
+}: {
+  step: StoryStep;
+  folded: number;
+  open: boolean;
+  onToggle(): void;
+}) {
+  if (!folded) return null;
+  return (
+    <li>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-label={
+          open
+            ? `Hide ${folded} details in ${step.title}`
+            : `Show ${folded} more details in ${step.title}`
+        }
+        onClick={onToggle}
+        className="flex w-full items-center gap-2.5 rounded-md py-1 pr-2 pl-9 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        <ChevronRight
+          aria-hidden="true"
+          className={`size-3.5 shrink-0 transition-transform motion-reduce:transition-none ${open ? "rotate-90" : ""}`}
+        />
+        {open ? "Hide details" : `${folded} checks and screenshots`}
+      </button>
+    </li>
+  );
+}
+
+/** Rings what Relay pressed, aligned to the object-contain screenshot beneath. */
+function TargetRing({
+  size,
+  target,
+}: {
+  size: { width: number; height: number };
+  target: NonNullable<StoryAction["target"]>;
+}) {
+  const cx = target.x + target.width / 2;
+  const cy = target.y + target.height / 2;
+  const r = Math.max(14, Math.min(target.width, target.height) * 0.35, size.width * 0.012);
+  return (
+    <svg
+      role="img"
+      aria-label="Where Relay tapped"
+      data-slot="run-tap-target"
+      className="pointer-events-none absolute inset-0 z-10 size-full"
+      viewBox={`0 0 ${size.width} ${size.height}`}
+      preserveAspectRatio="xMidYMid meet"
+    >
+      <rect
+        x={target.x}
+        y={target.y}
+        width={target.width}
+        height={target.height}
+        rx="6"
+        className="fill-info/10 stroke-info"
+        strokeWidth="2"
+        vectorEffect="non-scaling-stroke"
+      />
+      <circle
+        cx={cx}
+        cy={cy}
+        r={r}
+        className="fill-info/25 stroke-info motion-reduce:hidden"
+        strokeWidth="2"
+        vectorEffect="non-scaling-stroke"
+      >
+        <animate
+          attributeName="r"
+          values={`${r * 0.6};${r * 1.4}`}
+          dur="1.4s"
+          repeatCount="indefinite"
+        />
+        <animate attributeName="opacity" values="1;0" dur="1.4s" repeatCount="indefinite" />
+      </circle>
+      <circle cx={cx} cy={cy} r={Math.max(4, r * 0.3)} className="fill-info" />
+    </svg>
   );
 }
 

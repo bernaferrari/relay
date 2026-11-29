@@ -232,11 +232,11 @@ describe("Map exploration", () => {
     const world = document.querySelector<HTMLElement>('[data-slot="map-world"]');
     expect(canvas?.tabIndex).toBe(0);
     expect(document.querySelectorAll('[data-slot="map-edge"]')).toHaveLength(1);
-    // Recorded connections are named by their accessible label, not an on-canvas chip.
+    // Recorded connections say what caused them, both to assistive tech and on the canvas.
     expect(document.querySelector('[data-slot="map-edge"]')?.getAttribute("aria-label")).toContain(
       "Open cart",
     );
-    expect(document.querySelector('[data-slot="map-edge-label"]')).toBeNull();
+    expect(document.querySelector('[data-slot="map-edge-label"]')?.textContent).toBe("Open cart");
     expect(
       document.querySelector<HTMLElement>('[data-slot="map-screen"][style*="left: 408px"]'),
     ).not.toBeNull();
@@ -639,9 +639,9 @@ it("colors screens by the latest runs and marks run-added screens new until seen
   };
   try {
     await render({ get: async () => overview, observed: async () => observed });
-    expect(document.body.textContent).toContain(
-      "2 screens · 2 reached by recent runs · 1 failing · 1 new",
-    );
+    const health = () =>
+      [...document.querySelectorAll('[data-slot="map-health"] li')].map((chip) => chip.textContent);
+    expect(health()).toEqual(["2 screens · 1 move", "1 failing", "2 tested", "1 new"]);
     const statuses = () =>
       [...document.querySelectorAll("[data-status]")].map((dot) => dot.getAttribute("data-status"));
     expect(statuses()).toEqual(expect.arrayContaining(["passing", "new"]));

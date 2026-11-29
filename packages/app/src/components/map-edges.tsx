@@ -29,11 +29,15 @@ type Geometry = {
   anchor?: MapPoint;
 };
 
+/** Above this many forward moves, labels wait for hover so the map stays legible. */
+export const ALWAYS_LABEL_LIMIT = 14;
+
 /**
  * Connections between screens. Forward moves are always drawn, quietly, behind
- * the cards. Moves back to an earlier screen appear only for the selected
- * screen or path. Labels appear only for the path under the pointer or the
- * selected one, so the map reads as screens first.
+ * the cards, each with a small label naming what caused it ("Tap Add to cart")
+ * while the map is small enough to read them all. Moves back to an earlier
+ * screen appear only for the selected screen or path. Busy maps keep labels
+ * for the path under the pointer or the selected one.
  */
 export function MapEdges({
   paths,
@@ -93,6 +97,7 @@ export function MapEdges({
     return Boolean(from && to && to.x > from.x && !isRoutineReturn(path));
   };
   const forwardPaths = paths.filter(isForward);
+  const labelAll = forwardPaths.length <= ALWAYS_LABEL_LIMIT;
   const port = (box: CardBox, index: number, count: number) =>
     box.y + box.height * (count <= 1 ? 0.5 : 0.25 + (0.5 * index) / (count - 1));
   const portIndex = (
@@ -266,7 +271,12 @@ export function MapEdges({
           const faded = Boolean((activePathId || selectedScreenId) && !active);
           const more = path.parallelPaths ? path.parallelPaths.length - 1 : 0;
           const text = `${path.label.length > 32 ? `${path.label.slice(0, 31)}…` : path.label}${more ? ` · ${more} more` : ""}`;
-          const showLabel = path.id === activePathId && depth === "over";
+          // Busy maps label only the active path; small maps label every
+          // forward move quietly beneath the cards, and the active one above.
+          const showLabel =
+            depth === "over"
+              ? path.id === activePathId || (labelAll && !geometry.returning)
+              : labelAll && !geometry.returning && !active;
           // The bottom layer owns every pointer target, so hovering never
           // re-mounts the element under the pointer. Lifted paths are drawn on
           // top, visual only.
@@ -361,8 +371,8 @@ export function MapEdges({
                     width={labelWidth}
                     height={22}
                     rx="11"
-                    className="fill-popover stroke-border"
-                    strokeWidth="0.5"
+                    className="fill-background stroke-border"
+                    strokeWidth="1"
                   />
                   <text
                     x={geometry.label.x}

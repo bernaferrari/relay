@@ -1,7 +1,8 @@
 import { libraryRowSurface, libraryRowContent } from "../components/library-row-styles";
 /** @jsxImportSource react */
 import { RunThumb } from "../components/run-thumb";
-import { StatusPill, runStateOf } from "../components/run-status";
+import { RunHistoryDots, runHistoryByRun } from "../components/run-history-dots";
+import { StatusPill, runStateOf, type RunState } from "../components/run-status";
 import { formatDuration } from "../components/run-report-formatters";
 import type { ProductRunSummary } from "@relay/product/catalog";
 import { Tabs, TabsList, TabsTrigger } from "@relay/ui-react/components/tabs";
@@ -114,6 +115,7 @@ export function RunsPage() {
       return row ? [row] : [];
     });
   }, [app, deferredQuery, runs.data, testId, view]);
+  const history = useMemo(() => runHistoryByRun(runs.data ?? [], runStateOf, runTime), [runs.data]);
   const returnFocus = useCollectionReturnFocus("relay:focus:/runs", visibleRuns, [
     "/runs/",
     "/batches/",
@@ -249,7 +251,9 @@ export function RunsPage() {
                 <span className="font-normal text-muted-foreground">{dayRuns.length}</span>
               </h2>
               <RunHistoryList runs={dayRuns}>
-                {(run, _index, interaction) => <RunRow run={run} interaction={interaction} />}
+                {(run, _index, interaction) => (
+                  <RunRow run={run} interaction={interaction} history={history.get(run.id)} />
+                )}
               </RunHistoryList>
             </section>
           ))}
@@ -291,9 +295,11 @@ export function RunsPage() {
 function RunRow({
   run,
   interaction,
+  history,
 }: {
   run: ProductRunSummary;
   interaction?: RunHistoryRowInteraction;
+  history?: readonly RunState[];
 }) {
   const location = useLocation();
   const plan = Boolean(run.batchId);
@@ -346,9 +352,12 @@ function RunRow({
       </span>
       <span className="flex min-w-0 items-center gap-3">
         <span className="grid justify-items-end gap-2">
-          <small className="text-xs text-muted-foreground tabular-nums">
-            {relativeTime(run.finishedAt ?? run.startedAt ?? run.queuedAt)}
-          </small>
+          <span className="flex items-center gap-2.5">
+            {history ? <RunHistoryDots states={history} /> : null}
+            <small className="text-xs text-muted-foreground tabular-nums">
+              {relativeTime(run.finishedAt ?? run.startedAt ?? run.queuedAt)}
+            </small>
+          </span>
           {screenshotReview ? (
             <span
               className="flex max-w-44 items-center gap-1.5 text-xs text-muted-foreground"

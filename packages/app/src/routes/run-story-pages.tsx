@@ -1,3 +1,4 @@
+import { traceVideoInterval } from "../data/run-report-media";
 import { RunTestLink } from "./run-test-link";
 import { Tabs } from "@relay/ui-react/components/tabs";
 import { RunViewTabs } from "../components/run-view-tabs";
@@ -117,6 +118,7 @@ export function SavedRunStory({
       step={failedStep}
       action={failedAction}
       stepNumber={failedIndex + 1}
+      stepCount={steps.length}
       report={report}
       onInspectEvidence={() =>
         onInspectFailure ? onInspectFailure(failedAction?.id) : onViewChange("steps")
@@ -150,6 +152,18 @@ export function SavedRunStory({
       meta={[report.targetName, formatDuration(report.durationMs)]}
       steps={steps}
       captures={captures}
+      {...(report.video
+        ? {
+            video: {
+              media: report.video,
+              intervalFor: (actionId: string) => {
+                const items = report.traceSteps?.length ? report.traceSteps : report.timeline;
+                const item = items.find((entry) => entry.id === actionId);
+                return item ? traceVideoInterval(item, report.video!.clock) : undefined;
+              },
+            },
+          }
+        : {})}
       frameSource={(path) => inline.get(path)}
       {...(runService.loadFrame
         ? { loadFrame: (path: string) => runService.loadFrame!(report.runId, path) }

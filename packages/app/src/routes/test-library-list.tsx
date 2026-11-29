@@ -24,7 +24,7 @@ export function TestLibraryList({
 }) {
   return (
     <ul
-      className={`m-0 grid list-none divide-y divide-border p-0 ${bare ? "" : "overflow-hidden"}`}
+      className={`m-0 grid list-none divide-y divide-border p-0 ${bare ? "" : "overflow-hidden rounded-xl border border-border bg-card"}`}
     >
       {tests.map((test) => (
         <TestRow
@@ -50,13 +50,13 @@ function TestRow({
   const draft = isTestDraft(test);
   const recent = test.recentRun;
   const state = test.status === "needs-review" ? undefined : runStateOf(recent);
-  // No reserved slot: on hover the status slides left (still visible) and Run
-  // appears beside it. Touch keeps Run in its own column.
+  // Run is always one click away in its own column, so the list works as a
+  // launcher rather than only an index; drafts show their next step instead.
   const persistentAction = test.status === "needs-review" || draft;
   return (
     <li>
       <div
-        className={`group/test-row relative grid items-center gap-1 pr-3 ${persistentAction ? "grid-cols-[minmax(0,1fr)_auto]" : "grid-cols-[minmax(0,1fr)] [@media(hover:none)]:grid-cols-[minmax(0,1fr)_auto]"} ${libraryRowSurface}`}
+        className={`group/test-row relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 pr-3 ${libraryRowSurface}`}
       >
         <Link
           to="/tests/$testId"
@@ -77,7 +77,7 @@ function TestRow({
             </span>
           </span>
           <span
-            className={`flex min-w-0 items-center text-xs text-muted-foreground transition-transform duration-200 ease-out motion-reduce:transition-none ${persistentAction ? "" : "group-hover/test-row:-translate-x-9 group-focus-within/test-row:-translate-x-9 [@media(hover:none)]:translate-x-0"} [&_[data-slot=status-pill]]:bg-transparent [&_[data-slot=status-pill]]:p-0 [&_[data-slot=badge]]:border-0 [&_[data-slot=badge]]:bg-transparent [&_[data-slot=badge]]:p-0`}
+            className={`flex min-w-0 items-center text-xs text-muted-foreground [&_[data-slot=status-pill]]:bg-transparent [&_[data-slot=status-pill]]:p-0 [&_[data-slot=badge]]:border-0 [&_[data-slot=badge]]:bg-transparent [&_[data-slot=badge]]:p-0`}
           >
             {/* Every draft is unrecorded; the Drafts tab and "Edit draft" already say so. */}
             {draft ? null : test.status !== "ready" ? (
@@ -106,21 +106,13 @@ function TestRow({
             ) : null}
           </span>
         </Link>
-        {/* Run appears on hover or focus so names lead the list (always on touch);
-            drafts keep their next step visible. */}
-        <span
-          className={
-            persistentAction
-              ? "justify-self-end"
-              : "pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 opacity-0 transition-opacity duration-200 group-hover/test-row:pointer-events-auto group-hover/test-row:opacity-100 group-focus-within/test-row:pointer-events-auto group-focus-within/test-row:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:translate-y-0 [@media(hover:none)]:justify-self-end [@media(hover:none)]:opacity-100"
-          }
-        >
+        <span className="justify-self-end">
           <Button
             nativeButton={false}
-            variant="ghost"
-            size={persistentAction ? "sm" : "icon-sm"}
-            className={persistentAction ? "min-h-9" : undefined}
-            {...(persistentAction ? {} : { "aria-label": `Run ${test.name}`, title: "Run" })}
+            variant={persistentAction ? "ghost" : "outline"}
+            size="sm"
+            className={persistentAction ? "min-h-9" : "min-h-8 gap-1.5"}
+            {...(persistentAction ? {} : { "aria-label": `Run ${test.name}` })}
             render={
               test.status === "needs-review" || draft ? (
                 <Link
@@ -141,7 +133,17 @@ function TestRow({
               )
             }
           >
-            {persistentAction ? draft ? "Edit draft" : "Review steps" : <Play aria-hidden="true" />}
+            {persistentAction ? (
+              draft ? (
+                "Edit draft"
+              ) : (
+                "Review steps"
+              )
+            ) : (
+              <>
+                <Play aria-hidden="true" className="size-3.5" /> Run
+              </>
+            )}
           </Button>
         </span>
       </div>

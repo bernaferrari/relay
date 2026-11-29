@@ -1,7 +1,7 @@
 /** @jsxImportSource react */
 import { Link } from "@tanstack/react-router";
 import { Button } from "@relay/ui-react/components/button";
-import { CircleX, Eye, Settings, Wrench } from "lucide-react";
+import { CircleAlert, CircleX, Eye, Settings, Wrench } from "lucide-react";
 import type { StoryAction, StoryStep } from "../data/run-story";
 import type { ProductRunReportOverview } from "../data/run-report-model";
 import { storyFailureNextAction } from "../data/run-story-failure-cause";
@@ -11,6 +11,7 @@ export function RunStoryFailure({
   step,
   action,
   stepNumber,
+  stepCount = 2,
   testId,
   report,
   onInspectEvidence,
@@ -18,6 +19,8 @@ export function RunStoryFailure({
   step: StoryStep;
   action?: StoryAction;
   stepNumber: number;
+  /** With a single step group, a step number adds nothing the list doesn't show. */
+  stepCount?: number;
   /** Present only when the failed step belongs to this editable saved Test. */
   testId?: string;
   report: Pick<
@@ -39,17 +42,27 @@ export function RunStoryFailure({
   const reason = rawReason ? rawReason.charAt(0).toUpperCase() + rawReason.slice(1) : rawReason;
   const inspect = nextAction === "inspect" || !testId;
   const productOverlap = inspect && action?.failure?.kind === "layout-overlap";
+  const numbered = stepCount > 1;
+  // "Could not run" wears the same amber as its pill: a setup problem, not a red verdict.
+  const Mark = couldNotRun ? CircleAlert : CircleX;
   return (
-    <div className="grid gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3">
+    <div
+      data-tone={couldNotRun ? "warning" : "destructive"}
+      className={`grid gap-2 rounded-lg border p-3 ${couldNotRun ? "border-warning/40 bg-warning/10" : "border-destructive/30 bg-destructive/5"}`}
+    >
       <div className="flex items-start gap-2 text-sm">
-        <CircleX className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />
+        <Mark
+          className={`mt-0.5 size-4 shrink-0 ${couldNotRun ? "text-warning-foreground" : "text-destructive"}`}
+          aria-hidden="true"
+        />
         <div className="grid min-w-0 gap-0.5">
           {couldNotRun ? (
             <>
               {/* Where it stopped, why, and what that means — nothing repeated. */}
               <p className="font-semibold">
-                Stopped at step {stepNumber}
-                {action ? ` · ${action.label}` : ""}
+                {numbered
+                  ? `Stopped at step ${stepNumber}${action ? ` · ${action.label}` : ""}`
+                  : `Stopped at ${action ? `“${action.label}”` : step.title}`}
               </p>
               {reason ? <p className="text-foreground/80 wrap-anywhere">{reason}</p> : null}
               <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
@@ -65,10 +78,12 @@ export function RunStoryFailure({
                   ? `${action.label} failed`
                   : `${step.title} failed`}
               </p>
-              <p className="text-xs text-muted-foreground">
-                Step {stepNumber}
-                {action && action.label !== step.title ? ` · ${step.title}` : ""}
-              </p>
+              {numbered ? (
+                <p className="text-xs text-muted-foreground">
+                  Step {stepNumber}
+                  {action && action.label !== step.title ? ` · ${step.title}` : ""}
+                </p>
+              ) : null}
               {action?.expected && action.state === "failed" ? (
                 <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
                   <dt className="text-muted-foreground">Expected</dt>

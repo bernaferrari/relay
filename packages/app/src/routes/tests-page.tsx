@@ -413,7 +413,7 @@ export function TestsPage() {
                 Test plans
               </h2>
               {matchingPlans.length ? (
-                <ul className="m-0 grid list-none divide-y divide-border p-0">
+                <ul className="m-0 grid list-none divide-y divide-border overflow-hidden rounded-xl border border-border bg-card p-0">
                   {matchingPlans.map(({ suite, members, last, schedule }) => (
                     <PlanGroup
                       key={`${suite.appMapId}:${suite.id}`}
@@ -599,7 +599,7 @@ function PlanGroup({
   const panelId = `plan-${suite.appMapId}-${suite.id}`;
   return (
     <li className="overflow-hidden">
-      <div className={`flex items-center gap-3 rounded-lg py-4 pr-2 ${libraryRowSurface}`}>
+      <div className={`flex items-center gap-3 py-3 pr-2 pl-2 ${libraryRowSurface}`}>
         <button
           type="button"
           aria-expanded={open}

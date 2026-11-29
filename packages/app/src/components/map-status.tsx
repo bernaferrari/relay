@@ -48,3 +48,72 @@ export function mapCoverageLine(
     ...(fresh ? [`${fresh} new`] : []),
   ].join(" · ");
 }
+
+/**
+ * The map's health at a glance: how much of the app is known, how much recent
+ * runs reach, and what needs attention. Each count is its own chip so failing
+ * and untested screens read before the totals.
+ */
+export function MapHealth({
+  observed,
+  fresh = 0,
+  moves,
+}: {
+  observed: AppMapObserved | undefined;
+  fresh?: number;
+  moves?: number;
+}) {
+  if (!observed) return null;
+  const { known, tested, failing } = observed.summary;
+  if (!known && !fresh) return null;
+  const untested = Math.max(0, known - tested);
+  const chips: { key: string; text: string; tone: string; dot?: string }[] = [
+    {
+      key: "known",
+      text: `${known} ${known === 1 ? "screen" : "screens"}${moves ? ` · ${moves} ${moves === 1 ? "move" : "moves"}` : ""}`,
+      tone: "text-muted-foreground",
+    },
+    ...(failing
+      ? [
+          {
+            key: "failing",
+            text: `${failing} failing`,
+            tone: "text-destructive",
+            dot: "bg-destructive",
+          },
+        ]
+      : []),
+    { key: "tested", text: `${tested} tested`, tone: "text-muted-foreground", dot: "bg-success" },
+    ...(untested
+      ? [
+          {
+            key: "untested",
+            text: `${untested} untested`,
+            tone: "text-muted-foreground",
+            dot: "border border-muted-foreground/60",
+          },
+        ]
+      : []),
+    ...(fresh ? [{ key: "new", text: `${fresh} new`, tone: "text-info", dot: "bg-info" }] : []),
+  ];
+  return (
+    <ul
+      aria-label="Map health"
+      data-slot="map-health"
+      className="m-0 flex min-w-0 list-none items-center gap-x-3 overflow-hidden p-0 text-xs whitespace-nowrap"
+    >
+      {chips.map((chip) => (
+        <li
+          key={chip.key}
+          data-health={chip.key}
+          className={`flex items-center gap-1.5 ${chip.tone}`}
+        >
+          {chip.dot ? (
+            <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${chip.dot}`} />
+          ) : null}
+          {chip.text}
+        </li>
+      ))}
+    </ul>
+  );
+}

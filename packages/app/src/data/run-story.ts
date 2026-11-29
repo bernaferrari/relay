@@ -34,6 +34,8 @@ export type StoryAction = {
   /** What Relay saw instead (judge summary or failure message). */
   observed?: string;
   failure?: ReportTimelineItem["failure"];
+  /** Where on `framePath` Relay acted, in the screenshot's own pixels. */
+  target?: { x: number; y: number; width: number; height: number };
 };
 
 export type StoryStep = {
@@ -199,7 +201,12 @@ export function storyFromReport(input: {
       groups.set(groupId, group);
       order.push(groupId);
     }
-    const framePath = lastFrame(item.framePaths) ?? item.beforeFramePath;
+    // A tap with a resolved target shows the screen it acted on, ringed, so
+    // the person sees what was pressed rather than only where it led.
+    const targeted = item.actionBounds && item.beforeFramePath ? item.actionBounds : undefined;
+    const framePath = targeted
+      ? item.beforeFramePath
+      : (lastFrame(item.framePaths) ?? item.beforeFramePath);
     group.actions.push({
       id: item.id,
       kind: described.kind,
@@ -207,6 +214,7 @@ export function storyFromReport(input: {
       state: stateOf(item.state),
       ...(item.durationMs !== undefined ? { durationMs: item.durationMs } : {}),
       ...(framePath ? { framePath } : {}),
+      ...(targeted ? { target: targeted } : {}),
       ...(item.expected ? { expected: item.expected } : {}),
       ...(item.observed ? { observed: plainObservation(item.observed) } : {}),
       ...(item.failure
