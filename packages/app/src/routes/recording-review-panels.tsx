@@ -14,7 +14,22 @@ import {
   imagePointFromClick,
   type RecordingEvidenceControl,
 } from "../data/recording-evidence-target";
-import { MoreHorizontal, Sparkles, ScanLine, Scissors } from "lucide-react";
+import {
+  ListChecks,
+  MoreHorizontal,
+  Pencil,
+  Redo2,
+  Sparkles,
+  ScanLine,
+  Scissors,
+  Undo2,
+} from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@relay/ui-react/components/dropdown-menu";
 import { EmptyState } from "../components/product-patterns";
 import {
   recordedMomentCount,
@@ -87,45 +102,19 @@ export function RecordingEvidencePanel({
   }, []);
   return (
     <section
-      className={`grid h-full min-h-0 min-w-0 ${fullPage ? "grid-rows-[auto_auto_minmax(0,1fr)]" : "grid-rows-[auto_minmax(0,1fr)]"} self-start p-3 text-card-foreground`}
+      className={`@container grid h-full min-h-0 min-w-0 ${fullPage ? "grid-rows-[auto_auto_minmax(0,1fr)]" : "grid-rows-[auto_minmax(0,1fr)]"} self-start p-3 text-card-foreground`}
       aria-labelledby="recording-evidence-title"
     >
-      <div className="flex items-center justify-between gap-3">
-        <h2
-          id="recording-evidence-title"
-          className="flex min-w-0 items-center gap-2 text-sm font-medium"
-        >
-          {action ? (
-            <>
-              {stepNumber ? (
-                <>
-                  <span className="shrink-0 text-muted-foreground tabular-nums">
-                    Step {stepNumber}
-                  </span>
-                  <span className="text-muted-foreground/60" aria-hidden="true">
-                    ·
-                  </span>
-                </>
-              ) : null}
-              <span className="truncate">{reviewActionCopy(action).title}</span>
-            </>
-          ) : (
-            "Step preview"
-          )}
-        </h2>
+      {/* The selected row already names the step; the stage only says which moment it shows. */}
+      <h2 id="recording-evidence-title" className="sr-only">
+        {action
+          ? `${stepNumber ? `Step ${stepNumber}: ` : ""}${reviewActionCopy(action).title}`
+          : "Step preview"}
+      </h2>
+      <div className="relative flex min-h-8 items-center justify-center">
         {/* Before/After and Elements only mean something once there is a screen to show. */}
         {hasScreens ? (
-          <div className="inline-flex shrink-0 items-center gap-2">
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label="Elements"
-              aria-pressed={showElements}
-              title="Show captured accessibility elements"
-              onClick={() => setShowElements(!showElements)}
-            >
-              <ScanLine className="size-4" />
-            </Button>
+          <>
             <ScreenshotMomentSwitch
               label="Evidence moment"
               value={showingReplayFailure ? "failure" : evidenceRole}
@@ -138,7 +127,19 @@ export function RecordingEvidencePanel({
                 moment === "failure" ? onShowReplayFailure?.() : onEvidenceRoleChange(moment)
               }
             />
-          </div>
+            <Button
+              className="absolute right-0"
+              size="sm"
+              variant="ghost"
+              aria-label="Elements"
+              aria-pressed={showElements}
+              title="Outline the elements Relay can tap on this screen"
+              onClick={() => setShowElements(!showElements)}
+            >
+              <ScanLine aria-hidden="true" />
+              <span className="@max-[520px]:sr-only">Elements</span>
+            </Button>
+          </>
         ) : null}
       </div>
       {fullPage ? (
@@ -180,7 +181,7 @@ export function RecordingEvidencePanel({
       ) : null}
       <div
         ref={stage}
-        className="mt-3 flex min-h-0 items-start justify-center overflow-hidden rounded-lg bg-background/40 p-2"
+        className="mt-3 flex min-h-0 items-start justify-center overflow-hidden p-2"
         style={{ "--capture-height": `${captureHeight}px` } as CSSProperties}
       >
         {loading ? (
@@ -268,6 +269,7 @@ export function RecordingActionsPanel({
   actions,
   selectedActionIds,
   inlineEditor,
+  rowTools,
   optimization,
   canOptimize,
   editing,
@@ -275,6 +277,9 @@ export function RecordingActionsPanel({
   onSelectionModeChange,
   onOptimize,
   trim,
+  history,
+  onEditingChange,
+  editDisabled = false,
   onSelect,
   onToggle,
   failedActionId,
@@ -284,6 +289,8 @@ export function RecordingActionsPanel({
   selectedActionIds: readonly string[];
   /** Shown inside the list, right under the (last) selected step. */
   inlineEditor?: ReactNode;
+  /** Small controls (move, remove) drawn at the end of the row being edited. */
+  rowTools?: ReactNode;
   optimization: {
     isFetching: boolean;
     isFetched: boolean;
@@ -296,6 +303,10 @@ export function RecordingActionsPanel({
   onOptimize(): void;
   /** The recording trimmer, toggled from the same toolbar as the other step tools. */
   trim?: { open: boolean; onToggle(): void };
+  /** Undo and redo for step edits; shown while editing. */
+  history?: { canUndo: boolean; canRedo: boolean; onUndo(): void; onRedo(): void };
+  onEditingChange?(editing: boolean): void;
+  editDisabled?: boolean;
   onSelect(actionId: string): void;
   onToggle(actionId: string, checked: boolean): void;
 }) {
@@ -306,52 +317,84 @@ export function RecordingActionsPanel({
       aria-labelledby="recording-actions-title"
     >
       <div className="flex min-h-12 min-w-0 items-center justify-between gap-2 border-b border-border px-4 py-2">
-        <div className="min-w-0">
-          <h2
-            id="recording-actions-title"
-            className="flex items-center gap-2 text-sm font-medium"
-            aria-label={recordedMomentCount(actions.length)}
-          >
-            Steps
-            <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs font-normal text-muted-foreground">
-              {actions.length}
-            </span>
-          </h2>
-        </div>
-        {/* Short labels keep every step tool on the header row, even in a narrow pane. */}
+        <h2
+          id="recording-actions-title"
+          className="flex items-center gap-2 text-sm font-medium"
+          aria-label={recordedMomentCount(actions.length)}
+        >
+          Steps
+          <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs font-normal text-muted-foreground">
+            {actions.length}
+          </span>
+        </h2>
+        {/* Every way to change the steps lives here, beside the steps; the page header keeps
+            only naming and saving. */}
         <div className="-mr-2 flex min-w-0 items-center justify-end gap-0.5">
-          {editing ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-pressed={selecting}
-              onClick={() => onSelectionModeChange?.(!selecting)}
-            >
-              {selecting ? "Done" : "Select"}
-            </Button>
+          {editing && history ? (
+            <div className="flex items-center" role="group" aria-label="Edit history">
+              {(
+                [
+                  ["Undo", Undo2, history.onUndo, history.canUndo],
+                  ["Redo", Redo2, history.onRedo, history.canRedo],
+                ] as const
+              ).map(([label, Icon, onClick, can]) => (
+                <Button
+                  key={label}
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={label}
+                  title={label}
+                  onClick={onClick}
+                  disabled={!can}
+                >
+                  <Icon aria-hidden="true" />
+                </Button>
+              ))}
+            </div>
           ) : null}
-          {editing ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              title="Suggest simpler, sturdier steps"
-              onClick={onOptimize}
-              disabled={!canOptimize || optimization.isFetching}
-            >
-              <Sparkles aria-hidden="true" />
-              {optimization.isFetching ? "Checking…" : "Suggest"}
-            </Button>
+          {editing && !selecting ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={<Button size="icon-sm" variant="ghost" aria-label="More step tools" />}
+              >
+                <MoreHorizontal aria-hidden="true" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-56">
+                <DropdownMenuItem onClick={() => onSelectionModeChange?.(true)}>
+                  <ListChecks aria-hidden="true" />
+                  Select several steps
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={onOptimize}
+                  disabled={!canOptimize || optimization.isFetching}
+                >
+                  <Sparkles aria-hidden="true" />
+                  {optimization.isFetching ? "Checking…" : "Suggest improvements"}
+                </DropdownMenuItem>
+                {trim ? (
+                  <DropdownMenuItem onClick={trim.onToggle}>
+                    <Scissors aria-hidden="true" />
+                    {trim.open ? "Hide trim" : "Trim recording"}
+                  </DropdownMenuItem>
+                ) : null}
+              </DropdownMenuContent>
+            </DropdownMenu>
           ) : null}
-          {editing && trim ? (
+          {selecting ? (
+            <Button size="sm" variant="ghost" onClick={() => onSelectionModeChange?.(false)}>
+              Done selecting
+            </Button>
+          ) : onEditingChange ? (
             <Button
               size="sm"
-              variant="ghost"
-              aria-pressed={trim.open}
-              title="Cut the start or end of the recording"
-              onClick={trim.onToggle}
+              variant={editing ? "secondary" : "ghost"}
+              aria-label={editing ? "Done editing" : "Edit steps"}
+              aria-pressed={editing}
+              disabled={editDisabled}
+              onClick={() => onEditingChange(!editing)}
             >
-              <Scissors aria-hidden="true" />
-              Trim
+              {editing ? null : <Pencil aria-hidden="true" />}
+              {editing ? "Done" : "Edit"}
             </Button>
           ) : null}
         </div>
@@ -400,8 +443,14 @@ export function RecordingActionsPanel({
                 <li key={step.id} data-selected={selected} className="grid">
                   <div
                     data-selected={selected}
-                    className="flex min-h-13 items-stretch transition-colors hover:bg-muted/40 data-[selected=true]:bg-muted/40"
+                    className="relative flex min-h-12 items-stretch transition-colors hover:bg-muted/40 data-[selected=true]:bg-muted/60"
                   >
+                    {selected && !selecting ? (
+                      <span
+                        aria-hidden="true"
+                        className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-brand"
+                      />
+                    ) : null}
                     {selecting ? (
                       <span className="flex items-center pl-3">
                         <Checkbox
@@ -440,12 +489,12 @@ export function RecordingActionsPanel({
                         ) : null}
                       </span>
                     </button>
+                    {editsHere && rowTools && !selecting ? (
+                      <span className="flex shrink-0 items-center pr-2">{rowTools}</span>
+                    ) : null}
                   </div>
                   {editsHere ? (
-                    <div
-                      data-slot="inline-step-editor"
-                      className="border-t border-border/60 bg-muted/20 pl-7"
-                    >
+                    <div data-slot="inline-step-editor" className="bg-muted/60 pb-2.5 pl-10 pr-3">
                       {inlineEditor}
                     </div>
                   ) : null}

@@ -1996,7 +1996,8 @@ describe("record, review, replay, and save", () => {
       document.querySelector<HTMLInputElement>("#review-action-intent")!,
       "My saved instruction",
     );
-    await click(button("Save draft"));
+    // Going back keeps the recording as a draft.
+    await click(button("Tests"));
     expect(fake.service.saveDraft).toHaveBeenCalledWith({
       reviewRevision: 7,
       rename: { actionId: "step-1", intent: "My saved instruction" },
@@ -2296,7 +2297,12 @@ describe("record, review, replay, and save", () => {
     );
 
     await click(button("Edit steps"));
-    await click(button("Suggest"));
+    await click(button("More step tools"));
+    const suggest = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (item) => item.textContent?.trim() === "Suggest improvements",
+    );
+    expect(suggest).toBeDefined();
+    await click(suggest!);
     expect(document.body.textContent).toContain("suggested improvements");
     expect(document.body.textContent).toContain("Select a suggestion to inspect its step.");
     expect(fake.edits).toHaveLength(0);
@@ -2765,7 +2771,8 @@ describe("record, review, replay, and save", () => {
         document.querySelector<HTMLInputElement>("#review-action-intent")!,
         "Saved instruction",
       );
-      await click(button("Save draft"));
+      // Going back keeps the recording as a draft.
+      await click(button("Tests"));
       expect(document.body.textContent).toContain("Could not confirm the draft save");
       await click(button("Check status"));
       expect(document.body.textContent).toContain("Could not confirm the draft save");

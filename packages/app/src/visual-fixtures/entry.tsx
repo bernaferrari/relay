@@ -138,6 +138,20 @@ const defaultRecordingService = {
                 actions: [
                   {
                     id: "open-cart",
+                    evidence: [
+                      {
+                        id: "open-cart-before",
+                        kind: "screenshot" as const,
+                        capturedAt: FIXTURE_TIME,
+                        roles: ["entrance" as const],
+                      },
+                      {
+                        id: "open-cart-after",
+                        kind: "screenshot" as const,
+                        capturedAt: FIXTURE_TIME,
+                        roles: ["exit" as const],
+                      },
+                    ],
                     intent: "Open the shopping cart",
                     stepCount: 1,
                     kind: "tap" as const,
@@ -150,6 +164,20 @@ const defaultRecordingService = {
                   },
                   {
                     id: "apply-code",
+                    evidence: [
+                      {
+                        id: "apply-code-before",
+                        kind: "screenshot" as const,
+                        capturedAt: FIXTURE_TIME,
+                        roles: ["entrance" as const],
+                      },
+                      {
+                        id: "apply-code-after",
+                        kind: "screenshot" as const,
+                        capturedAt: FIXTURE_TIME,
+                        roles: ["exit" as const],
+                      },
+                    ],
                     intent: "Apply the saved discount code",
                     stepCount: 2,
                     kind: "mixed" as const,
@@ -162,6 +190,20 @@ const defaultRecordingService = {
                   },
                   {
                     id: "review-total",
+                    evidence: [
+                      {
+                        id: "review-total-before",
+                        kind: "screenshot" as const,
+                        capturedAt: FIXTURE_TIME,
+                        roles: ["entrance" as const],
+                      },
+                      {
+                        id: "review-total-after",
+                        kind: "screenshot" as const,
+                        capturedAt: FIXTURE_TIME,
+                        roles: ["exit" as const],
+                      },
+                    ],
                     intent: "Discounted total is visible",
                     label: "Discounted total is visible",
                     stepCount: 0,
@@ -175,6 +217,20 @@ const defaultRecordingService = {
                   },
                   {
                     id: "place-order",
+                    evidence: [
+                      {
+                        id: "place-order-before",
+                        kind: "screenshot" as const,
+                        capturedAt: FIXTURE_TIME,
+                        roles: ["entrance" as const],
+                      },
+                      {
+                        id: "place-order-after",
+                        kind: "screenshot" as const,
+                        capturedAt: FIXTURE_TIME,
+                        roles: ["exit" as const],
+                      },
+                    ],
                     intent: "Place the order",
                     stepCount: 1,
                     kind: "tap" as const,
@@ -230,6 +286,43 @@ const defaultRecordingService = {
     };
   },
   liveTarget: async () => createActiveRecordingTarget(),
+  ...(fixture === "recording-review"
+    ? {
+        getEvidencePreview: async (_session: string, evidenceId: string) => {
+          const order = ["open-cart", "apply-code", "review-total", "place-order"];
+          const step = Math.max(
+            0,
+            order.findIndex((id) => evidenceId.startsWith(id)),
+          );
+          const after = evidenceId.endsWith("-after") ? 1 : 0;
+          return {
+            bytes: new TextEncoder().encode(planCaptureSvg(`frames/0-${step + after}.png`)),
+            mime: "image/svg+xml",
+            controls: [
+              {
+                id: "continue",
+                name: "Continue",
+                role: "button",
+                rect: { x: 24, y: 690, width: 312, height: 52 },
+                target: { label: "Continue" },
+                why: "Labelled button",
+              },
+            ],
+          };
+        },
+        // `&saves` previews the desktop app's save-as-you-go header (Run and save, Save draft).
+        ...(new URLSearchParams(window.location.search).has("saves")
+          ? {
+              save: async () => {
+                throw new Error("Saving is disabled in this fixture.");
+              },
+              saveDraft: async () => {
+                throw new Error("Drafts are disabled in this fixture.");
+              },
+            }
+          : {}),
+      }
+    : {}),
 } as unknown as RecordingProductService;
 const workflowFixture =
   fixture === "workflow" ? createWorkflowFixture(window.localStorage) : undefined;

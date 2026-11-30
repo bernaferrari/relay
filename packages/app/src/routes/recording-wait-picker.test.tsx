@@ -39,7 +39,7 @@ async function click(label: string, within?: ParentNode) {
 }
 
 async function openPicker() {
-  await click("Wait before this step", host);
+  await click("Add wait", host);
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
   if (!dialog) throw new Error("Wait dialog not found");
   return dialog;
@@ -129,8 +129,8 @@ it.each([
 
 it("prevents opening or inserting when editing is unavailable", async () => {
   await render(false);
-  expect(button("Wait before this step", host).disabled).toBe(true);
-  await click("Wait before this step", host);
+  expect(button("Add wait", host).disabled).toBe(true);
+  await click("Add wait", host);
   expect(document.querySelector('[role="dialog"]')).toBeNull();
   await render();
   const dialog = await openPicker();

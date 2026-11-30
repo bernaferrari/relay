@@ -41,6 +41,7 @@ import {
 import { reviewPersistence } from "../data/recording-review-persistence";
 import { useRecordingNameDraft } from "../data/use-recording-name-draft";
 import { RecordingReviewInspector } from "./recording-review-inspector";
+import { RecordingStepTools } from "./recording-step-tools";
 import { RecordingReviewStage } from "./recording-review-stage";
 import {
   reviewRequestProblem,
@@ -90,7 +91,6 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
   });
   const nameDraftKey = `recordingName:${workflowId}`;
   const [selectedActionIds, setSelectedActionIds] = useState<readonly string[]>([]);
-  const [splitAfterStep, setSplitAfterStep] = useState(1);
   const [evidenceRole, setEvidenceRole] = useState<"entrance" | "exit">("exit");
   const [selectedEvidenceId, setSelectedEvidenceId] = useState<string>();
   const [trimStartMs, setTrimStartMs] = useState(0);
@@ -430,7 +430,12 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
             <Button
               variant="ghost"
               size="sm"
-              title={productService.saveDraft && !saved ? "Save draft and close" : undefined}
+              // Leaving keeps the recording as a draft; the label says where it goes.
+              title={
+                productService.saveDraft && !saved
+                  ? "Keep as a draft and go back to Tests"
+                  : undefined
+              }
               disabled={
                 transition.isPending ||
                 leaveDraft.isPending ||
@@ -439,27 +444,22 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
               }
               onClick={() => leaveDraft.mutate()}
             >
-              <ChevronLeft aria-hidden="true" />{" "}
-              {leaveDraft.isPending
-                ? "Saving draft…"
-                : productService.saveDraft && !saved
-                  ? "Save draft"
-                  : "Tests"}
+              <ChevronLeft aria-hidden="true" /> {leaveDraft.isPending ? "Saving draft…" : "Tests"}
             </Button>
           ) : null
         }
         title="Review test"
         heading={
           reviewReady && !into.data ? (
-            <div className="flex min-w-0 flex-1 items-center gap-3">
-              <Field className="w-auto min-w-40 max-w-md flex-1 flex-row items-center gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <Field className="-ml-2.5 w-auto min-w-0 shrink flex-row items-center gap-2">
                 <FieldLabel className="sr-only" htmlFor="review-test-name">
                   Test name
                 </FieldLabel>
                 <Input
                   id="review-test-name"
                   // Reads as the page's heading; the field chrome appears on hover and focus.
-                  className="-ml-2.5 h-8 border-transparent bg-transparent px-2.5 text-base font-semibold md:text-base tracking-tight hover:border-border focus-visible:border-ring dark:bg-transparent"
+                  className="h-8 w-auto max-w-xl min-w-40 field-sizing-content border-transparent bg-transparent px-2.5 text-base font-semibold md:text-base tracking-tight hover:border-border focus-visible:border-ring dark:bg-transparent"
                   value={testName}
                   disabled={leaveDraft.isPending || transition.isPending}
                   onChange={(event) => {
@@ -499,11 +499,7 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
               ) : null}
               {restartEmpty.error ? <p role="alert">{restartEmpty.error.message}</p> : null}
               <RecordingReviewActions
-                editing={editing}
                 pending={transition.isPending || leaveDraft.isPending}
-                canEdit={canEdit}
-                canUndo={undoStack.length > 0}
-                canRedo={redoStack.length > 0}
                 canSave={
                   canApprove ||
                   Boolean(
@@ -528,12 +524,6 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
                 onSaveDraft={
                   productService.saveDraft && !saved ? () => leaveDraft.mutate() : undefined
                 }
-                onUndo={() => restore("undo")}
-                onRedo={() => restore("redo")}
-                onEdit={() => {
-                  setEditing((open) => !open);
-                  setSelecting(false);
-                }}
                 onReplay={() => transition.mutate({ action: "replay" })}
                 onSave={() =>
                   transition.mutate({
@@ -596,6 +586,18 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
           <RecordingReviewLayout
             outline={
               <RecordingActionsPanel
+                rowTools={
+                  editing && selectedAction ? (
+                    <RecordingStepTools
+                      actionCount={actions.length}
+                      selectedActions={selectedActions}
+                      selectedIndex={selectedIndex}
+                      canEdit={canEdit}
+                      onEdit={edit}
+                      onMoveSelected={moveSelected}
+                    />
+                  ) : undefined
+                }
                 // The editor opens inside the list, under the step it edits.
                 inlineEditor={
                   editing ? (
@@ -606,8 +608,6 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
                       selectedIndex={selectedIndex}
                       actionIntent={actionIntent}
                       setActionIntent={setActionIntent}
-                      splitAfterStep={splitAfterStep}
-                      setSplitAfterStep={setSplitAfterStep}
                       canEdit={canEdit}
                       selectionIsContiguous={selectionIsContiguous}
                       onEdit={edit}
@@ -644,6 +644,21 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
                   }
                 }}
                 onOptimize={() => void optimization.refetch()}
+                onEditingChange={
+                  reviewReady
+                    ? (open) => {
+                        setEditing(open);
+                        setSelecting(false);
+                      }
+                    : undefined
+                }
+                editDisabled={transition.isPending || leaveDraft.isPending}
+                history={{
+                  canUndo: canEdit && undoStack.length > 0,
+                  canRedo: canEdit && redoStack.length > 0,
+                  onUndo: () => restore("undo"),
+                  onRedo: () => restore("redo"),
+                }}
                 trim={
                   review?.timeline
                     ? { open: trimOpen, onToggle: () => setTrimOpen((open) => !open) }

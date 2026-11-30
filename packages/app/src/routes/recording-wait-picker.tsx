@@ -33,9 +33,15 @@ export function RecordingWaitPicker({
     timeout <= 900;
   return (
     <>
-      <Button size="sm" variant="ghost" disabled={!canEdit} onClick={() => setOpen(true)}>
+      <Button
+        size="sm"
+        variant="ghost"
+        title="Wait for a control before this step runs"
+        disabled={!canEdit}
+        onClick={() => setOpen(true)}
+      >
         <Timer aria-hidden="true" />
-        Wait before this step
+        Add wait
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent showCloseButton={false} className="sm:max-w-md">
