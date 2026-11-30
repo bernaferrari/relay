@@ -32,5 +32,24 @@ export function RecordingActionIcon({ action }: { action: ReviewAction }) {
                     : action.kind === "wait-for"
                       ? Clock
                       : CircleDot;
-  return <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />;
+  // The row text says what the step does; hovering the icon names what kind of step it is.
+  const kind =
+    action.stepCount === 0
+      ? "Check (screenshot only)"
+      : action.kind === "tap"
+        ? "Tap"
+        : action.kind === "swipe"
+          ? "Swipe"
+          : action.kind === "type"
+            ? "Type text"
+            : action.kind === "key"
+              ? "Press a key"
+              : action.kind === "wait-for"
+                ? "Wait"
+                : "Action";
+  return (
+    <span title={kind} className="inline-flex shrink-0">
+      <Icon className="size-4 text-muted-foreground" aria-hidden="true" />
+    </span>
+  );
 }

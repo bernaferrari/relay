@@ -58,6 +58,10 @@ export function RecordingEvidencePanel({
 }) {
   const [showElements, setShowElements] = useState(false);
   const [hovered, setHovered] = useState<RecordingEvidenceControl>();
+  const hasScreens =
+    Boolean(previewUrl) ||
+    failureEvidence ||
+    Boolean(action?.evidence?.some((item) => item.kind === "screenshot"));
   const [imageSize, setImageSize] = useState({ width: 1, height: 1 });
   const stage = useRef<HTMLDivElement>(null);
   const [captureHeight, setCaptureHeight] = useState(0);
@@ -109,30 +113,33 @@ export function RecordingEvidencePanel({
             "Step preview"
           )}
         </h2>
-        <div className="inline-flex shrink-0 items-center gap-2">
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label="Elements"
-            aria-pressed={showElements}
-            title="Show captured accessibility elements"
-            onClick={() => setShowElements(!showElements)}
-          >
-            <ScanLine className="size-4" />
-          </Button>
-          <ScreenshotMomentSwitch
-            label="Evidence moment"
-            value={showingReplayFailure ? "failure" : evidenceRole}
-            items={[
-              { value: "entrance", label: "Before" },
-              { value: "exit", label: "After" },
-              ...(failureEvidence ? [{ value: "failure" as const, label: "At failure" }] : []),
-            ]}
-            onChange={(moment: "entrance" | "exit" | "failure") =>
-              moment === "failure" ? onShowReplayFailure?.() : onEvidenceRoleChange(moment)
-            }
-          />
-        </div>
+        {/* Before/After and Elements only mean something once there is a screen to show. */}
+        {hasScreens ? (
+          <div className="inline-flex shrink-0 items-center gap-2">
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Elements"
+              aria-pressed={showElements}
+              title="Show captured accessibility elements"
+              onClick={() => setShowElements(!showElements)}
+            >
+              <ScanLine className="size-4" />
+            </Button>
+            <ScreenshotMomentSwitch
+              label="Evidence moment"
+              value={showingReplayFailure ? "failure" : evidenceRole}
+              items={[
+                { value: "entrance", label: "Before" },
+                { value: "exit", label: "After" },
+                ...(failureEvidence ? [{ value: "failure" as const, label: "At failure" }] : []),
+              ]}
+              onChange={(moment: "entrance" | "exit" | "failure") =>
+                moment === "failure" ? onShowReplayFailure?.() : onEvidenceRoleChange(moment)
+              }
+            />
+          </div>
+        ) : null}
       </div>
       {fullPage ? (
         <div className="mt-2 grid gap-2 rounded-md border border-border bg-muted/40 p-2 text-xs">
@@ -244,7 +251,9 @@ export function RecordingEvidencePanel({
               title={action ? "No screenshot for this step" : "Select a step"}
               detail={
                 action
-                  ? "Choose another step or switch between Before and After."
+                  ? hasScreens
+                    ? "Switch between Before and After, or choose another step."
+                    : "Relay didn’t save a screen for this step. Choose another step to see its screen."
                   : "Its before and after frames will appear here."
               }
             />

@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { Tooltip, TooltipContent, TooltipTrigger } from "@relay/ui-react/components/tooltip";
 import { Button } from "@relay/ui-react/components/button";
 import {
   DropdownMenu,
@@ -38,23 +39,36 @@ export function RecordingReviewActions(props: {
   return (
     <>
       {props.editing ? (
-        <div className="flex items-center gap-2" aria-label="Edit history">
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={props.onUndo}
-            disabled={!props.canEdit || !props.canUndo}
-          >
-            <Undo2 aria-hidden="true" /> Undo
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={props.onRedo}
-            disabled={!props.canEdit || !props.canRedo}
-          >
-            <Redo2 aria-hidden="true" /> Redo
-          </Button>
+        // Icons with names on hover: history is secondary to Done editing and Run test.
+        <div className="flex items-center" role="group" aria-label="Edit history">
+          {(
+            [
+              ["Undo", Undo2, props.onUndo, props.canUndo],
+              ["Redo", Redo2, props.onRedo, props.canRedo],
+            ] as const
+          ).map(([label, Icon, onClick, can]) => (
+            <Tooltip key={label}>
+              <TooltipTrigger
+                render={
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label={label}
+                    onClick={onClick}
+                    disabled={!props.canEdit || !can}
+                  />
+                }
+              >
+                <Icon aria-hidden="true" />
+              </TooltipTrigger>
+              <TooltipContent
+                sideOffset={6}
+                className="rounded-md border border-border bg-card px-2 py-1 text-xs shadow-md"
+              >
+                {label}
+              </TooltipContent>
+            </Tooltip>
+          ))}
         </div>
       ) : null}
       <Button
