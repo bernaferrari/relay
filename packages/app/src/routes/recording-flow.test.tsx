@@ -2545,7 +2545,7 @@ describe("record, review, replay, and save", () => {
     expect(document.querySelector<HTMLInputElement>("#review-action-intent")?.value).toBe(
       "Settings",
     );
-    expect(button("Remove action").disabled).toBe(false);
+    expect(button("Remove step").disabled).toBe(false);
     expect(fake.edits).toEqual([]);
     expect(history.location.pathname).toBe("/recordings/workflow-1/review");
   });

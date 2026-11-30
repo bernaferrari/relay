@@ -238,12 +238,13 @@ export function RecordingReviewInspector({
             <span className="flex-1" />
             <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
               <DialogTrigger render={<Button size="sm" variant="ghost" disabled={!canEdit} />}>
+                {/* The list calls them steps; so does every button about them. */}
                 <Trash2 aria-hidden="true" /> Remove{" "}
-                {selectedActions.length === 1 ? "action" : "actions"}
+                {selectedActions.length === 1 ? "step" : "steps"}
               </DialogTrigger>
               <DialogContent showCloseButton={false}>
                 <DialogTitle>
-                  Remove selected {selectedActions.length === 1 ? "action" : "actions"}?
+                  Remove selected {selectedActions.length === 1 ? "step" : "steps"}?
                 </DialogTitle>
                 <DialogDescription>
                   This changes the steps and requires a new replay before saving.

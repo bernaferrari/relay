@@ -241,7 +241,7 @@ export function RecordingEvidencePanel({
         ) : (
           <div className="self-center">
             <ScreenshotPlaceholder
-              title={action ? "No screenshot" : "Select a step"}
+              title={action ? "No screenshot for this step" : "Select a step"}
               detail={
                 action
                   ? "Choose another step or switch between Before and After."

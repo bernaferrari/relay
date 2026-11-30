@@ -67,16 +67,16 @@ export function RunThumb({
   }, []);
   const { url, loading } = useRunThumbnail(runId, visible, available);
   return (
-    <div ref={box} className="h-10 w-14 shrink-0" aria-hidden="true">
+    <div ref={box} className="size-10 shrink-0" aria-hidden="true">
       {url ? (
         <img
           src={url}
           alt={label}
-          className="size-full rounded-md border border-border bg-card object-cover object-top shadow-xs"
+          className="size-full rounded-sm border border-border/60 bg-muted/40 object-contain"
         />
       ) : (
         <span
-          className={`flex size-full items-center justify-center rounded-md text-muted-foreground ${loading ? "animate-pulse bg-muted/40 motion-reduce:animate-none" : runId ? "border border-dashed border-border" : "bg-muted/40"}`}
+          className={`flex size-full items-center justify-center rounded-sm text-muted-foreground ${loading ? "animate-pulse bg-muted/40 motion-reduce:animate-none" : runId ? "border border-dashed border-border" : "bg-muted/40"}`}
           title={
             !runId
               ? "Test plan"

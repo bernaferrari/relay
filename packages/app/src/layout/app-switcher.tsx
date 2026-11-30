@@ -50,7 +50,9 @@ export function AppSwitcher({ children }: { children?: ReactNode } = {}) {
           ? "One moment"
           : appCount
             ? `${appCount} ${appCount === 1 ? "app" : "apps"}`
-            : "Across apps";
+            : appCount === 0
+              ? "No apps yet"
+              : "Across apps";
 
   function switchApp(appId?: string) {
     router.history.push(

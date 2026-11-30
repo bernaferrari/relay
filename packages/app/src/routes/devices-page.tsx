@@ -563,8 +563,9 @@ export function DevicesPage() {
                 const others = devicesInSection.filter((device) => !sites.has(device.id));
                 if (!shown.length && !others.length && deferredQuery) return null;
                 return (
-                  <section key={title} aria-labelledby="browser-list-title" className="grid gap-3">
-                    <div className="flex min-h-9 items-baseline justify-between gap-3 px-1">
+                  <section key={title} aria-labelledby="browser-list-title">
+                    {/* Same heading rhythm as "Phones and tablets" above. */}
+                    <div className="flex min-h-9 items-center justify-between gap-3 px-1 pb-2">
                       <h2 id="browser-list-title" className="text-sm font-semibold">
                         Browsers{" "}
                         <span className="ml-1 font-normal text-muted-foreground tabular-nums">
@@ -580,7 +581,7 @@ export function DevicesPage() {
                       allSpaces={spaces.data ?? []}
                       accountsByBrowser={accountsByBrowser}
                       returnTo={continuation ? search.returnTo : undefined}
-                      onNewBrowser={deferredQuery ? undefined : () => setNewBrowserOpen(true)}
+                      // The page header already offers New browser; one entry point is enough.
                     >
                       {others.map((device) => (
                         <DeviceRow

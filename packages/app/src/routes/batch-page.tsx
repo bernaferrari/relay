@@ -280,7 +280,7 @@ function BatchDocument({ batchId }: { batchId: string }) {
               {hasFailedCases ? <IssueDraftButton source={{ kind: "batch", report }} /> : null}
               {!active && report.status !== "cancelled" && !report.export ? (
                 <Button
-                  variant="ghost"
+                  variant="outline"
                   onClick={() => exportReport.mutate()}
                   disabled={exportReport.isPending}
                 >
