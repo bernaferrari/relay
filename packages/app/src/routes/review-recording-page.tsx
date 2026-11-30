@@ -596,6 +596,36 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
           <RecordingReviewLayout
             outline={
               <RecordingActionsPanel
+                // The editor opens inside the list, under the step it edits.
+                inlineEditor={
+                  editing ? (
+                    <RecordingReviewInspector
+                      actions={actions}
+                      selectedActions={selectedActions}
+                      selectedAction={selectedAction}
+                      selectedIndex={selectedIndex}
+                      actionIntent={actionIntent}
+                      setActionIntent={setActionIntent}
+                      splitAfterStep={splitAfterStep}
+                      setSplitAfterStep={setSplitAfterStep}
+                      canEdit={canEdit}
+                      selectionIsContiguous={selectionIsContiguous}
+                      onEdit={edit}
+                      onSaveWait={async (edit) => {
+                        const result = await transition.mutateAsync(
+                          reviewEditIntent(edit, currentRevision),
+                        );
+                        if (blocksReview(result))
+                          throw new Error("Could not save wait conditions. Try again.");
+                      }}
+                      onMoveSelected={moveSelected}
+                      state={state}
+                      productService={productService}
+                      controls={evidencePreview.data?.controls ?? []}
+                      previewUrl={evidenceUrl}
+                    />
+                  ) : undefined
+                }
                 actions={actions}
                 selectedActionIds={selectedActionIds}
                 optimization={{
@@ -646,35 +676,6 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
                   setEvidenceRole(role);
                 }}
               />
-            }
-            inspector={
-              editing ? (
-                <RecordingReviewInspector
-                  actions={actions}
-                  selectedActions={selectedActions}
-                  selectedAction={selectedAction}
-                  selectedIndex={selectedIndex}
-                  actionIntent={actionIntent}
-                  setActionIntent={setActionIntent}
-                  splitAfterStep={splitAfterStep}
-                  setSplitAfterStep={setSplitAfterStep}
-                  canEdit={canEdit}
-                  selectionIsContiguous={selectionIsContiguous}
-                  onEdit={edit}
-                  onSaveWait={async (edit) => {
-                    const result = await transition.mutateAsync(
-                      reviewEditIntent(edit, currentRevision),
-                    );
-                    if (blocksReview(result))
-                      throw new Error("Could not save wait conditions. Try again.");
-                  }}
-                  onMoveSelected={moveSelected}
-                  state={state}
-                  productService={productService}
-                  controls={evidencePreview.data?.controls ?? []}
-                  previewUrl={evidenceUrl}
-                />
-              ) : undefined
             }
           />
 

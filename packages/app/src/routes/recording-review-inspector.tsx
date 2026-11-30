@@ -69,7 +69,7 @@ export function RecordingReviewInspector({
   const [deleteOpen, setDeleteOpen] = useState(false);
   return (
     <aside
-      className="flex min-w-0 flex-col gap-3 px-3 py-4 text-card-foreground"
+      className="flex min-w-0 flex-col gap-3 py-3 pr-3 pl-2 text-card-foreground"
       aria-label="Edit steps"
     >
       <section className="grid gap-3" aria-labelledby="review-editor-title">
@@ -78,7 +78,7 @@ export function RecordingReviewInspector({
             {selectedActions.length === 0
               ? "Select a step"
               : selectedActions.length === 1
-                ? `Step ${selectedIndex + 1}`
+                ? "Edit step"
                 : `${selectedActions.length} steps selected`}
           </h2>
           {/* Reorder and remove sit with the step's name, not in a footer below it. */}
@@ -153,7 +153,8 @@ export function RecordingReviewInspector({
         {selectedAction ? (
           <>
             <Field>
-              <FieldLabel htmlFor="review-action-intent" className="text-xs text-muted-foreground">
+              {/* "Edit step" above already names this; the field's own label is for screen readers. */}
+              <FieldLabel htmlFor="review-action-intent" className="sr-only">
                 What this step does
               </FieldLabel>
               {/* Save appears only once the instruction differs from what's saved. */}

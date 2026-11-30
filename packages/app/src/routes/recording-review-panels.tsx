@@ -8,7 +8,7 @@ import { ScrollArea } from "@relay/ui-react/components/scroll-area";
 import { Checkbox } from "@relay/ui-react/components/checkbox";
 import { Button } from "@relay/ui-react/components/button";
 import { ScreenshotMomentSwitch } from "../components/screenshot-moment-switch";
-import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   pickRecordingEvidenceControl,
   imagePointFromClick,
@@ -267,6 +267,7 @@ export function RecordingEvidencePanel({
 export function RecordingActionsPanel({
   actions,
   selectedActionIds,
+  inlineEditor,
   optimization,
   canOptimize,
   editing,
@@ -281,6 +282,8 @@ export function RecordingActionsPanel({
   actions: readonly ReviewAction[];
   failedActionId?: string;
   selectedActionIds: readonly string[];
+  /** Shown inside the list, right under the (last) selected step. */
+  inlineEditor?: ReactNode;
   optimization: {
     isFetching: boolean;
     isFetched: boolean;
@@ -392,50 +395,60 @@ export function RecordingActionsPanel({
               const copy = reviewActionCopy(step);
               const ordinal = copy.kind === "pause" ? actionOrdinal : ++actionOrdinal;
               const selected = selectedActionIds.includes(step.id);
+              const editsHere = Boolean(inlineEditor) && step.id === selectedActionIds.at(-1);
               return (
-                <li
-                  key={step.id}
-                  data-selected={selected}
-                  className="flex min-h-13 items-stretch transition-colors hover:bg-muted/40 data-[selected=true]:bg-muted/40"
-                >
-                  {selecting ? (
-                    <span className="flex items-center pl-3">
-                      <Checkbox
-                        checked={selected}
-                        onCheckedChange={(checked) => onToggle(step.id, checked)}
-                        aria-label={`Select ${copy.title}`}
-                      />
-                    </span>
-                  ) : null}
-                  <button
-                    type="button"
-                    aria-pressed={selected}
-                    className="grid min-w-0 flex-1 grid-cols-[20px_16px_minmax(0,1fr)] items-center gap-2.5 px-3 py-2.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-                    onClick={() => onSelect(step.id)}
+                <li key={step.id} data-selected={selected} className="grid">
+                  <div
+                    data-selected={selected}
+                    className="flex min-h-13 items-stretch transition-colors hover:bg-muted/40 data-[selected=true]:bg-muted/40"
                   >
-                    <span className="flex justify-center text-xs tabular-nums text-muted-foreground">
-                      {copy.kind === "pause" ? (
-                        <MoreHorizontal className="size-3.5" aria-hidden="true" />
-                      ) : (
-                        ordinal
-                      )}
-                    </span>
-                    <span className="flex justify-center text-muted-foreground [&_svg]:size-4">
-                      <RecordingActionIcon action={step} />
-                    </span>
-                    <span className="min-w-0">
-                      <strong className="block text-sm font-medium break-words">
-                        {copy.title}
-                      </strong>
-                      {step.id === failedActionId ? (
-                        <small className="mt-0.5 block text-xs text-destructive">Failed</small>
-                      ) : step.proofStatus === "unresolved" ? (
-                        <small className="mt-0.5 block text-xs text-warning-foreground">
-                          Needs setup
-                        </small>
-                      ) : null}
-                    </span>
-                  </button>
+                    {selecting ? (
+                      <span className="flex items-center pl-3">
+                        <Checkbox
+                          checked={selected}
+                          onCheckedChange={(checked) => onToggle(step.id, checked)}
+                          aria-label={`Select ${copy.title}`}
+                        />
+                      </span>
+                    ) : null}
+                    <button
+                      type="button"
+                      aria-pressed={selected}
+                      className="grid min-w-0 flex-1 grid-cols-[20px_16px_minmax(0,1fr)] items-center gap-2.5 px-3 py-2.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                      onClick={() => onSelect(step.id)}
+                    >
+                      <span className="flex justify-center text-xs tabular-nums text-muted-foreground">
+                        {copy.kind === "pause" ? (
+                          <MoreHorizontal className="size-3.5" aria-hidden="true" />
+                        ) : (
+                          ordinal
+                        )}
+                      </span>
+                      <span className="flex justify-center text-muted-foreground [&_svg]:size-4">
+                        <RecordingActionIcon action={step} />
+                      </span>
+                      <span className="min-w-0">
+                        <strong className="block text-sm font-medium break-words">
+                          {copy.title}
+                        </strong>
+                        {step.id === failedActionId ? (
+                          <small className="mt-0.5 block text-xs text-destructive">Failed</small>
+                        ) : step.proofStatus === "unresolved" ? (
+                          <small className="mt-0.5 block text-xs text-warning-foreground">
+                            Needs setup
+                          </small>
+                        ) : null}
+                      </span>
+                    </button>
+                  </div>
+                  {editsHere ? (
+                    <div
+                      data-slot="inline-step-editor"
+                      className="border-t border-border/60 bg-muted/20 pl-7"
+                    >
+                      {inlineEditor}
+                    </div>
+                  ) : null}
                 </li>
               );
             })}
