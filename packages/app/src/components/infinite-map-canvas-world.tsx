@@ -7,7 +7,7 @@ import type { ProductMapPath, ProductMapScreen } from "@relay/product/map-explor
 import { MapAccessibilityOverlay } from "./map-accessibility-overlay";
 import { canvasMapPaths } from "./map-path-groups";
 import { MapEdges } from "./map-edges";
-import { mapClusters } from "./map-clusters";
+import { mapClusters, mapRegions } from "./map-clusters";
 import { MapFrameTitle } from "./map-frame-title";
 import { MapScreenPreview } from "./map-screen-preview";
 import {
@@ -118,19 +118,20 @@ export function MapCanvasWorld({
       className="absolute inset-0 origin-top-left"
       style={{ transform: "translate3d(48px, 64px, 0) scale(1)" }}
     >
-      {mapClusters(visibleScreens, visiblePaths, positions, node).map((cluster) => (
+      {/* A region only helps tell areas apart; one region around the whole map is noise. */}
+      {mapRegions(mapClusters(visibleScreens, visiblePaths, positions, node)).map((cluster) => (
         <div
           key={cluster.id}
           aria-hidden="true"
           data-slot="map-cluster"
-          className="pointer-events-none absolute left-(--box-left) top-(--box-top) h-(--box-height) w-(--box-width) rounded-(--cluster-radius) border border-brand/20 bg-brand/6"
+          className="pointer-events-none absolute left-(--box-left) top-(--box-top) h-(--box-height) w-(--box-width) rounded-(--cluster-radius) border border-dashed border-brand/25 bg-brand/3"
           style={
             {
               "--box-left": `${cluster.bounds.minX}px`,
               "--box-top": `${cluster.bounds.minY}px`,
               "--box-width": `${cluster.bounds.maxX - cluster.bounds.minX}px`,
               "--box-height": `${cluster.bounds.maxY - cluster.bounds.minY}px`,
-              "--cluster-radius": "48px",
+              "--cluster-radius": "28px",
             } as CSSProperties
           }
         >

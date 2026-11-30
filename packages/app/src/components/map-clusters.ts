@@ -63,3 +63,8 @@ export function mapClusters(
       ];
     });
 }
+
+/** Regions to draw: none when a single area already is the whole map. */
+export function mapRegions(clusters: MapCluster[]): MapCluster[] {
+  return clusters.length > 1 ? clusters : [];
+}

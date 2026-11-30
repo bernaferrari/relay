@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ImageOff } from "lucide-react";
 
@@ -83,24 +83,31 @@ export function MapScreenPreview({
             onImageDimensions?.(dimensions);
           }}
         />
-      ) : uri && load && !preview.isError ? null : (
+      ) : uri && load && !preview.isError ? null : thumbnail ? (
         <div
-          className={`flex h-full w-full flex-col items-center justify-center gap-2 rounded-lg bg-muted/40 ring-1 ring-inset ring-border/60 p-3 text-center text-xs text-muted-foreground ${selected ? "ring-2 ring-brand" : ""}`}
+          className={`flex h-full w-full items-center justify-center rounded-lg bg-muted/40 text-muted-foreground ring-1 ring-inset ring-border/60 ${selected ? "ring-2 ring-brand" : ""}`}
         >
-          <ImageOff className={thumbnail ? "size-3.5" : "size-5"} aria-hidden="true" />
-          {!thumbnail &&
-            (preview.isFetching ? (
-              "Loading screen…"
-            ) : preview.isError ? (
-              "Preview couldn’t load"
-            ) : (
-              <>
-                <span className="font-medium text-foreground/80">No screenshot yet</span>
-                <span className="max-w-44 text-pretty">
-                  Run a test that reaches this screen to capture it.
-                </span>
-              </>
-            ))}
+          <ImageOff className="size-3.5" aria-hidden="true" />
+        </div>
+      ) : (
+        // Screen-shaped, so an uncaptured map still reads as a map of screens.
+        <div
+          data-slot="map-screen-placeholder"
+          style={
+            {
+              "--device-ratio": `${dimensions?.width ?? 9} / ${dimensions?.height ?? 19.5}`,
+            } as CSSProperties
+          }
+          className={`flex aspect-(--device-ratio) h-full max-w-full flex-col items-center justify-center gap-2 rounded-3xl border-2 border-dashed bg-card/70 p-4 text-center text-xs text-muted-foreground transition-colors ${selected ? "border-brand" : "border-border group-hover/map-screen:border-brand/50"}`}
+        >
+          <ImageOff className="size-5 opacity-70" aria-hidden="true" />
+          <span className="font-medium text-pretty">
+            {preview.isFetching
+              ? "Loading screen…"
+              : preview.isError
+                ? "Preview couldn’t load"
+                : "Not captured yet"}
+          </span>
         </div>
       )}
       {uri && load && !preview.isError && (!url || loadedUrl !== url) ? (
