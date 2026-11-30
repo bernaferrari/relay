@@ -11,8 +11,8 @@ import {
 } from "react";
 
 export const RUN_HISTORY_VIRTUAL_THRESHOLD = 80;
-export const RUN_HISTORY_ROW_HEIGHT = 88;
-export const RUN_HISTORY_COMPACT_ROW_HEIGHT = 88;
+export const RUN_HISTORY_ROW_HEIGHT = 76;
+export const RUN_HISTORY_COMPACT_ROW_HEIGHT = 76;
 const OVERSCAN = 5;
 
 export type RunHistoryRowInteraction = {

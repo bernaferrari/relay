@@ -101,7 +101,7 @@ export function StepMedia({
           <ScreenshotPlaceholder
             title={
               failed
-                ? "Screenshot unavailable"
+                ? "Screenshot couldn’t load"
                 : unlinked
                   ? "No saved screenshots"
                   : controls

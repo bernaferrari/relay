@@ -29,13 +29,11 @@ export function RunReportActions({
   testId,
   runService,
   embedded,
-  canInvestigate,
 }: {
   report: RunReport;
   testId?: string;
   runService: RunProductService;
   embedded: boolean;
-  canInvestigate: boolean;
 }) {
   const [rawEvidenceOpen, setRawEvidenceOpen] = useState(false);
   const [runDialog, setRunDialog] = useState<
@@ -156,7 +154,8 @@ export function RunReportActions({
         <RunReplayAction
           report={report}
           runService={runService}
-          variant={canInvestigate ? "outline" : "default"}
+          // Running again is the next step after a setup problem; it stays the primary button.
+          variant="default"
           label="Run again"
         />
       ) : testId || embedded ? null : (

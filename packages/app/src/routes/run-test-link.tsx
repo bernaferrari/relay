@@ -21,7 +21,7 @@ export function RunTestLink({ testId }: { testId?: string }) {
             }}
             className="inline-flex items-center gap-1 hover:text-foreground"
           >
-            <ChevronLeft className="size-4" aria-hidden="true" /> Test
+            <ChevronLeft className="size-4" aria-hidden="true" /> Test details
           </Link>
         ) : (
           <Link to="/runs" className="inline-flex items-center gap-1 hover:text-foreground">

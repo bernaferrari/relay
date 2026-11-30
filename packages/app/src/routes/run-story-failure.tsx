@@ -64,7 +64,11 @@ export function RunStoryFailure({
                   ? `Stopped at step ${stepNumber}${action ? ` · ${action.label}` : ""}`
                   : `Stopped at ${action ? `“${action.label}”` : step.title}`}
               </p>
-              {reason ? <p className="text-foreground/80 wrap-anywhere">{reason}</p> : null}
+              {reason ? (
+                <p className="text-foreground/80 wrap-anywhere">
+                  <ReasonText text={reason} />
+                </p>
+              ) : null}
               <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
                 {report.category ? `${report.category} problem` : "Relay or the device stopped"} —
                 not a verdict on your app.
@@ -94,7 +98,9 @@ export function RunStoryFailure({
                   </dd>
                 </dl>
               ) : reason ? (
-                <p className="mt-1 text-foreground/80">{reason}</p>
+                <p className="mt-1 text-foreground/80">
+                  <ReasonText text={reason} />
+                </p>
               ) : null}
             </>
           )}
@@ -140,5 +146,24 @@ export function RunStoryFailure({
         ) : null}
       </div>
     </div>
+  );
+}
+
+/** A reason that names a URL keeps the address whole on its own line, in monospace. */
+export function ReasonText({ text }: { text: string }) {
+  const match = /^(.*?)\s*(https?:\/\/[^\s]+?)([.,;:]?)(?:\s+(.*))?$/s.exec(text);
+  if (!match) return text;
+  const [, before, url, , after] = match;
+  return (
+    <>
+      {before}
+      <code
+        title={url}
+        className="my-0.5 block w-fit max-w-full truncate rounded-sm bg-background/70 px-1.5 py-0.5 font-mono text-xs text-foreground"
+      >
+        {url}
+      </code>
+      {after}
+    </>
   );
 }

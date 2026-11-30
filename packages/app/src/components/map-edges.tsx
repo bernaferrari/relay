@@ -30,6 +30,9 @@ type Geometry = {
 };
 
 /** Above this many forward moves, labels wait for hover so the map stays legible. */
+/** Matches the map placeholder's `aspect-9/19` outline. */
+const PLACEHOLDER_SCREEN = { width: 9, height: 19 };
+
 export const ALWAYS_LABEL_LIMIT = 14;
 
 /**
@@ -76,10 +79,13 @@ export function MapEdges({
       height: node.imageHeight,
     };
     const hasShot = screens.some((screen) => screen.id === id && screen.screenshotUri);
+    // Without a screenshot the card is the screen-shaped placeholder; arrows meet its outline.
     return (
-      (hasShot
-        ? containedImageRect(frame, imageDimensions.get(id) ?? { width: 0, height: 0 }, "top")
-        : undefined) ?? frame
+      containedImageRect(
+        frame,
+        hasShot ? (imageDimensions.get(id) ?? { width: 0, height: 0 }) : PLACEHOLDER_SCREEN,
+        "top",
+      ) ?? frame
     );
   };
   const columns = new Map<number, CardBox[]>();
@@ -120,8 +126,6 @@ export function MapEdges({
 
   const ends = new Map<string, { start: MapPoint; end: MapPoint; anchor?: MapPoint }>();
   for (const path of forwardPaths) {
-    const sourceCard = card(path.fromScreenId)!;
-    const targetCard = card(path.toScreenId!)!;
     const source = image(path.fromScreenId)!;
     const target = image(path.toScreenId!)!;
     const anchor =
@@ -135,11 +139,12 @@ export function MapEdges({
     // incoming moves land on separate ports so their sources stay distinct.
     const inc = portIndex(path, "toScreenId", "fromScreenId");
     ends.set(path.id, {
+      // Meet the screen itself (screenshot or placeholder), not the wider card slot.
       start: {
-        x: sourceCard.x + sourceCard.width + 8,
+        x: source.x + source.width + 8,
         y: anchor?.y ?? source.y + source.height / 2,
       },
-      end: { x: targetCard.x - 8, y: port(target, inc.index, inc.count) },
+      end: { x: target.x - 8, y: port(target, inc.index, inc.count) },
       ...(anchor ? { anchor } : {}),
     });
   }

@@ -24,19 +24,12 @@ export function ScreenshotPlaceholder({
       className="grid w-full justify-items-center gap-3 px-6 text-center"
       role="status"
     >
+      {/* The same dashed screen outline the map uses for screens without a capture. */}
       <div
         aria-hidden="true"
-        className={`grid aspect-[4/3] place-items-center rounded-xl bg-muted/40 ring-1 ring-inset ring-border/60 ${small ? "w-28" : "w-44"}`}
+        className={`grid aspect-9/19 place-items-center rounded-2xl border-2 border-dashed border-border bg-card/70 text-muted-foreground/70 ${small ? "w-12" : "w-20"}`}
       >
-        <span className="grid gap-1.5 justify-items-center text-muted-foreground/70">
-          <ImageOff className={small ? "size-4" : "size-5"} />
-          {small ? null : (
-            <span className="grid w-20 gap-1">
-              <span className="h-1 w-full rounded-full bg-border" />
-              <span className="h-1 w-2/3 rounded-full bg-border" />
-            </span>
-          )}
-        </span>
+        <ImageOff className={small ? "size-4" : "size-5"} />
       </div>
       <div className="grid max-w-72 gap-1">
         <p className={`font-medium text-foreground ${small ? "text-xs" : "text-sm"}`}>{title}</p>

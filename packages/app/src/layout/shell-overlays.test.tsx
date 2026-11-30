@@ -616,7 +616,7 @@ describe("shell overlays", () => {
       "/runs",
       "?view=failed&q=checkout",
     ],
-    ["Test", ["/tests/test-1", "/runs/run-1"], "/tests/test-1", ""],
+    ["Test details", ["/tests/test-1", "/runs/run-1"], "/tests/test-1", ""],
     ["fresh deep link", ["/runs/run-1"], "/runs", ""],
   ])("returns from a report through %s with global Back", async (_label, entries, path, search) => {
     const history = await renderShell({ initialEntries: entries as string[] });
@@ -640,7 +640,7 @@ describe("shell overlays", () => {
       },
     });
     const link = [...document.querySelectorAll<HTMLAnchorElement>("main a")].find(
-      (item) => item.textContent?.trim() === "Test",
+      (item) => item.textContent?.trim() === "Test details",
     );
     expect(link?.getAttribute("href")).toBe("/tests/test-1?view=definition");
     await act(async () => link!.click());

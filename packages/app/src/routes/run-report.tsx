@@ -102,7 +102,6 @@ export function RunReport({
         testId={testId}
         runService={runService}
         embedded={embedded}
-        canInvestigate={canInvestigate}
       />
     </>
   );

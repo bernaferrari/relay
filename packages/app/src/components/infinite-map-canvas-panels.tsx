@@ -183,7 +183,7 @@ export function MapCanvasPanels({
                 >
                   <span
                     aria-hidden="true"
-                    className="flex h-12 w-10 shrink-0 items-center justify-center rounded bg-muted/40 p-1"
+                    className="flex h-12 w-10 shrink-0 items-center justify-center"
                   >
                     <MapScreenPreview
                       uri={screen.screenshotUri}

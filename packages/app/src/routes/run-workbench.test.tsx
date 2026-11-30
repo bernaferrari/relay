@@ -439,7 +439,7 @@ describe("RunWorkbench", () => {
     const image = host.querySelector("img");
     expect(image).toBeDefined();
     act(() => image!.dispatchEvent(new Event("error")));
-    expect(host.textContent).toContain("Screenshot unavailable");
+    expect(host.textContent).toContain("Screenshot couldn’t load");
     expect(host.textContent).toContain("The saved image could not be loaded");
   });
 

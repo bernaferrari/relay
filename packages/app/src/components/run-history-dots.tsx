@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { Tooltip, TooltipContent, TooltipTrigger } from "@relay/ui-react/components/tooltip";
 import type { RunState } from "./run-status";
 
 const DOT: Record<RunState, { className: string; label: string }> = {
@@ -25,21 +26,34 @@ export function RunHistoryDots({ states }: { states: readonly RunState[] }) {
     .map(([state, count]) => `${count} ${DOT[state as RunState].label}`)
     .join(", ");
   return (
-    <span
-      role="img"
-      data-slot="run-history-dots"
-      aria-label={`Last ${states.length} runs of this test: ${summary}`}
-      title={`Last ${states.length} runs: ${summary}`}
-      className="flex shrink-0 items-center gap-0.5"
-    >
-      {states.map((state, index) => (
-        <span
-          // Position is the identity here: oldest to newest, states repeat.
-          key={`${index}:${state}`}
-          className={`rounded-full ${DOT[state].className} ${index === states.length - 1 ? "size-2" : "size-1.5 opacity-70"}`}
-        />
-      ))}
-    </span>
+    // Hover explains the dots: which runs, in which order, and what they add up to.
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            role="img"
+            data-slot="run-history-dots"
+            aria-label={`Last ${states.length} runs of this test, oldest to newest: ${summary}`}
+            className="flex shrink-0 items-center gap-0.5 py-1"
+          />
+        }
+      >
+        {states.map((state, index) => (
+          <span
+            // Position is the identity here: oldest to newest, states repeat.
+            key={`${index}:${state}`}
+            className={`rounded-full ${DOT[state].className} ${index === states.length - 1 ? "size-2" : "size-1.5 opacity-70"}`}
+          />
+        ))}
+      </TooltipTrigger>
+      <TooltipContent
+        sideOffset={6}
+        className="grid gap-0.5 rounded-md border border-border bg-card px-2 py-1.5 text-xs shadow-md"
+      >
+        <span className="font-medium text-foreground">Last {states.length} runs of this test</span>
+        <span className="text-muted-foreground">Oldest → newest (this run) · {summary}</span>
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

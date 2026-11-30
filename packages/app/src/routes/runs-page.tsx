@@ -308,7 +308,7 @@ function RunRow({
   const screenshotReview = screenshotReviewLabel(run.captureSummary);
   const genericBrowser = device === "Browser";
   const chromeBrowser = run.platform === "browser" && /\bchrome\b/i.test(run.targetName ?? "");
-  const className = `${libraryRowSurface} ${libraryRowContent} h-20 grid-cols-[auto_minmax(0,1fr)_auto] gap-3.5 sm:gap-5`;
+  const className = `${libraryRowSurface} ${libraryRowContent} h-16 grid-cols-[auto_minmax(0,1fr)_auto] gap-3.5 sm:gap-5`;
   const state = runStateOf(run);
   const body = (
     <>

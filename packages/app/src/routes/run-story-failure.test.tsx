@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import type { StoryAction } from "../data/run-story";
 import type { ProductRunReportOverview } from "../data/run-report-model";
-import { RunStoryFailure } from "./run-story-failure";
+import { ReasonText, RunStoryFailure } from "./run-story-failure";
 
 vi.mock("@tanstack/react-router", () => ({
   Link: ({
@@ -182,4 +182,19 @@ it("states what a plain-English check expected and what Relay saw", () => {
     "Expected: The cart badge shows 1 item",
     "Saw: The cart badge still shows 0 items.",
   ]);
+});
+
+it("puts a URL in a failure reason on its own line, without the sentence's period", () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  act(() =>
+    root!.render(
+      <p>
+        <ReasonText text="Nothing answered at http://127.0.0.1:4173/checkout." />
+      </p>,
+    ),
+  );
+  expect(host.querySelector("code")?.textContent).toBe("http://127.0.0.1:4173/checkout");
+  expect(host.textContent).toBe("Nothing answered athttp://127.0.0.1:4173/checkout");
 });

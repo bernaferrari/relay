@@ -14,6 +14,7 @@ import {
   ChevronRight,
   Circle,
   CircleCheck,
+  CircleAlert,
   CircleX,
   CircleDot,
   Clock,
@@ -71,7 +72,13 @@ const PILL: Record<RunStoryStatus, RunState> = {
   cancelled: "cancelled",
 };
 
-function StateMark({ state }: { state: StoryState }) {
+function StateMark({ state, stopped }: { state: StoryState; stopped?: boolean }) {
+  // A run that could not run stopped on Relay or the device, not on the app:
+  // the step wears the banner's amber instead of a red verdict.
+  if (state === "failed" && stopped)
+    return (
+      <CircleAlert className="size-4 shrink-0 text-warning-foreground" aria-label="Stopped here" />
+    );
   if (state === "passed")
     return <CircleCheck className="size-4 shrink-0 text-success" aria-label="Done" />;
   if (state === "failed")
@@ -358,6 +365,7 @@ export function RunStoryView({
                     <ul className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-0.5">
                       {foldFor(step).shown.map((action) => (
                         <ActionRow
+                          stopped={status === "blocked"}
                           key={action.id}
                           action={action}
                           selected={selected?.id === action.id && Boolean(pinned)}
@@ -617,8 +625,10 @@ function ActionRow({
   selected,
   shown,
   capture,
+  stopped,
   onSelect,
 }: {
+  stopped?: boolean;
   action: StoryAction;
   selected: boolean;
   /** The step whose screenshot the stage shows, pinned or not, stays highlighted. */
@@ -663,7 +673,7 @@ function ActionRow({
             {formatDuration(action.durationMs)}
           </span>
         ) : null}
-        <StateMark state={action.state} />
+        <StateMark state={action.state} stopped={stopped} />
       </button>
     </li>
   );

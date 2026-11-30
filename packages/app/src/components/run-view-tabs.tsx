@@ -5,7 +5,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@relay/ui-react/components/dropdown-menu";
-import { Check, ChevronDown } from "lucide-react";
+import { Check, ChevronDown, ListTree } from "lucide-react";
 import type { ProductRunReportOverview } from "../data/run-report-model";
 
 /** One navigation model for the run summary and all retained evidence. What
@@ -43,7 +43,7 @@ export function RunViewTabs({
   const visible = openDetail ? [...primary, openDetail] : primary;
   return (
     <div
-      className="flex shrink-0 items-center overflow-x-auto overflow-y-hidden border-y border-border pr-3"
+      className="flex shrink-0 items-center overflow-x-auto overflow-y-hidden border-y border-border pr-5"
       data-slot="run-view-tabs"
     >
       <TabsList
@@ -64,12 +64,14 @@ export function RunViewTabs({
       {onSelect ? (
         <DropdownMenu>
           <DropdownMenuTrigger
-            className="ml-1 inline-flex h-8 items-center gap-1 rounded-md px-2 text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            // A menu, not a tab: it sits apart at the end of the bar and looks like a button.
+            className="ml-auto inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border px-2.5 text-sm text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             aria-label="More run details"
           >
-            Details <ChevronDown className="size-3.5" aria-hidden="true" />
+            <ListTree className="size-3.5" aria-hidden="true" /> Details
+            <ChevronDown className="size-3.5" aria-hidden="true" />
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-44">
+          <DropdownMenuContent align="end" className="w-44">
             {details.map(([id, label]) => (
               <DropdownMenuItem key={id} onClick={() => onSelect(id)}>
                 {label}

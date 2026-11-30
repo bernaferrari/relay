@@ -128,7 +128,7 @@ export function RecordingTargetPicker({
                   ) : null}
                 </button>
               ) : (
-                <p className="text-sm text-muted-foreground">Screenshot unavailable</p>
+                <p className="text-sm text-muted-foreground">Screenshot couldn’t load</p>
               )}
             </div>
             <div className="flex min-h-0 flex-col gap-3">

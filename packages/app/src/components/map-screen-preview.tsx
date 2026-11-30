@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ImageOff } from "lucide-react";
 
@@ -85,7 +85,7 @@ export function MapScreenPreview({
         />
       ) : uri && load && !preview.isError ? null : thumbnail ? (
         <div
-          className={`flex h-full w-full items-center justify-center rounded-lg bg-muted/40 text-muted-foreground ring-1 ring-inset ring-border/60 ${selected ? "ring-2 ring-brand" : ""}`}
+          className={`flex aspect-9/19 h-full max-w-full items-center justify-center rounded-md border border-dashed bg-card/70 text-muted-foreground ${selected ? "border-brand" : "border-border"}`}
         >
           <ImageOff className="size-3.5" aria-hidden="true" />
         </div>
@@ -93,20 +93,15 @@ export function MapScreenPreview({
         // Screen-shaped, so an uncaptured map still reads as a map of screens.
         <div
           data-slot="map-screen-placeholder"
-          style={
-            {
-              "--device-ratio": `${dimensions?.width ?? 9} / ${dimensions?.height ?? 19.5}`,
-            } as CSSProperties
-          }
-          className={`flex aspect-(--device-ratio) h-full max-w-full flex-col items-center justify-center gap-2 rounded-3xl border-2 border-dashed bg-card/70 p-4 text-center text-xs text-muted-foreground transition-colors ${selected ? "border-brand" : "border-border group-hover/map-screen:border-brand/50"}`}
+          className={`flex aspect-9/19 h-full max-w-full flex-col items-center justify-center gap-2 rounded-3xl border-2 border-dashed bg-card/70 p-4 text-center text-xs text-muted-foreground transition-colors ${selected ? "border-brand" : "border-border group-hover/map-screen:border-brand/50"}`}
         >
           <ImageOff className="size-5 opacity-70" aria-hidden="true" />
           <span className="font-medium text-pretty">
             {preview.isFetching
-              ? "Loading screen…"
+              ? "Loading screenshot…"
               : preview.isError
-                ? "Preview couldn’t load"
-                : "Not captured yet"}
+                ? "Screenshot couldn’t load"
+                : "No screenshot yet"}
           </span>
         </div>
       )}

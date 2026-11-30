@@ -2210,7 +2210,7 @@ describe("Run and report", () => {
       platformWithStorage().platform,
     );
     const back = [...document.querySelectorAll<HTMLAnchorElement>("a")].find(
-      (link) => link.textContent?.trim() === "Test",
+      (link) => link.textContent?.trim() === "Test details",
     )!;
     await click(back);
     expect(history.location.pathname).toBe("/tests/test-1");

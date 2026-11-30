@@ -153,7 +153,11 @@ export function TestLastRunStage({ run }: { run?: ProductRunSummary }) {
     >
       <ScreenshotPlaceholder
         title={
-          loading ? "Loading screenshot…" : failed ? "Screenshot unavailable" : "No screenshot yet"
+          loading
+            ? "Loading screenshot…"
+            : failed
+              ? "Screenshot couldn’t load"
+              : "No screenshot yet"
         }
         detail={
           loading
