@@ -91,13 +91,12 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
   });
   const nameDraftKey = `recordingName:${workflowId}`;
   const [selectedActionIds, setSelectedActionIds] = useState<readonly string[]>([]);
-  const [evidenceRole, setEvidenceRole] = useState<"entrance" | "exit">("exit");
+  const [preferredEvidenceRole, setEvidenceRole] = useState<"entrance" | "exit">("entrance");
   const [selectedEvidenceId, setSelectedEvidenceId] = useState<string>();
   const [trimStartMs, setTrimStartMs] = useState(0);
   const [trimEndMs, setTrimEndMs] = useState(0);
   const [undoStack, setUndoStack] = useState<readonly number[]>([]);
   const [redoStack, setRedoStack] = useState<readonly number[]>([]);
-  const [editing, setEditing] = useState(false);
   const [trimOpen, setTrimOpen] = useState(false);
   const [selecting, setSelecting] = useState(false);
   const historyInitialized = useRef(false);
@@ -231,6 +230,11 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
   const reviewReady = Boolean(
     snapshot && !blocksReview(state) && !recording.error && !blocksReview(transition.data),
   );
+  // There is no separate edit mode: once the review loads, selecting a step opens its editor.
+  // It stays open (disabled) through a later status problem so unsaved text isn't hidden.
+  const [reviewOpened, setReviewOpened] = useState(false);
+  if (reviewReady && !reviewOpened) setReviewOpened(true);
+  const editing = reviewOpened && Boolean(review);
   const allowed = new Set(reviewReady ? (snapshot?.allowedNextActions ?? []) : []);
   const canRecoverReview = Boolean(
     snapshot?.review &&
@@ -300,6 +304,17 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
     draftError: leaveDraft.error,
     recoveryAction: state?.recovery?.action,
   });
+  // Before shows where the step acted (a tap is marked on it); a step recorded without a
+  // Before screen opens on After rather than on a stand-in.
+  const hasMoment = (role: "entrance" | "exit") =>
+    Boolean(
+      selectedAction?.evidence?.some(
+        (item) => item.kind === "screenshot" && item.roles.includes(role),
+      ),
+    );
+  const otherRole = preferredEvidenceRole === "entrance" ? "exit" : "entrance";
+  const evidenceRole =
+    !hasMoment(preferredEvidenceRole) && hasMoment(otherRole) ? otherRole : preferredEvidenceRole;
   const evidenceView = useRecordingReviewEvidence({
     service: productService,
     sessionId,
@@ -325,7 +340,7 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
     reviewReady ? review?.latestReplay : undefined,
     setSelectedActionIds,
     setSelectedEvidenceId,
-    setEditing,
+    () => undefined,
   );
   useEffect(() => {
     if (!review?.timeline) return;
@@ -638,21 +653,9 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
                 selecting={selecting}
                 onSelectionModeChange={(active) => {
                   setSelecting(active);
-                  if (active) {
-                    setEditing(true);
-                    setSelectedActionIds([]);
-                  }
+                  if (active) setSelectedActionIds([]);
                 }}
                 onOptimize={() => void optimization.refetch()}
-                onEditingChange={
-                  reviewReady
-                    ? (open) => {
-                        setEditing(open);
-                        setSelecting(false);
-                      }
-                    : undefined
-                }
-                editDisabled={transition.isPending || leaveDraft.isPending}
                 history={{
                   canUndo: canEdit && undoStack.length > 0,
                   canRedo: canEdit && redoStack.length > 0,

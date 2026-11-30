@@ -483,3 +483,22 @@ test("a recording cancelled during failed preparation retains its cause", () => 
   assert.equal(snapshot.problems[0]?.detail, failed.error);
   assert.deepEqual(snapshot.allowedNextActions, ["inspect"]);
 });
+
+test("review shares a single tap's position only as screen fractions", () => {
+  const recorded = structuredClone(session);
+  const action = recorded.take!.revisions[0]!.actions[0]!;
+  action.steps = [
+    {
+      kind: "tap",
+      target: { point: { x: 270, y: 1170, referenceBounds: { width: 1080, height: 2340 } } },
+    },
+  ];
+  const projected = snapshotFromAuthoringSession({ frozen, session: recorded }).review!.actions[0]!;
+  assert.deepEqual(projected.tapPoint, { xRatio: 0.25, yRatio: 0.5 });
+
+  action.steps = [{ kind: "tap", target: { point: { x: 270, y: 1170 } } }];
+  assert.equal(
+    snapshotFromAuthoringSession({ frozen, session: recorded }).review!.actions[0]!.tapPoint,
+    undefined,
+  );
+});

@@ -35,6 +35,35 @@ function shortName(value: string, max = 48): string {
   return `${(space > max / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }
 
+/** A single tap's position as screen fractions; only ratios leave the session. */
+function tapPointOf(step: unknown): { tapPoint?: { xRatio: number; yRatio: number } } {
+  const tap = step as
+    | {
+        kind?: string;
+        target?: {
+          point?: { x?: number; y?: number; referenceBounds?: { width?: number; height?: number } };
+        };
+      }
+    | undefined;
+  const point = tap?.kind === "tap" ? tap.target?.point : undefined;
+  const width = point?.referenceBounds?.width;
+  const height = point?.referenceBounds?.height;
+  if (
+    typeof point?.x !== "number" ||
+    typeof point.y !== "number" ||
+    typeof width !== "number" ||
+    typeof height !== "number" ||
+    !(width > 0) ||
+    !(height > 0)
+  )
+    return {};
+  const xRatio = point.x / width;
+  const yRatio = point.y / height;
+  if (![xRatio, yRatio].every((value) => Number.isFinite(value) && value >= 0 && value <= 1))
+    return {};
+  return { tapPoint: { xRatio, yRatio } };
+}
+
 function semanticIntent(
   action: NonNullable<AuthoringSession["take"]>["revisions"][number]["actions"][number],
 ): string {
@@ -296,6 +325,7 @@ function reviewForSession(session: AuthoringSession): AuthorTestSnapshot["review
       stepCount: action.steps.length,
       kind: reviewActionKind(action),
       ...(waitConditions ? { waitConditions } : {}),
+      ...tapPointOf(tap),
       startedAt: action.startedAt,
       finishedAt: action.finishedAt,
       durationMs: Math.max(0, action.finishedAt - action.startedAt),

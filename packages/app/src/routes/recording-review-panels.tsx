@@ -17,7 +17,6 @@ import {
 import {
   ListChecks,
   MoreHorizontal,
-  Pencil,
   Redo2,
   Sparkles,
   ScanLine,
@@ -78,6 +77,11 @@ export function RecordingEvidencePanel({
     failureEvidence ||
     Boolean(action?.evidence?.some((item) => item.kind === "screenshot"));
   const [imageSize, setImageSize] = useState({ width: 1, height: 1 });
+  // The tap happens on the screen as it was before the step, so only Before carries it.
+  const tapPoint =
+    evidenceRole === "entrance" && exactMoment && !showingReplayFailure
+      ? action?.tapPoint
+      : undefined;
   const stage = useRef<HTMLDivElement>(null);
   const [captureHeight, setCaptureHeight] = useState(0);
   useLayoutEffect(() => {
@@ -131,13 +135,13 @@ export function RecordingEvidencePanel({
               className="absolute right-0"
               size="sm"
               variant="ghost"
-              aria-label="Elements"
+              aria-label="Show tappable areas"
               aria-pressed={showElements}
-              title="Outline the elements Relay can tap on this screen"
+              title="Outline everything Relay can tap on this screen"
               onClick={() => setShowElements(!showElements)}
             >
               <ScanLine aria-hidden="true" />
-              <span className="@max-[520px]:sr-only">Elements</span>
+              <span className="@max-[520px]:sr-only">Tappable areas</span>
             </Button>
           </>
         ) : null}
@@ -208,7 +212,7 @@ export function RecordingEvidencePanel({
                 showingReplayFailure
                   ? `Screen when step failed: ${action?.intent}`
                   : exactMoment
-                    ? `${evidenceRole === "entrance" ? "Before" : "After"} the step: ${action?.intent}`
+                    ? `${evidenceRole === "entrance" ? "Before" : "After"} the step: ${action?.intent}${tapPoint ? " (the circle marks the tap)" : ""}`
                     : `Screenshot for step: ${action?.intent}`
               }
               onLoad={(event) => {
@@ -219,6 +223,22 @@ export function RecordingEvidencePanel({
                 setHovered(undefined);
               }}
             />
+            {tapPoint ? (
+              // Where the recorded tap landed, so the screenshot explains the step on its own.
+              <span
+                data-slot="recorded-tap"
+                aria-hidden="true"
+                className="pointer-events-none absolute left-(--tap-x) top-(--tap-y) flex size-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-brand bg-brand/25 shadow-md ring-2 ring-white/90"
+                style={
+                  {
+                    "--tap-x": `${tapPoint.xRatio * 100}%`,
+                    "--tap-y": `${tapPoint.yRatio * 100}%`,
+                  } as CSSProperties
+                }
+              >
+                <span className="size-2 rounded-full bg-brand" />
+              </span>
+            ) : null}
             {(showElements ? controls : hovered ? [hovered] : []).map((control) => (
               <div
                 key={control.id}
@@ -242,7 +262,7 @@ export function RecordingEvidencePanel({
             ))}
             {showElements && !controls.length ? (
               <span className="absolute inset-x-2 bottom-2 rounded-md bg-popover p-2 text-center text-xs text-muted-foreground">
-                No accessibility elements were captured with this screenshot.
+                Relay didn’t record any tappable areas with this screenshot.
               </span>
             ) : null}
           </div>
@@ -278,8 +298,6 @@ export function RecordingActionsPanel({
   onOptimize,
   trim,
   history,
-  onEditingChange,
-  editDisabled = false,
   onSelect,
   onToggle,
   failedActionId,
@@ -305,8 +323,6 @@ export function RecordingActionsPanel({
   trim?: { open: boolean; onToggle(): void };
   /** Undo and redo for step edits; shown while editing. */
   history?: { canUndo: boolean; canRedo: boolean; onUndo(): void; onRedo(): void };
-  onEditingChange?(editing: boolean): void;
-  editDisabled?: boolean;
   onSelect(actionId: string): void;
   onToggle(actionId: string, checked: boolean): void;
 }) {
@@ -383,18 +399,6 @@ export function RecordingActionsPanel({
           {selecting ? (
             <Button size="sm" variant="ghost" onClick={() => onSelectionModeChange?.(false)}>
               Done selecting
-            </Button>
-          ) : onEditingChange ? (
-            <Button
-              size="sm"
-              variant={editing ? "secondary" : "ghost"}
-              aria-label={editing ? "Done editing" : "Edit steps"}
-              aria-pressed={editing}
-              disabled={editDisabled}
-              onClick={() => onEditingChange(!editing)}
-            >
-              {editing ? null : <Pencil aria-hidden="true" />}
-              {editing ? "Done" : "Edit"}
             </Button>
           ) : null}
         </div>

@@ -138,6 +138,7 @@ const defaultRecordingService = {
                 actions: [
                   {
                     id: "open-cart",
+                    tapPoint: { xRatio: 0.5, yRatio: 0.14 },
                     evidence: [
                       {
                         id: "open-cart-before",
@@ -217,6 +218,7 @@ const defaultRecordingService = {
                   },
                   {
                     id: "place-order",
+                    tapPoint: { xRatio: 0.5, yRatio: 0.92 },
                     evidence: [
                       {
                         id: "place-order-before",

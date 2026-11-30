@@ -7,6 +7,7 @@ import {
   MoveUpRight,
   CircleDot,
   Circle,
+  Layers,
   Square,
 } from "lucide-react";
 import type { ReviewAction } from "./recording-review-presentation";
@@ -31,7 +32,9 @@ export function RecordingActionIcon({ action }: { action: ReviewAction }) {
                     ? Keyboard
                     : action.kind === "wait-for"
                       ? Clock
-                      : CircleDot;
+                      : action.kind === "mixed" || action.stepCount > 1
+                        ? Layers
+                        : CircleDot;
   // The row text says what the step does; hovering the icon names what kind of step it is.
   const kind =
     action.stepCount === 0
@@ -46,7 +49,9 @@ export function RecordingActionIcon({ action }: { action: ReviewAction }) {
               ? "Press a key"
               : action.kind === "wait-for"
                 ? "Wait"
-                : "Action";
+                : action.kind === "mixed" || action.stepCount > 1
+                  ? `${action.stepCount} actions in one step`
+                  : "Action";
   return (
     <span title={kind} className="inline-flex shrink-0">
       <Icon className="size-4 text-muted-foreground" aria-hidden="true" />

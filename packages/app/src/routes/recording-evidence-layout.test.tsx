@@ -54,7 +54,7 @@ it("fits the recorded image to its local pane on resize without changing capture
   });
   await act(async () => {
     image.dispatchEvent(new Event("load", { bubbles: true }));
-    host.querySelector<HTMLButtonElement>('[aria-label="Elements"]')!.click();
+    host.querySelector<HTMLButtonElement>('[aria-label="Show tappable areas"]')!.click();
   });
   const control = host.querySelector<HTMLElement>('[style*="--box-left"]')!;
   expect(control.style.getPropertyValue("--box-left")).toBe("10%");
@@ -69,4 +69,37 @@ it("fits the recorded image to its local pane on resize without changing capture
   expect(image.getAttribute("src")).toBe("/recorded-phone.png");
   expect(control.style.getPropertyValue("--box-left")).toBe("10%");
   expect(control.style.getPropertyValue("--box-top")).toBe("10%");
+});
+
+it("marks where the recorded tap landed on the Before screenshot only", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  const action = {
+    id: "tap-1",
+    intent: "Open the cart",
+    stepCount: 1,
+    kind: "tap" as const,
+    tapPoint: { xRatio: 0.25, yRatio: 0.5 },
+    evidence: [],
+    captureProof: "relay-controlled" as const,
+  };
+  const render = (role: "entrance" | "exit") =>
+    act(async () =>
+      root!.render(
+        <RecordingEvidencePanel
+          action={action}
+          previewUrl="/recorded-phone.png"
+          evidenceRole={role}
+          onEvidenceRoleChange={() => {}}
+        />,
+      ),
+    );
+  await render("entrance");
+  const tap = host.querySelector<HTMLElement>('[data-slot="recorded-tap"]')!;
+  expect(tap.style.getPropertyValue("--tap-x")).toBe("25%");
+  expect(tap.style.getPropertyValue("--tap-y")).toBe("50%");
+  expect(host.querySelector("img")!.alt).toContain("the circle marks the tap");
+  await render("exit");
+  expect(host.querySelector('[data-slot="recorded-tap"]')).toBeNull();
 });

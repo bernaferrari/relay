@@ -282,6 +282,9 @@ export type AuthoringReview = {
     kind?: AuthoringReviewActionKind;
     /** Present only when every step is a supported named-control wait. */
     waitConditions?: readonly AuthoringReviewWaitCondition[];
+    /** Where a single recorded tap landed, as a fraction of the screen (0–1), so review can
+     * mark it on the screenshot. Omitted when the device size wasn't recorded. */
+    tapPoint?: { xRatio: number; yRatio: number };
     startedAt?: number;
     finishedAt?: number;
     durationMs?: number;

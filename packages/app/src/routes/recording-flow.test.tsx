@@ -794,7 +794,7 @@ describe("record, review, replay, and save", () => {
       expect(button("Stop and review").disabled).toBe(false);
     },
   );
-  it("isolates naming and edit mode when navigating between recordings", async () => {
+  it("isolates naming when navigating between recordings", async () => {
     const fake = fakeService(state("reviewing", ["inspect", "edit", "replay"]));
     const storage = platformWithStorage({ "recordingName:workflow-2": "Second recording" });
     const { history } = await renderJourney(
@@ -807,7 +807,6 @@ describe("record, review, replay, and save", () => {
       "First recording draft",
     );
     await settle();
-    await click(button("Edit steps"));
     await act(async () => history.push("/recordings/workflow-2/review"));
     await settle();
     await vi.waitFor(() =>
@@ -815,7 +814,6 @@ describe("record, review, replay, and save", () => {
         "Second recording",
       ),
     );
-    expect(button("Edit steps").getAttribute("aria-pressed")).toBe("false");
     expect(storage.values.get("recordingName:workflow-1")).toBe("First recording draft");
     expect(storage.values.get("recordingName:workflow-2")).toBe("Second recording");
   });
@@ -1733,7 +1731,6 @@ describe("record, review, replay, and save", () => {
     expect(button("Run and save").disabled).toBe(false);
     expect(document.body.textContent).not.toContain("Save test");
     expect(document.body.textContent).not.toContain("Run test");
-    await click(button("Edit steps"));
     await fill(
       document.querySelector<HTMLInputElement>("#review-action-intent")!,
       "Open app settings",
@@ -1912,7 +1909,6 @@ describe("record, review, replay, and save", () => {
       platformWithStorage().platform,
     );
     expect(button("Save test").disabled).toBe(false);
-    await click(button("Edit steps"));
     await fill(document.querySelector<HTMLInputElement>("#review-action-intent")!, "Open profile");
     expect(button("Run and save").disabled).toBe(false);
     await click(button("Run and save"));
@@ -1991,7 +1987,6 @@ describe("record, review, replay, and save", () => {
       fake.service,
       platformWithStorage().platform,
     );
-    await click(button("Edit steps"));
     await fill(
       document.querySelector<HTMLInputElement>("#review-action-intent")!,
       "My saved instruction",
@@ -2168,8 +2163,6 @@ describe("record, review, replay, and save", () => {
       fake.service,
       platformWithStorage().platform,
     );
-
-    await click(button("Edit steps"));
     const instruction = document.querySelector<HTMLInputElement>("#review-action-intent");
     if (!instruction) throw new Error("Action instruction editor was not rendered");
     await fill(instruction, "Open language settings");
@@ -2192,10 +2185,8 @@ describe("record, review, replay, and save", () => {
       fake.service,
       platformWithStorage().platform,
     );
-
-    await click(button("Edit steps"));
     expect(document.querySelector("#review-replacement-label")).toBeNull();
-    await click(button("Change target"));
+    await click(button("Tap something else"));
     for (
       let attempt = 0;
       attempt < 12 && !document.body.textContent?.includes("Preferred language");
@@ -2244,7 +2235,6 @@ describe("record, review, replay, and save", () => {
       trimFake.service,
       platformWithStorage().platform,
     );
-    await click(button("Edit steps"));
     const ranges = document.querySelectorAll<HTMLInputElement>('input[type="range"]');
     await fill(ranges[0]!, "1000");
     await click(button("Apply trim"));
@@ -2262,7 +2252,6 @@ describe("record, review, replay, and save", () => {
       undoFake.service,
       platformWithStorage().platform,
     );
-    await click(button("Edit steps"));
     await click(button("Undo"));
     expect(undoFake.edits[0]).toEqual({ kind: "restore", sourceRevision: 2 });
     await click(button("Redo"));
@@ -2295,8 +2284,6 @@ describe("record, review, replay, and save", () => {
       fake.service,
       platformWithStorage().platform,
     );
-
-    await click(button("Edit steps"));
     await click(button("More step tools"));
     const suggest = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
       (item) => item.textContent?.trim() === "Suggest improvements",
@@ -2766,7 +2753,6 @@ describe("record, review, replay, and save", () => {
         fake.service,
         platformWithStorage().platform,
       );
-      await click(button("Edit steps"));
       await fill(
         document.querySelector<HTMLInputElement>("#review-action-intent")!,
         "Saved instruction",
@@ -2846,7 +2832,6 @@ describe("record, review, replay, and save", () => {
       fake.service,
       platformWithStorage().platform,
     );
-    await click(button("Edit steps"));
     await fill(
       document.querySelector<HTMLInputElement>("#review-action-intent")!,
       "Unsaved instruction",
@@ -3432,7 +3417,6 @@ describe("recording review request recovery", () => {
       document.querySelector<HTMLInputElement>("#review-test-name")!,
       "My unsaved test name",
     );
-    await click(button("Edit steps"));
     await fill(
       document.querySelector<HTMLInputElement>("#review-action-intent")!,
       "My unsaved instruction",

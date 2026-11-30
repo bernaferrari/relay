@@ -70,15 +70,13 @@ export function RecordingTargetPicker({
           setTryResult(undefined);
         }}
       >
-        <Target aria-hidden="true" /> Change target
+        <Target aria-hidden="true" /> Tap something else
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="flex max-h-[90dvh] w-[min(920px,calc(100vw-32px))] max-w-none flex-col gap-4 overflow-hidden sm:max-w-5xl">
           <div>
-            <DialogTitle>Change target</DialogTitle>
-            <DialogDescription>
-              Select an element on the screenshot, or find it by name.
-            </DialogDescription>
+            <DialogTitle>Choose what this step taps</DialogTitle>
+            <DialogDescription>Click it on the screenshot, or find it by name.</DialogDescription>
           </div>
           <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(260px,340px)] gap-5 max-[640px]:grid-cols-1">
             <div className="flex min-h-0 items-center justify-center rounded-lg bg-muted/40 p-3 max-[640px]:hidden">

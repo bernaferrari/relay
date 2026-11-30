@@ -42,7 +42,7 @@ export async function assertTestFixtureActions(page, fixture) {
     if ((await actions.count()) !== 4) {
       throw new Error("Recording review did not render every editable action");
     }
-    await page.getByRole("button", { name: "Edit steps" }).click();
+    // There is no edit mode: the selected step's editor is already open.
     // Save appears only while the instruction differs from what is saved.
     const save = page.getByRole("button", { name: "Save instruction", exact: true });
     const instruction = page.getByRole("textbox", { name: "What this step does", exact: true });
