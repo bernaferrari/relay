@@ -8,9 +8,12 @@ export function AuthoringHeader({
   description,
   actions,
   center,
+  heading,
   children,
 }: {
   title: ReactNode;
+  /** Replaces the visible title (an editable name, say); `title` stays as the page heading. */
+  heading?: ReactNode;
   phase?: "setup" | "record" | "review";
   back?: ReactNode;
   description?: ReactNode;
@@ -22,7 +25,7 @@ export function AuthoringHeader({
   return (
     <header className="shrink-0">
       <div className="relative flex min-h-14 items-center justify-between gap-4 px-5 py-3">
-        <div className="flex min-w-0 items-center gap-3">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
           {back ? (
             <>
               {/* Ghost padding is pulled back so the label aligns with the content edge. */}
@@ -30,8 +33,11 @@ export function AuthoringHeader({
               <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border" />
             </>
           ) : null}
-          <div className="flex min-w-0 items-center gap-3">
-            <h1 className="truncate text-base font-semibold tracking-tight">{title}</h1>
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <h1 className={heading ? "sr-only" : "truncate text-base font-semibold tracking-tight"}>
+              {title}
+            </h1>
+            {heading}
             {phase ? (
               <ol className="sr-only" aria-label="Recording progress">
                 {(

@@ -1,6 +1,6 @@
 import { Button } from "@relay/ui-react/components/button";
 import { Slider } from "@relay/ui-react/components/slider";
-import { useId, useRef, useState, type CSSProperties } from "react";
+import { useId, type CSSProperties } from "react";
 import { Scissors, RotateCcw, X } from "lucide-react";
 import { formatDuration } from "./recording-review-presentation";
 
@@ -17,7 +17,12 @@ export function RecordingTrimPanel({
   moments = [],
   selectedId,
   onSelect,
+  expanded,
+  onClose,
 }: {
+  /** Opened from the steps toolbar; the panel itself only closes. */
+  expanded: boolean;
+  onClose(): void;
   durationMs: number;
   savedStartMs?: number;
   savedEndMs?: number;
@@ -31,9 +36,7 @@ export function RecordingTrimPanel({
   selectedId?: string;
   onSelect?(id: string): void;
 }) {
-  const [expanded, setExpanded] = useState(false);
   const panelId = useId();
-  const triggerRef = useRef<HTMLButtonElement>(null);
   const changed = trimStartMs !== (savedStartMs ?? 0) || trimEndMs !== (savedEndMs ?? durationMs);
   const timeWidth = `${Math.max(5, formatDuration(durationMs).length)}ch`;
   return (
@@ -89,17 +92,7 @@ export function RecordingTrimPanel({
                 >
                   Apply trim
                 </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-label="Close trim"
-                  aria-expanded={true}
-                  aria-controls={panelId}
-                  onClick={() => {
-                    triggerRef.current?.focus();
-                    setExpanded(false);
-                  }}
-                >
+                <Button size="sm" variant="ghost" aria-label="Close trim" onClick={onClose}>
                   <X className="size-4" />
                 </Button>
               </div>
@@ -180,19 +173,6 @@ export function RecordingTrimPanel({
             </div>
           </section>
         </div>
-      </div>
-      <div className="flex justify-end">
-        <Button
-          ref={triggerRef}
-          size="sm"
-          variant="ghost"
-          aria-expanded={expanded}
-          aria-controls={panelId}
-          onClick={() => setExpanded(!expanded)}
-        >
-          <Scissors className="size-4" />
-          {expanded ? "Hide trim" : "Trim recording"}
-        </Button>
       </div>
     </div>
   );

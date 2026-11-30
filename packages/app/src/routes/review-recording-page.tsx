@@ -98,6 +98,7 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
   const [undoStack, setUndoStack] = useState<readonly number[]>([]);
   const [redoStack, setRedoStack] = useState<readonly number[]>([]);
   const [editing, setEditing] = useState(false);
+  const [trimOpen, setTrimOpen] = useState(false);
   const [selecting, setSelecting] = useState(false);
   const historyInitialized = useRef(false);
   const [savePhase, setSavePhase] = useState<"checking" | "saving">();
@@ -448,6 +449,46 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
           ) : null
         }
         title="Review test"
+        heading={
+          reviewReady && !into.data ? (
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+              <Field className="w-auto min-w-40 max-w-md flex-1 flex-row items-center gap-2">
+                <FieldLabel className="sr-only" htmlFor="review-test-name">
+                  Test name
+                </FieldLabel>
+                <Input
+                  id="review-test-name"
+                  // Reads as the page's heading; the field chrome appears on hover and focus.
+                  className="-ml-2.5 h-8 border-transparent bg-transparent px-2.5 text-base font-semibold md:text-base tracking-tight hover:border-border focus-visible:border-ring dark:bg-transparent"
+                  value={testName}
+                  disabled={leaveDraft.isPending || transition.isPending}
+                  onChange={(event) => {
+                    nameEdits.current += 1;
+                    setNameSaveState("dirty");
+                    setTestName(event.currentTarget.value);
+                  }}
+                  placeholder="Name this test"
+                  maxLength={160}
+                  autoComplete="off"
+                  spellCheck
+                  required
+                />
+                {nameSaveError ? <FieldDescription>{nameSaveError}</FieldDescription> : null}
+                {nameSaveError && nameEdits.current > 0 ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={nameSaveState === "saving"}
+                    onClick={() => setNameSaveAttempt((value) => value + 1)}
+                  >
+                    Retry saving name
+                  </Button>
+                ) : null}
+              </Field>
+              {reviewStatus}
+            </div>
+          ) : undefined
+        }
         actions={
           reviewReady ? (
             <>
@@ -520,43 +561,6 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
             </p>
             {reviewStatus}
           </div>
-        ) : reviewReady ? (
-          <div className="flex flex-wrap items-center gap-3">
-            <Field className="min-w-48 max-w-lg flex-1">
-              <FieldLabel className="sr-only" htmlFor="review-test-name">
-                Test name
-              </FieldLabel>
-              <Input
-                id="review-test-name"
-                // Reads as the page's heading; the field chrome appears on hover and focus.
-                className="-ml-2.5 h-10 border-transparent bg-transparent px-2.5 text-lg font-semibold md:text-lg tracking-tight hover:border-border focus-visible:border-ring dark:bg-transparent"
-                value={testName}
-                disabled={leaveDraft.isPending || transition.isPending}
-                onChange={(event) => {
-                  nameEdits.current += 1;
-                  setNameSaveState("dirty");
-                  setTestName(event.currentTarget.value);
-                }}
-                placeholder="Name this test"
-                maxLength={160}
-                autoComplete="off"
-                spellCheck
-                required
-              />
-              {nameSaveError ? <FieldDescription>{nameSaveError}</FieldDescription> : null}
-              {nameSaveError && nameEdits.current > 0 ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={nameSaveState === "saving"}
-                  onClick={() => setNameSaveAttempt((value) => value + 1)}
-                >
-                  Retry saving name
-                </Button>
-              ) : null}
-            </Field>
-            {reviewStatus}
-          </div>
         ) : null}
       </AuthoringHeader>
 
@@ -610,6 +614,11 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
                   }
                 }}
                 onOptimize={() => void optimization.refetch()}
+                trim={
+                  review?.timeline
+                    ? { open: trimOpen, onToggle: () => setTrimOpen((open) => !open) }
+                    : undefined
+                }
                 onSelect={(actionId) => {
                   if (selecting) toggleAction(actionId, !selectedActionIds.includes(actionId));
                   else {
@@ -671,6 +680,8 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
 
           {editing && review?.timeline ? (
             <RecordingTrimPanel
+              expanded={trimOpen}
+              onClose={() => setTrimOpen(false)}
               durationMs={review.timeline.durationMs}
               moments={actions.map((action) => ({
                 id: action.id,

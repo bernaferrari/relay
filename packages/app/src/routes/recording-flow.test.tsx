@@ -2296,7 +2296,7 @@ describe("record, review, replay, and save", () => {
     );
 
     await click(button("Edit steps"));
-    await click(button("Suggest improvements"));
+    await click(button("Suggest"));
     expect(document.body.textContent).toContain("suggested improvements");
     expect(document.body.textContent).toContain("Select a suggestion to inspect its step.");
     expect(fake.edits).toHaveLength(0);

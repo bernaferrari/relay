@@ -14,7 +14,7 @@ import {
   imagePointFromClick,
   type RecordingEvidenceControl,
 } from "../data/recording-evidence-target";
-import { MoreHorizontal, Sparkles, ScanLine } from "lucide-react";
+import { MoreHorizontal, Sparkles, ScanLine, Scissors } from "lucide-react";
 import { EmptyState } from "../components/product-patterns";
 import {
   recordedMomentCount,
@@ -264,6 +264,7 @@ export function RecordingActionsPanel({
   selecting = false,
   onSelectionModeChange,
   onOptimize,
+  trim,
   onSelect,
   onToggle,
   failedActionId,
@@ -281,6 +282,8 @@ export function RecordingActionsPanel({
   selecting?: boolean;
   onSelectionModeChange?(active: boolean): void;
   onOptimize(): void;
+  /** The recording trimmer, toggled from the same toolbar as the other step tools. */
+  trim?: { open: boolean; onToggle(): void };
   onSelect(actionId: string): void;
   onToggle(actionId: string, checked: boolean): void;
 }) {
@@ -290,7 +293,7 @@ export function RecordingActionsPanel({
       className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden text-card-foreground"
       aria-labelledby="recording-actions-title"
     >
-      <div className="flex min-h-12 min-w-0 flex-wrap items-center justify-between gap-3.5 border-b border-border px-4 py-3">
+      <div className="flex min-h-12 min-w-0 items-center justify-between gap-2 border-b border-border px-4 py-2">
         <div className="min-w-0">
           <h2
             id="recording-actions-title"
@@ -303,7 +306,8 @@ export function RecordingActionsPanel({
             </span>
           </h2>
         </div>
-        <div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
+        {/* Short labels keep every step tool on the header row, even in a narrow pane. */}
+        <div className="-mr-2 flex min-w-0 items-center justify-end gap-0.5">
           {editing ? (
             <Button
               size="sm"
@@ -311,19 +315,31 @@ export function RecordingActionsPanel({
               aria-pressed={selecting}
               onClick={() => onSelectionModeChange?.(!selecting)}
             >
-              {selecting ? "Done selecting" : "Select steps"}
+              {selecting ? "Done" : "Select"}
             </Button>
           ) : null}
           {editing ? (
             <Button
               size="sm"
               variant="ghost"
-              title="Review suggestions for simplifying the recorded steps"
+              title="Suggest simpler, sturdier steps"
               onClick={onOptimize}
               disabled={!canOptimize || optimization.isFetching}
             >
               <Sparkles aria-hidden="true" />
-              {optimization.isFetching ? "Checking…" : "Suggest improvements"}
+              {optimization.isFetching ? "Checking…" : "Suggest"}
+            </Button>
+          ) : null}
+          {editing && trim ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-pressed={trim.open}
+              title="Cut the start or end of the recording"
+              onClick={trim.onToggle}
+            >
+              <Scissors aria-hidden="true" />
+              Trim
             </Button>
           ) : null}
         </div>

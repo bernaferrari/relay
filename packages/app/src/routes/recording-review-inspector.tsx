@@ -73,7 +73,7 @@ export function RecordingReviewInspector({
       aria-label="Edit steps"
     >
       <section className="grid gap-3" aria-labelledby="review-editor-title">
-        <div className="flex flex-wrap items-center justify-between gap-3.5">
+        <div className="flex min-h-8 items-center justify-between gap-3">
           <h2 id="review-editor-title" className="text-xs font-medium text-muted-foreground">
             {selectedActions.length === 0
               ? "Select a step"
@@ -81,6 +81,73 @@ export function RecordingReviewInspector({
                 ? `Step ${selectedIndex + 1}`
                 : `${selectedActions.length} steps selected`}
           </h2>
+          {/* Reorder and remove sit with the step's name, not in a footer below it. */}
+          {selectedActions.length ? (
+            <div className="-mr-2 flex items-center gap-0.5">
+              {selectedAction ? (
+                <div className="flex items-center gap-0.5" role="group" aria-label="Reorder step">
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label="Move up"
+                    title="Move up"
+                    onClick={() => onMoveSelected(-1)}
+                    disabled={!canEdit || selectedIndex <= 0}
+                  >
+                    <ArrowUp aria-hidden="true" />
+                  </Button>
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label="Move down"
+                    title="Move down"
+                    onClick={() => onMoveSelected(1)}
+                    disabled={!canEdit || selectedIndex === actions.length - 1}
+                  >
+                    <ArrowDown aria-hidden="true" />
+                  </Button>
+                </div>
+              ) : null}
+              <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+                <DialogTrigger
+                  render={
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      disabled={!canEdit}
+                      aria-label={`Remove ${selectedActions.length === 1 ? "step" : "steps"}`}
+                      title={`Remove ${selectedActions.length === 1 ? "step" : "steps"}`}
+                    />
+                  }
+                >
+                  <Trash2 aria-hidden="true" />
+                </DialogTrigger>
+                <DialogContent showCloseButton={false}>
+                  <DialogTitle>
+                    Remove selected {selectedActions.length === 1 ? "step" : "steps"}?
+                  </DialogTitle>
+                  <DialogDescription>
+                    This changes the steps and requires a new replay before saving.
+                  </DialogDescription>
+                  <div className="flex flex-wrap items-center justify-end gap-2.5">
+                    <DialogClose render={<Button variant="ghost">Cancel</Button>} />
+                    <Button
+                      variant="destructive"
+                      onClick={() => {
+                        setDeleteOpen(false);
+                        onEdit({
+                          kind: "remove",
+                          actionIds: selectedActions.map((action) => action.id),
+                        });
+                      }}
+                    >
+                      Remove
+                    </Button>
+                  </div>
+                </DialogContent>
+              </Dialog>
+            </div>
+          ) : null}
         </div>
 
         {selectedAction ? (
@@ -123,8 +190,11 @@ export function RecordingReviewInspector({
               onEdit={onEdit}
               onSaveWait={onSaveWait}
             />
-            <h3 className="mt-1 text-xs font-medium text-muted-foreground">Change</h3>
-            <div className="-mt-1.5 flex flex-wrap items-center gap-1">
+            <div
+              className="-ml-2 flex flex-wrap items-center gap-1"
+              role="group"
+              aria-label="Change this step"
+            >
               {selectedAction.kind === "tap" ? (
                 <RecordingTargetPicker
                   controls={controls}
@@ -208,66 +278,6 @@ export function RecordingReviewInspector({
             Choose a step to rename, reorder, replace, split, or remove it.
           </p>
         )}
-
-        {selectedActions.length ? (
-          <div className="mt-1 flex items-center gap-1 border-t border-border pt-3">
-            {selectedAction ? (
-              <div className="flex items-center gap-0.5" role="group" aria-label="Reorder action">
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label="Move up"
-                  title="Move up"
-                  onClick={() => onMoveSelected(-1)}
-                  disabled={!canEdit || selectedIndex <= 0}
-                >
-                  <ArrowUp aria-hidden="true" />
-                </Button>
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label="Move down"
-                  title="Move down"
-                  onClick={() => onMoveSelected(1)}
-                  disabled={!canEdit || selectedIndex === actions.length - 1}
-                >
-                  <ArrowDown aria-hidden="true" />
-                </Button>
-              </div>
-            ) : null}
-            <span className="flex-1" />
-            <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-              <DialogTrigger render={<Button size="sm" variant="ghost" disabled={!canEdit} />}>
-                {/* The list calls them steps; so does every button about them. */}
-                <Trash2 aria-hidden="true" /> Remove{" "}
-                {selectedActions.length === 1 ? "step" : "steps"}
-              </DialogTrigger>
-              <DialogContent showCloseButton={false}>
-                <DialogTitle>
-                  Remove selected {selectedActions.length === 1 ? "step" : "steps"}?
-                </DialogTitle>
-                <DialogDescription>
-                  This changes the steps and requires a new replay before saving.
-                </DialogDescription>
-                <div className="flex flex-wrap items-center justify-end gap-2.5">
-                  <DialogClose render={<Button variant="ghost">Cancel</Button>} />
-                  <Button
-                    variant="destructive"
-                    onClick={() => {
-                      setDeleteOpen(false);
-                      onEdit({
-                        kind: "remove",
-                        actionIds: selectedActions.map((action) => action.id),
-                      });
-                    }}
-                  >
-                    Remove
-                  </Button>
-                </div>
-              </DialogContent>
-            </Dialog>
-          </div>
-        ) : null}
       </section>
     </aside>
   );
