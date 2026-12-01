@@ -78,12 +78,7 @@ function TestRow({
               <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
                 {showAppName ? <span>{test.appName}</span> : null}
                 {test.platform ? (
-                  <Badge
-                    variant="outline"
-                    className="h-4 rounded-sm px-1 text-caption font-normal text-muted-foreground"
-                  >
-                    {platformLabel(test.platform)}
-                  </Badge>
+                  <Badge variant="metadata">{platformLabel(test.platform)}</Badge>
                 ) : null}
                 {showAppName || test.platform ? <span aria-hidden="true">·</span> : null}
                 <span>

@@ -50,3 +50,30 @@ export function StepActionIcon({ title }: { title: string }) {
               : Circle;
   return <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />;
 }
+
+export function StepReportDetails({
+  step,
+}: {
+  step: ProductRunReportOverview["timeline"][number];
+}) {
+  return (
+    <dl className="grid gap-5 px-5 py-4">
+      <div>
+        <dt className="text-xs font-medium text-muted-foreground">Expected</dt>
+        <dd className="mt-1 text-sm leading-6">{step.expected}</dd>
+      </div>
+      <div>
+        <dt className="text-xs font-medium text-muted-foreground">Observed</dt>
+        <dd className="mt-1 text-sm leading-6">
+          {step.observed?.trim() || "No observation was retained for this check."}
+        </dd>
+      </div>
+      {step.state === "failed" && step.log?.trim() && step.log !== step.observed ? (
+        <div>
+          <dt className="text-xs font-medium text-muted-foreground">Failure details</dt>
+          <dd className="mt-1 whitespace-pre-wrap text-sm leading-6">{step.log}</dd>
+        </div>
+      ) : null}
+    </dl>
+  );
+}

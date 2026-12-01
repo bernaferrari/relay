@@ -1,4 +1,4 @@
-import { RecordingSaveProgress } from "./recording-save-progress";
+import { RecordingSaveProgress, useSavedRecordingDestination } from "./recording-save-progress";
 import { RecordingReviewStatus } from "./recording-review-status";
 import { RecordingReviewActions } from "./recording-review-actions";
 import {
@@ -23,11 +23,6 @@ import { useNavigate, useParams, useRouteContext } from "@tanstack/react-router"
 import { ChevronLeft } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { recordingQueryKeys } from "../data/recording-queries";
-import {
-  foldRecordingIntoTest,
-  forgetRecordingInto,
-  readRecordingInto,
-} from "../data/record-into-test";
 import { clearWorkflowPointerIfCurrent } from "../data/workflow-pointer";
 import { PageLoading, targetLabel } from "./recording-shared";
 import { RecordingActionsPanel } from "./recording-review-panels";
@@ -64,36 +59,11 @@ export function ReviewRecordingPage({
 }
 
 function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
-  const { productService, platform, queryClient, testEditorService } = useRouteContext({
+  const { productService, platform, queryClient } = useRouteContext({
     from: "__root__",
   });
   const navigate = useNavigate();
   const workflowId = recordingId;
-  const into = useQuery({
-    queryKey: ["recording-into", recordingId],
-    queryFn: async () => (await readRecordingInto(platform, recordingId)) ?? null,
-    staleTime: Infinity,
-  });
-  const fold = useMutation({
-    mutationFn: async (recordedTestId: string) => {
-      const target = into.data!;
-      const firstStepId = await foldRecordingIntoTest(testEditorService, {
-        recordedTestId,
-        into: target,
-      });
-      await forgetRecordingInto(platform, recordingId);
-      await queryClient.invalidateQueries({ queryKey: ["test-editor", target.testId] });
-      await queryClient.invalidateQueries({ queryKey: ["catalog", "tests"] });
-      return { testId: target.testId, firstStepId };
-    },
-    onSuccess: ({ testId, firstStepId }) =>
-      void navigate({
-        to: "/tests/$testId",
-        params: { testId },
-        search: firstStepId ? { step: firstStepId } : {},
-        replace: true,
-      }),
-  });
   const nameDraftKey = `recordingName:${workflowId}`;
   const [selectedActionIds, setSelectedActionIds] = useState<readonly string[]>([]);
   const [preferredEvidenceRole, setEvidenceRole] = useState<"entrance" | "exit">("entrance");
@@ -263,18 +233,16 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
   );
   const canEdit = allowed.has("edit") && !transition.isPending;
   const canApprove = allowed.has("approve") && actions.length > 0;
-  const committedTestId = snapshot?.authoring?.committedTestId;
   const saved = reviewReady && snapshot?.stage === "committed";
-  const {
-    testName,
-    setTestName,
-    nameEdits,
-    nameWrites,
-    nameSaveState,
-    setNameSaveState,
-    nameSaveError,
-    setNameSaveAttempt,
-  } = useRecordingNameDraft({ platform, nameDraftKey, saved, snapshot });
+  const destination = useSavedRecordingDestination({
+    recordingId,
+    committedTestId: snapshot?.authoring?.committedTestId,
+    targetId: replayTarget?.targetId,
+    saved,
+  });
+  const { into } = destination;
+  const nameDraft = useRecordingNameDraft({ platform, nameDraftKey, saved, snapshot });
+  const { testName, nameWrites, nameSaveState, nameSaveError } = nameDraft;
   const persistence = reviewPersistence({
     nameSaveState,
     nameChanged: Boolean(testName.trim() && snapshot?.title && testName.trim() !== snapshot.title),
@@ -329,16 +297,6 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
     failure: failedReplay,
   });
   const { evidencePreview, evidenceUrl, failureEvidence } = evidenceView;
-
-  useEffect(() => {
-    if (!saved) return;
-    void clearWorkflowPointerIfCurrent(platform, workflowId).then((cleared) => {
-      if (cleared) {
-        queryClient.setQueryData<string | null>(recordingQueryKeys.pointer, null);
-        queryClient.setQueryData<string | null>(recordingQueryKeys.reconciledPointer, null);
-      }
-    });
-  }, [platform, queryClient, saved, workflowId]);
 
   const inspectFailedStep = useReviewSelection(
     actions,
@@ -412,31 +370,7 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
     );
   }
 
-  useEffect(() => {
-    if (!saved || !committedTestId || into.isPending) return;
-    if (into.data) {
-      if (fold.isIdle) fold.mutate(committedTestId);
-      return;
-    }
-    void navigate({
-      to: "/tests/$testId",
-      params: { testId: committedTestId },
-      search: { target: replayTarget?.targetId },
-      replace: true,
-    });
-  }, [saved, committedTestId, replayTarget?.targetId, navigate, into.data, into.isPending, fold]);
-
-  if (saved)
-    return (
-      <RecordingSaveProgress
-        error={fold.error}
-        intoName={into.data?.testName}
-        retrying={fold.isPending}
-        onRetry={() => {
-          if (committedTestId) fold.mutate(committedTestId);
-        }}
-      />
-    );
+  if (saved) return <RecordingSaveProgress {...destination.progress} />;
 
   const reviewStatus = (
     <RecordingReviewStatus
@@ -484,7 +418,7 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
         }
         title="Review test"
         heading={
-          reviewReady && !into.data ? (
+          reviewReady && !into ? (
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <Field className="-ml-2.5 w-auto min-w-0 shrink flex-row items-center gap-2">
                 <FieldLabel className="sr-only" htmlFor="review-test-name">
@@ -496,11 +430,7 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
                   className="h-8 w-auto max-w-xl min-w-40 field-sizing-content border-transparent bg-transparent px-2.5 text-base font-semibold md:text-base tracking-tight hover:border-border focus-visible:border-ring dark:bg-transparent"
                   value={testName}
                   disabled={leaveDraft.isPending || transition.isPending}
-                  onChange={(event) => {
-                    nameEdits.current += 1;
-                    setNameSaveState("dirty");
-                    setTestName(event.currentTarget.value);
-                  }}
+                  onChange={(event) => nameDraft.changeName(event.currentTarget.value)}
                   placeholder="Name this test"
                   maxLength={160}
                   autoComplete="off"
@@ -508,12 +438,12 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
                   required
                 />
                 {nameSaveError ? <FieldDescription>{nameSaveError}</FieldDescription> : null}
-                {nameSaveError && nameEdits.current > 0 ? (
+                {nameDraft.canRetryNameSave ? (
                   <Button
                     variant="outline"
                     size="sm"
                     disabled={nameSaveState === "saving"}
-                    onClick={() => setNameSaveAttempt((value) => value + 1)}
+                    onClick={nameDraft.retryNameSave}
                   >
                     Retry saving name
                   </Button>
@@ -546,8 +476,8 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
                 canReplay={allowed.has("replay") && actions.length > 0}
                 autoSave={Boolean(productService.save && currentRevision !== undefined)}
                 runsBeforeSave={runsOnSave}
-                saveDisabled={!into.data && !testName.trim()}
-                intoTestName={into.data?.testName}
+                saveDisabled={!into && !testName.trim()}
+                intoTestName={into?.testName}
                 saving={
                   transition.isPending && transition.variables?.action === "approve"
                     ? (savePhase ?? "saving")
@@ -562,7 +492,7 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
                 onSave={() =>
                   transition.mutate({
                     action: "approve",
-                    testName: into.data ? `${into.data.testName} · added steps` : testName.trim(),
+                    testName: into ? `${into.testName} · added steps` : testName.trim(),
                   })
                 }
               />
@@ -577,11 +507,11 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
           ) : undefined
         }
       >
-        {reviewReady && into.data ? (
+        {reviewReady && into ? (
           <div className="flex flex-wrap items-center gap-3">
             <p className="text-sm text-muted-foreground">
               These steps will be added to{" "}
-              <strong className="font-medium text-foreground">{into.data.testName}</strong>.
+              <strong className="font-medium text-foreground">{into.testName}</strong>.
             </p>
             {reviewStatus}
           </div>

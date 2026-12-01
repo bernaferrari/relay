@@ -218,8 +218,6 @@ export const grandfatheredVisualRestyles = Object.freeze([
   "packages/app/src/routes/map-page.tsx::shadow-lg",
   "packages/app/src/routes/raw-evidence-disclosure.tsx::bg-muted/30",
   "packages/app/src/routes/raw-evidence-disclosure.tsx::rounded-lg",
-  "packages/app/src/routes/recording-review-layout.tsx::border-border/60",
-  "packages/app/src/routes/recording-review-layout.tsx::border-t",
   "packages/app/src/routes/recording-trim-panel.tsx::bg-muted",
   "packages/app/src/routes/recording-trim-panel.tsx::bg-primary/15",
   "packages/app/src/routes/recording-trim-panel.tsx::ring-1",

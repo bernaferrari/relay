@@ -23,7 +23,7 @@ import type { RunAcrossProductService } from "../data/run-across-product-service
 import { emptyPlanFindings } from "./empty-findings";
 import type { SuiteProfileProductService } from "../data/suite-profile-product-service";
 import type { BrowserSpacesProductService } from "../data/browser-spaces-product-service";
-import type { Platform } from "../platform/types";
+import { platform } from "./fixture-platform";
 import { planCaptureQueue, planCaptureSvg, reviewPlanCaptures } from "./plan-capture-fixture";
 import "../styles/globals.css";
 
@@ -36,26 +36,6 @@ try {
 const FIXTURE_TIME = Date.UTC(2026, 8, 4, 12, 0, 0);
 const fixture = new URLSearchParams(window.location.search).get("fixture") as FixtureName | null;
 if (!fixture || !definitions[fixture]) throw new TypeError(`Unknown visual fixture: ${fixture}`);
-
-const platform: Platform = {
-  platform: "web",
-  getServerUrl: () => "http://visual-fixture.invalid",
-  fetch: async (input, init) => {
-    const url = new URL(String(input instanceof Request ? input.url : input));
-    const frame = /\/runs\/batch-run-(\d+)\/(frames\/[^?]+|thumbnail)/u.exec(url.pathname);
-    if (url.hostname === "visual-fixture.invalid" && frame) {
-      const caseIndex = Math.floor((Number(frame[1]) - 1) / 2);
-      const path = frame[2] === "thumbnail" ? `frames/${caseIndex}-5.png` : frame[2]!;
-      return new Response(planCaptureSvg(path), { headers: { "content-type": "image/svg+xml" } });
-    }
-    return fetch(input, init);
-  },
-  storage: {
-    get: (key) => window.localStorage.getItem(`visual:${key}`),
-    set: (key, value) => window.localStorage.setItem(`visual:${key}`, value),
-    remove: (key) => window.localStorage.removeItem(`visual:${key}`),
-  },
-};
 
 const apps = [{ id: "checkout-app", name: "Checkout" }] as const;
 const prerecord = fixture.startsWith("prerecord-") || fixture === "workflow";

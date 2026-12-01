@@ -9,6 +9,7 @@
     "directory": "packages/mcp"
   },
   "bin": {
+    "mcp": "./dist/relay-mcp.js",
     "relay-mcp": "./dist/relay-mcp.js",
     "relay-mcp-bridge": "./dist/relay-mcp-bridge.js",
     "relay-proof-doctor": "./dist/relay-proof-doctor.js"

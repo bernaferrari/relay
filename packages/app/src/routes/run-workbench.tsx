@@ -18,7 +18,12 @@ import { framePathsForTraceStep, type ProductRunReportOverview } from "../data/r
 import { CaptureReviewDecisions } from "./capture-review-decisions";
 import { CaptureDetails } from "./run-capture-details";
 import { CaptureReviewPanel } from "./run-capture-review-panel";
-import { initialRunPanel, timelineStateLabel, type RunPanel } from "./run-workbench-presentation";
+import {
+  StepReportDetails,
+  initialRunPanel,
+  timelineStateLabel,
+  type RunPanel,
+} from "./run-workbench-presentation";
 import { selectRunCaptureFrames } from "./run-capture-selection";
 import {
   type CaptureReviewAction,
@@ -659,32 +664,7 @@ export function RunWorkbench({
                         />
                       </div>
                     ) : null}
-                    {panel === "details" ? (
-                      <dl className="grid gap-5 px-5 py-4">
-                        <div>
-                          <dt className="text-xs font-medium text-muted-foreground">Expected</dt>
-                          <dd className="mt-1 text-sm leading-6">{step.expected}</dd>
-                        </div>
-                        <div>
-                          <dt className="text-xs font-medium text-muted-foreground">Observed</dt>
-                          <dd className="mt-1 text-sm leading-6">
-                            {step.observed?.trim() || "No observation was retained for this check."}
-                          </dd>
-                        </div>
-                        {step.state === "failed" &&
-                        step.log?.trim() &&
-                        step.log !== step.observed ? (
-                          <div>
-                            <dt className="text-xs font-medium text-muted-foreground">
-                              Failure details
-                            </dt>
-                            <dd className="mt-1 whitespace-pre-wrap text-sm leading-6">
-                              {step.log}
-                            </dd>
-                          </div>
-                        ) : null}
-                      </dl>
-                    ) : null}
+                    {panel === "details" ? <StepReportDetails step={step} /> : null}
                   </ScrollArea>
                 </TabsContent>
                 {footer ? (

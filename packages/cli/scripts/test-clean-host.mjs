@@ -51,7 +51,9 @@ try {
   await run("npm", ["install", "--ignore-scripts", "--no-save", tarballPath], { cwd: install });
 
   const relayBin = join(install, "node_modules", ".bin", "relay");
-  const help = await run(relayBin, ["--help"], { cwd: app });
+  // The package manager may set INIT_CWD to the Relay checkout.
+  const appOptions = { cwd: app, env: { ...process.env, RELAY_CALLER_CWD: app } };
+  const help = await run(relayBin, ["--help"], appOptions);
   if (!help.stdout.includes("relay init [--url <url>]")) {
     throw new Error("packed relay --help does not include init");
   }
@@ -61,13 +63,13 @@ try {
     join(app, "package.json"),
     JSON.stringify({ scripts: { dev: "vite" }, devDependencies: { vite: "latest" } }),
   );
-  const init = await run(relayBin, ["init", "--json"], { cwd: app });
+  const init = await run(relayBin, ["init", "--json"], appOptions);
   const initEnvelope = JSON.parse(init.stdout);
   if (initEnvelope.result?.scaffold?.url !== `http://127.0.0.1:${webPort}/`) {
     throw new Error(`init did not detect the running app: ${init.stdout}`);
   }
 
-  const apps = await run(relayBin, ["apps", "--json"], { cwd: app, timeout: 45_000 });
+  const apps = await run(relayBin, ["apps", "--json"], { ...appOptions, timeout: 45_000 });
   const appsEnvelope = JSON.parse(apps.stdout);
   if (!Array.isArray(appsEnvelope.result?.appMaps)) {
     throw new Error(`packed runtime did not answer apps: ${apps.stdout}${apps.stderr}`);

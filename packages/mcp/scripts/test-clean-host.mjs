@@ -333,11 +333,10 @@ async function main() {
     );
     assert.doesNotMatch(doctor.stdout, /RELAY_AUTH_TOKEN|bridge-secret|Bearer\s+[^\s}]+/giu);
 
-    const npxDoctor = await runAsync(
-      "npx",
-      ["--no-install", "--package", "@relay/mcp", "relay-proof-doctor", "--json"],
-      { cwd: installRoot, env },
-    );
+    const npxDoctor = await runAsync("npx", ["--no-install", "@relay/mcp", "doctor", "--json"], {
+      cwd: installRoot,
+      env,
+    });
     assert.equal(JSON.parse(npxDoctor.stdout).ok, true);
 
     const responses = await readMcpResponses(join(bin, "relay-mcp"), ["--profile", "full"], env);

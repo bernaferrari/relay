@@ -88,12 +88,15 @@ export function useRecordingNameDraft({
 
   return {
     testName,
-    setTestName,
-    nameEdits,
     nameWrites,
     nameSaveState,
-    setNameSaveState,
     nameSaveError,
-    setNameSaveAttempt,
+    canRetryNameSave: Boolean(nameSaveError && nameEdits.current > 0),
+    changeName(value: string) {
+      nameEdits.current += 1;
+      setNameSaveState("dirty");
+      setTestName(value);
+    },
+    retryNameSave: () => setNameSaveAttempt((value) => value + 1),
   };
 }
