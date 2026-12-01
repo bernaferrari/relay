@@ -289,6 +289,7 @@ export function RecordingActionsPanel({
   actions,
   selectedActionIds,
   inlineEditor,
+  titleEditor,
   rowTools,
   optimization,
   canOptimize,
@@ -307,7 +308,9 @@ export function RecordingActionsPanel({
   selectedActionIds: readonly string[];
   /** Shown inside the list, right under the (last) selected step. */
   inlineEditor?: ReactNode;
-  /** Small controls (move, remove) drawn at the end of the row being edited. */
+  /** Replaces the selected step's title so it can be renamed where it is read. */
+  titleEditor?: ReactNode;
+  /** The selected step's own menu, drawn at the end of its row. */
   rowTools?: ReactNode;
   optimization: {
     isFetching: boolean;
@@ -464,41 +467,24 @@ export function RecordingActionsPanel({
                         />
                       </span>
                     ) : null}
-                    <button
-                      type="button"
-                      aria-pressed={selected}
-                      className="grid min-w-0 flex-1 grid-cols-[20px_16px_minmax(0,1fr)] items-center gap-2.5 px-3 py-2.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-                      onClick={() => onSelect(step.id)}
-                    >
-                      <span className="flex justify-center text-xs tabular-nums text-muted-foreground">
-                        {copy.kind === "pause" ? (
-                          <MoreHorizontal className="size-3.5" aria-hidden="true" />
-                        ) : (
-                          ordinal
-                        )}
-                      </span>
-                      <span className="flex justify-center text-muted-foreground [&_svg]:size-4">
-                        <RecordingActionIcon action={step} />
-                      </span>
-                      <span className="min-w-0">
-                        <strong className="block text-sm font-medium break-words">
-                          {copy.title}
-                        </strong>
-                        {step.id === failedActionId ? (
-                          <small className="mt-0.5 block text-xs text-destructive">Failed</small>
-                        ) : step.proofStatus === "unresolved" ? (
-                          <small className="mt-0.5 block text-xs text-warning-foreground">
-                            Needs setup
-                          </small>
-                        ) : null}
-                      </span>
-                    </button>
+                    <StepRowTitle
+                      step={step}
+                      title={copy.title}
+                      marker={copy.kind === "pause" ? undefined : ordinal}
+                      selected={selected}
+                      failed={step.id === failedActionId}
+                      editor={editsHere && !selecting ? titleEditor : undefined}
+                      onSelect={() => onSelect(step.id)}
+                    />
                     {editsHere && rowTools && !selecting ? (
                       <span className="flex shrink-0 items-center pr-2">{rowTools}</span>
                     ) : null}
                   </div>
                   {editsHere ? (
-                    <div data-slot="inline-step-editor" className="bg-muted/60 pb-2.5 pl-10 pr-3">
+                    <div
+                      data-slot="inline-step-editor"
+                      className="bg-muted/60 pr-3 pb-2.5 pl-17 empty:hidden"
+                    >
                       {inlineEditor}
                     </div>
                   ) : null}
@@ -514,5 +500,67 @@ export function RecordingActionsPanel({
         />
       )}
     </section>
+  );
+}
+
+/** Number, gesture and name for one step; the step being edited shows its name as a field. */
+function StepRowTitle({
+  step,
+  title,
+  marker,
+  selected,
+  failed,
+  editor,
+  onSelect,
+}: {
+  step: ReviewAction;
+  title: string;
+  /** The step's number; pauses have none. */
+  marker?: number;
+  selected: boolean;
+  failed: boolean;
+  editor?: ReactNode;
+  onSelect(): void;
+}) {
+  const grid =
+    "grid min-w-0 flex-1 grid-cols-[20px_16px_minmax(0,1fr)] items-center gap-2.5 px-3 py-2.5 text-left";
+  const lead = (
+    <>
+      <span className="flex justify-center text-xs tabular-nums text-muted-foreground">
+        {marker ?? <MoreHorizontal className="size-3.5" aria-hidden="true" />}
+      </span>
+      <span className="flex justify-center text-muted-foreground [&_svg]:size-4">
+        <RecordingActionIcon action={step} />
+      </span>
+    </>
+  );
+  const status = failed ? (
+    <small className="mt-0.5 block text-xs text-destructive">Failed</small>
+  ) : step.proofStatus === "unresolved" ? (
+    <small className="mt-0.5 block text-xs text-warning-foreground">Needs setup</small>
+  ) : null;
+  if (editor)
+    return (
+      <div className={grid}>
+        {lead}
+        <span className="min-w-0">
+          {editor}
+          {status}
+        </span>
+      </div>
+    );
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      className={`${grid} focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring`}
+      onClick={onSelect}
+    >
+      {lead}
+      <span className="min-w-0">
+        <strong className="block text-sm font-medium break-words">{title}</strong>
+        {status}
+      </span>
+    </button>
   );
 }

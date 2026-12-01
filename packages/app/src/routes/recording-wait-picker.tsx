@@ -14,11 +14,23 @@ import {
 export function RecordingWaitPicker({
   canEdit,
   onInsert,
+  open: controlledOpen,
+  onOpenChange,
+  showTrigger = true,
 }: {
+  /** Opened from elsewhere (the step menu) when controlled. */
+  open?: boolean;
+  onOpenChange?(open: boolean): void;
+  showTrigger?: boolean;
   canEdit: boolean;
   onInsert(interaction: AuthoringInteraction): void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [ownOpen, setOwnOpen] = useState(false);
+  const open = controlledOpen ?? ownOpen;
+  const setOpen = (next: boolean) => {
+    setOwnOpen(next);
+    onOpenChange?.(next);
+  };
   const [condition, setCondition] = useState<"visible" | "gone">("visible");
   const [strategy, setStrategy] = useState<"identifier" | "label">("identifier");
   const [value, setValue] = useState("");
@@ -33,16 +45,18 @@ export function RecordingWaitPicker({
     timeout <= 900;
   return (
     <>
-      <Button
-        size="sm"
-        variant="ghost"
-        title="Wait for a control before this step runs"
-        disabled={!canEdit}
-        onClick={() => setOpen(true)}
-      >
-        <Timer aria-hidden="true" />
-        Add wait
-      </Button>
+      {showTrigger ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          title="Wait for a control before this step runs"
+          disabled={!canEdit}
+          onClick={() => setOpen(true)}
+        >
+          <Timer aria-hidden="true" />
+          Add wait
+        </Button>
+      ) : null}
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent showCloseButton={false} className="sm:max-w-md">
           <DialogTitle>Wait for a control</DialogTitle>

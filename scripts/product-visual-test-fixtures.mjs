@@ -42,22 +42,22 @@ export async function assertTestFixtureActions(page, fixture) {
     if ((await actions.count()) !== 4) {
       throw new Error("Recording review did not render every editable action");
     }
-    // There is no edit mode: the selected step's editor is already open.
-    // Save appears only while the instruction differs from what is saved.
-    const save = page.getByRole("button", { name: "Save instruction", exact: true });
+    // There is no edit mode: the selected step's name is already a field in its row, with
+    // no Save button; Escape puts the saved name back.
     const instruction = page.getByRole("textbox", { name: "What this step does", exact: true });
     await instruction.waitFor();
-    if ((await save.count()) !== 0) {
-      throw new Error("Recording review offered to save an unchanged instruction");
+    if ((await page.getByRole("button", { name: "Save instruction", exact: true }).count()) !== 0) {
+      throw new Error("Recording review still asks to save a step name with a button");
     }
     const originalInstruction = await instruction.inputValue();
     await instruction.fill(`${originalInstruction} again`);
-    if ((await save.count()) !== 1 || (await save.isDisabled())) {
-      throw new Error("Recording review did not offer to save a changed instruction");
+    await instruction.press("Escape");
+    if ((await instruction.inputValue()) !== originalInstruction) {
+      throw new Error("Recording review did not restore the saved name on Escape");
     }
-    await instruction.fill(originalInstruction);
-    if ((await save.count()) !== 0) {
-      throw new Error("Recording review kept a reverted instruction marked as changed");
+    await instruction.blur();
+    if ((await page.getByRole("button", { name: "Step options", exact: true }).count()) !== 1) {
+      throw new Error("Recording review did not put the step's options on its row");
     }
     const replay = page.getByRole("button", { name: "Run test", exact: true });
     if (

@@ -370,6 +370,21 @@ function button(label: string): HTMLButtonElement {
   return match;
 }
 
+function menuItem(label: string): HTMLElement {
+  const match = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+    (item) => item.textContent?.trim() === label,
+  );
+  if (!match) throw new Error(`Menu item not found: ${label}`);
+  return match;
+}
+
+/** The selected step shows its name as a field instead of a button, so it is already chosen. */
+async function selectStep(title: string) {
+  const editing = document.querySelector<HTMLInputElement>("#review-action-intent");
+  if (editing?.value === title) return;
+  await click(stepRowButton(title));
+}
+
 function stepRowButton(title: string): HTMLButtonElement {
   const match = [...document.querySelectorAll("button[aria-pressed]")].find((candidate) =>
     candidate.textContent?.includes(title),
@@ -1821,7 +1836,7 @@ describe("record, review, replay, and save", () => {
         fake.service,
         platformWithStorage().platform,
       );
-      await click(stepRowButton("Open Settings"));
+      await selectStep("Open Settings");
       const recordedSource = document.querySelector<HTMLImageElement>(
         'img[alt="After the step: Open Settings"]',
       )?.src;
@@ -1863,10 +1878,9 @@ describe("record, review, replay, and save", () => {
       expect(
         document.querySelector<HTMLImageElement>('img[alt="After the step: Open Settings"]')?.src,
       ).toBe(recordedSource);
-      expect(
-        document.querySelector('[aria-label="Recorded actions"] li[data-selected="true"]')
-          ?.textContent,
-      ).toContain("Open Settings");
+      expect(document.querySelector<HTMLInputElement>("#review-action-intent")?.value).toBe(
+        "Open Settings",
+      );
       if (operation === "save") {
         expect(button("Saving…").disabled).toBe(true);
         await act(async () => finishSave());
@@ -2165,8 +2179,13 @@ describe("record, review, replay, and save", () => {
     );
     const instruction = document.querySelector<HTMLInputElement>("#review-action-intent");
     if (!instruction) throw new Error("Action instruction editor was not rendered");
+    await act(async () => instruction.focus());
     await fill(instruction, "Open language settings");
-    await click(button("Save instruction"));
+    // The name is kept when Enter is pressed, the same as leaving the field.
+    await act(async () => {
+      instruction.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await settle();
 
     expect(fake.calls).toContain("edit:rename");
     expect(document.body.textContent).not.toContain("Replay to verify edits");
@@ -2186,7 +2205,8 @@ describe("record, review, replay, and save", () => {
       platformWithStorage().platform,
     );
     expect(document.querySelector("#review-replacement-label")).toBeNull();
-    await click(button("Tap something else"));
+    await click(button("Step options"));
+    await click(menuItem("Tap something else…"));
     for (
       let attempt = 0;
       attempt < 12 && !document.body.textContent?.includes("Preferred language");
@@ -2538,7 +2558,7 @@ describe("record, review, replay, and save", () => {
     expect(document.querySelector<HTMLInputElement>("#review-action-intent")?.value).toBe(
       "Settings",
     );
-    expect(button("Remove step").disabled).toBe(false);
+    expect(button("Step options").disabled).toBe(false);
     expect(fake.edits).toEqual([]);
     expect(history.location.pathname).toBe("/recordings/workflow-1/review");
   });

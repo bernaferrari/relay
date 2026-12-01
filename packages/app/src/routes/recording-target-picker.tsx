@@ -24,14 +24,22 @@ export function RecordingTargetPicker({
   previewUrl,
   onTry,
   onKeep,
+  open: controlledOpen,
+  onOpenChange,
+  showTrigger = true,
 }: {
+  /** Opened from elsewhere (the step menu) when controlled. */
+  open?: boolean;
+  onOpenChange?(open: boolean): void;
+  showTrigger?: boolean;
   controls: readonly RecordingEvidenceControl[];
   canEdit: boolean;
   previewUrl: string | null;
   onTry(control: RecordingEvidenceControl): Promise<ReviewTargetTryResult>;
   onKeep(target: StepTarget): void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [ownOpen, setOwnOpen] = useState(false);
+  const open = controlledOpen ?? ownOpen;
   const [selected, setSelected] = useState<RecordingEvidenceControl>();
   const [hovered, setHovered] = useState<RecordingEvidenceControl>();
   const [query, setQuery] = useState("");
@@ -51,6 +59,12 @@ export function RecordingTargetPicker({
     );
   });
   const highlight = hovered ?? selected;
+  function setOpen(next: boolean) {
+    // Each visit starts without the last attempt's result.
+    if (!next) setTryResult(undefined);
+    setOwnOpen(next);
+    onOpenChange?.(next);
+  }
   function choose(control: RecordingEvidenceControl) {
     setSelected(control);
     setTryResult(undefined);
@@ -61,17 +75,11 @@ export function RecordingTargetPicker({
   }
   return (
     <>
-      <Button
-        size="sm"
-        variant="ghost"
-        disabled={!canEdit}
-        onClick={() => {
-          setOpen(true);
-          setTryResult(undefined);
-        }}
-      >
-        <Target aria-hidden="true" /> Tap something else
-      </Button>
+      {showTrigger ? (
+        <Button size="sm" variant="outline" disabled={!canEdit} onClick={() => setOpen(true)}>
+          <Target aria-hidden="true" /> Tap something else
+        </Button>
+      ) : null}
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="flex max-h-[90dvh] w-[min(920px,calc(100vw-32px))] max-w-none flex-col gap-4 overflow-hidden sm:max-w-5xl">
           <div>
@@ -136,14 +144,14 @@ export function RecordingTargetPicker({
                   variant={manual ? "ghost" : "secondary"}
                   onClick={() => setManual(false)}
                 >
-                  Elements
+                  On this screen
                 </Button>
                 <Button
                   size="sm"
                   variant={manual ? "secondary" : "ghost"}
                   onClick={() => setManual(true)}
                 >
-                  Custom target
+                  Type it in
                 </Button>
               </div>
               {manual ? (
@@ -155,8 +163,8 @@ export function RecordingTargetPicker({
                   <div className="relative">
                     <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                     <Input
-                      aria-label="Find an element"
-                      placeholder="Find an element…"
+                      aria-label="Find by name"
+                      placeholder="Find by name…"
                       value={query}
                       onChange={(event) => setQuery(event.target.value)}
                       className="ps-9"
@@ -191,7 +199,7 @@ export function RecordingTargetPicker({
                     ))}
                     {!visible.length ? (
                       <li className="p-4 text-sm text-muted-foreground">
-                        No matching elements. Try another name or use a custom target.
+                        Nothing matches. Try another name, or type it in.
                       </li>
                     ) : null}
                   </ul>

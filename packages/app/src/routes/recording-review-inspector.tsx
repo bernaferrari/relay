@@ -1,9 +1,9 @@
 /** @jsxImportSource react */
-import type { AuthoringRecordingEdit } from "@relay/protocol";
+import type { AuthoringRecordingEdit, StepTarget } from "@relay/protocol";
 import { Button } from "@relay/ui-react/components/button";
-import { Field, FieldLabel } from "@relay/ui-react/components/field";
 import { Input } from "@relay/ui-react/components/input";
-import { Combine, Scissors } from "lucide-react";
+import { Combine, Trash2 } from "lucide-react";
+import { useState } from "react";
 
 import type {
   ProductRecordingState,
@@ -11,213 +11,188 @@ import type {
 } from "../data/recording-product-service";
 import type { RecordingEvidenceControl } from "../data/recording-evidence-target";
 import { tryReviewTarget } from "../data/recording-try-target";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@relay/ui-react/components/dropdown-menu";
 import { RecordingTargetPicker } from "./recording-target-picker";
-import { RecordingWaitPicker } from "./recording-wait-picker";
 import { RecordingWaitConditions } from "./recording-wait-conditions";
-import { RecordingStepTools } from "./recording-step-tools";
+import { RemoveStepsDialog, type StepTargetPicking } from "./recording-step-menu";
+import type { ReviewAction } from "./recording-review-presentation";
 
-type ReviewAction = NonNullable<
-  NonNullable<ProductRecordingState["snapshot"]>["review"]
->["actions"][number];
-
-export function RecordingReviewInspector({
-  actions,
-  selectedActions,
-  selectedAction,
-  selectedIndex,
-  actionIntent,
-  setActionIntent,
-  canEdit,
-  selectionIsContiguous,
-  onEdit,
-  onSaveWait,
-  onMoveSelected,
+/** How "Tap something else" finds, tries, and keeps a new target for one step. */
+export function stepTargetPicking({
   state,
   productService,
   controls,
   previewUrl,
+  onKeep,
 }: {
-  actions: readonly ReviewAction[];
-  selectedActions: readonly ReviewAction[];
-  selectedAction?: ReviewAction;
-  selectedIndex: number;
-  actionIntent: string;
-  setActionIntent: (value: string) => void;
-  canEdit: boolean;
-  selectionIsContiguous: boolean;
-  onEdit: (edit: AuthoringRecordingEdit) => void;
-  onSaveWait?: (edit: AuthoringRecordingEdit) => Promise<void>;
-  onMoveSelected: (offset: -1 | 1) => void;
   state?: ProductRecordingState;
   productService: RecordingProductService;
   controls: readonly RecordingEvidenceControl[];
   previewUrl?: string | null;
+  onKeep(target: StepTarget): void;
+}): StepTargetPicking {
+  return {
+    controls,
+    previewUrl: previewUrl ?? null,
+    onKeep,
+    onTry: (control) =>
+      tryReviewTarget({
+        previewTarget: productService.previewTarget,
+        selectedTarget: state?.selectedTarget,
+        control,
+        confirmStartingState: async () =>
+          state?.selectedTarget
+            ? { ok: true }
+            : { ok: false, detail: "Restore the recording Device before trying this target." },
+        observe: async () => {
+          if (!productService.observeTarget || !state?.selectedTarget) return [];
+          return productService.observeTarget(state.selectedTarget);
+        },
+      }),
+  };
+}
+
+/**
+ * The selected step's name, edited where it is shown. Enter or leaving the field keeps the
+ * change, Escape puts the saved name back, and ⌥↑/⌥↓ move the step.
+ */
+export function RecordingStepTitleField({
+  action,
+  value,
+  onChange,
+  canEdit,
+  onEdit,
+  onMove,
+}: {
+  action: Pick<ReviewAction, "id" | "intent">;
+  value: string;
+  onChange(value: string): void;
+  canEdit: boolean;
+  onEdit(edit: AuthoringRecordingEdit): void;
+  onMove(offset: -1 | 1): void;
 }) {
+  function commit() {
+    const intent = value.trim();
+    if (!intent) return onChange(action.intent);
+    if (canEdit && intent !== action.intent)
+      onEdit({ kind: "rename", actionId: action.id, intent });
+  }
   return (
-    <aside className="flex min-w-0 flex-col text-card-foreground" aria-label="Step editor">
-      <section className="grid gap-2" aria-labelledby="review-editor-title">
-        {/* The row above already names the step being edited; this label is for screen readers. */}
-        <h2 id="review-editor-title" className="sr-only">
-          {selectedActions.length === 0
-            ? "Select a step"
-            : selectedActions.length === 1
-              ? "Edit step"
-              : `${selectedActions.length} steps selected`}
-        </h2>
-        {selectedAction ? (
-          <>
-            <Field>
-              {/* The step's row above already names it; the field's label is for screen readers. */}
-              <FieldLabel htmlFor="review-action-intent" className="sr-only">
-                What this step does
-              </FieldLabel>
-              {/* Save appears only once the instruction differs from what's saved. */}
-              <div className="flex gap-2">
-                <Input
-                  id="review-action-intent"
-                  value={actionIntent}
-                  onChange={(event) => setActionIntent(event.currentTarget.value)}
-                  maxLength={240}
-                  disabled={!canEdit}
-                />
-                {canEdit && actionIntent.trim() && actionIntent.trim() !== selectedAction.intent ? (
-                  <Button
-                    size="sm"
-                    aria-label="Save instruction"
-                    className="h-auto"
-                    onClick={() =>
-                      onEdit({
-                        kind: "rename",
-                        actionId: selectedAction.id,
-                        intent: actionIntent.trim(),
-                      })
-                    }
-                  >
-                    Save
-                  </Button>
-                ) : null}
-              </div>
-            </Field>
-            <RecordingWaitConditions
-              key={selectedAction.id}
-              action={selectedAction}
-              canEdit={canEdit}
-              onEdit={onEdit}
-              onSaveWait={onSaveWait}
-            />
-            <div
-              className="-ml-2 flex flex-wrap items-center gap-1"
-              role="group"
-              aria-label="Change this step"
-            >
-              {selectedAction.kind === "tap" ? (
-                <RecordingTargetPicker
-                  controls={controls}
-                  canEdit={canEdit}
-                  previewUrl={previewUrl ?? null}
-                  onTry={(control) =>
-                    tryReviewTarget({
-                      previewTarget: productService.previewTarget,
-                      selectedTarget: state?.selectedTarget,
-                      control,
-                      confirmStartingState: async () =>
-                        state?.selectedTarget
-                          ? { ok: true }
-                          : {
-                              ok: false,
-                              detail: "Restore the recording Device before trying this target.",
-                            },
-                      observe: async () => {
-                        if (!productService.observeTarget || !state?.selectedTarget) return [];
-                        return productService.observeTarget(state.selectedTarget);
-                      },
-                    })
-                  }
-                  onKeep={(target) =>
-                    onEdit({
-                      kind: "replace",
-                      actionId: selectedAction.id,
-                      interaction: { kind: "tap", target },
-                    })
-                  }
-                />
-              ) : null}
-              <RecordingWaitPicker
-                canEdit={canEdit}
-                onInsert={(interaction) =>
-                  onEdit({ kind: "insert-before", actionId: selectedAction.id, interaction })
-                }
-              />
-              {selectedAction.stepCount > 1 ? (
-                <DropdownMenu>
-                  <DropdownMenuTrigger
-                    render={
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={!canEdit}
-                        title="This step holds several recorded actions; split it in two"
-                      />
-                    }
-                  >
-                    <Scissors aria-hidden="true" />
-                    Split
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start">
-                    {Array.from({ length: selectedAction.stepCount - 1 }, (_, index) => (
-                      <DropdownMenuItem
-                        key={index}
-                        onClick={() =>
-                          onEdit({ kind: "split", actionId: selectedAction.id, atStep: index + 1 })
-                        }
-                      >
-                        After action {index + 1} of {selectedAction.stepCount}
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              ) : null}
-            </div>
-          </>
-        ) : selectedActions.length > 1 ? (
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-muted-foreground">
-              {selectedActions.length} steps selected
-            </span>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() =>
-                onEdit({ kind: "merge", actionIds: selectedActions.map((action) => action.id) })
-              }
-              disabled={!canEdit || !selectionIsContiguous}
-              title={selectionIsContiguous ? undefined : "Only steps next to each other can merge"}
-            >
-              <Combine aria-hidden="true" /> Merge
-            </Button>
-            <div className="ml-auto -mr-2">
-              <RecordingStepTools
-                actionCount={actions.length}
-                selectedActions={selectedActions}
-                selectedIndex={selectedIndex}
-                canEdit={canEdit}
-                onEdit={onEdit}
-                onMoveSelected={onMoveSelected}
-              />
-            </div>
+    <Input
+      id="review-action-intent"
+      aria-label="What this step does"
+      title="Rename this step"
+      value={value}
+      maxLength={240}
+      disabled={!canEdit}
+      onChange={(event) => onChange(event.currentTarget.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          event.currentTarget.blur();
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          onChange(action.intent);
+        } else if (event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+          event.preventDefault();
+          onMove(event.key === "ArrowUp" ? -1 : 1);
+        }
+      }}
+      // Reads as the step's title until you point at it; then it shows it can be typed in.
+      className="-my-1 -ml-2 h-8 border-transparent bg-transparent px-2 font-medium shadow-none hover:border-input disabled:bg-transparent dark:bg-transparent"
+    />
+  );
+}
+
+/**
+ * What opens under the selected row: only what needs attention. Existing waits, a way to fix a
+ * tap that failed, or the actions for several selected steps. Usually nothing.
+ */
+export function RecordingReviewInspector({
+  selectedActions,
+  selectedAction,
+  canEdit,
+  selectionIsContiguous,
+  failed,
+  onEdit,
+  onSaveWait,
+  target,
+}: {
+  selectedActions: readonly ReviewAction[];
+  selectedAction?: ReviewAction;
+  canEdit: boolean;
+  selectionIsContiguous: boolean;
+  /** The selected step is where the last run stopped. */
+  failed: boolean;
+  onEdit(edit: AuthoringRecordingEdit): void;
+  onSaveWait?(edit: AuthoringRecordingEdit): Promise<void>;
+  target: StepTargetPicking;
+}) {
+  const [removeOpen, setRemoveOpen] = useState(false);
+  if (selectedAction) {
+    const fixTarget =
+      selectedAction.kind === "tap" && (failed || selectedAction.proofStatus === "unresolved");
+    if (!fixTarget && !selectedAction.waitConditions?.length) return null;
+    return (
+      <div className="grid gap-3 pt-1" aria-label="Step details" role="group">
+        <RecordingWaitConditions
+          key={selectedAction.id}
+          action={selectedAction}
+          canEdit={canEdit}
+          onEdit={onEdit}
+          onSaveWait={onSaveWait}
+        />
+        {fixTarget ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-muted-foreground">
+              {failed
+                ? "This tap didn’t work when the test ran."
+                : "Relay isn’t sure what this taps."}
+            </p>
+            <RecordingTargetPicker {...target} canEdit={canEdit} />
           </div>
-        ) : (
-          <p className="text-xs leading-normal text-muted-foreground">
-            Choose a step to rename, reorder, replace, split, or remove it.
-          </p>
-        )}
-      </section>
-    </aside>
+        ) : null}
+      </div>
+    );
+  }
+  if (selectedActions.length < 2) return null;
+  return (
+    <div className="flex items-center gap-2 pt-1">
+      <span className="text-xs text-muted-foreground">{selectedActions.length} steps selected</span>
+      <div className="ml-auto flex items-center gap-1">
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() =>
+            onEdit({ kind: "merge", actionIds: selectedActions.map((action) => action.id) })
+          }
+          disabled={!canEdit || !selectionIsContiguous}
+          title={
+            selectionIsContiguous
+              ? "Combine into one step"
+              : "Only steps next to each other can be combined"
+          }
+        >
+          <Combine aria-hidden="true" /> Merge
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={!canEdit}
+          onClick={() => setRemoveOpen(true)}
+          className="text-destructive hover:text-destructive"
+        >
+          <Trash2 aria-hidden="true" /> Remove
+        </Button>
+      </div>
+      <RemoveStepsDialog
+        open={removeOpen}
+        onOpenChange={setRemoveOpen}
+        title={`Remove ${selectedActions.length} steps?`}
+        onRemove={() =>
+          onEdit({ kind: "remove", actionIds: selectedActions.map((action) => action.id) })
+        }
+      />
+    </div>
   );
 }

@@ -40,8 +40,13 @@ import {
 } from "./recording-replay-feedback";
 import { reviewPersistence } from "../data/recording-review-persistence";
 import { useRecordingNameDraft } from "../data/use-recording-name-draft";
-import { RecordingReviewInspector } from "./recording-review-inspector";
-import { RecordingStepTools } from "./recording-step-tools";
+import {
+  RecordingReviewInspector,
+  RecordingStepTitleField,
+  stepTargetPicking,
+} from "./recording-review-inspector";
+import { RecordingStepMenu } from "./recording-step-menu";
+import { reviewActionCopy } from "./recording-review-presentation";
 import { RecordingReviewStage } from "./recording-review-stage";
 import {
   reviewRequestProblem,
@@ -375,6 +380,20 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
     });
   }
 
+  const targetPicking = stepTargetPicking({
+    state,
+    productService,
+    controls: evidencePreview.data?.controls ?? [],
+    previewUrl: evidenceUrl,
+    onKeep: (target) =>
+      selectedAction &&
+      edit({
+        kind: "replace",
+        actionId: selectedAction.id,
+        interaction: { kind: "tap", target },
+      }),
+  });
+
   function moveSelected(offset: -1 | 1) {
     if (!selectedAction || selectedIndex < 0) return;
     const destination = selectedIndex + offset;
@@ -601,30 +620,43 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
           <RecordingReviewLayout
             outline={
               <RecordingActionsPanel
-                rowTools={
+                titleEditor={
                   editing && selectedAction ? (
-                    <RecordingStepTools
-                      actionCount={actions.length}
-                      selectedActions={selectedActions}
-                      selectedIndex={selectedIndex}
+                    <RecordingStepTitleField
+                      action={selectedAction}
+                      value={actionIntent}
+                      onChange={setActionIntent}
                       canEdit={canEdit}
                       onEdit={edit}
-                      onMoveSelected={moveSelected}
+                      onMove={moveSelected}
                     />
                   ) : undefined
                 }
-                // The editor opens inside the list, under the step it edits.
+                rowTools={
+                  editing && selectedAction ? (
+                    <RecordingStepMenu
+                      action={selectedAction}
+                      title={reviewActionCopy(selectedAction).title}
+                      index={selectedIndex}
+                      actionCount={actions.length}
+                      canEdit={canEdit}
+                      onEdit={edit}
+                      onMove={moveSelected}
+                      target={targetPicking}
+                    />
+                  ) : undefined
+                }
+                // Under the step: only what needs attention (waits, a failed tap, a selection).
                 inlineEditor={
                   editing ? (
                     <RecordingReviewInspector
-                      actions={actions}
                       selectedActions={selectedActions}
                       selectedAction={selectedAction}
-                      selectedIndex={selectedIndex}
-                      actionIntent={actionIntent}
-                      setActionIntent={setActionIntent}
                       canEdit={canEdit}
                       selectionIsContiguous={selectionIsContiguous}
+                      failed={Boolean(
+                        selectedAction && failedReplay?.actionId === selectedAction.id,
+                      )}
                       onEdit={edit}
                       onSaveWait={async (edit) => {
                         const result = await transition.mutateAsync(
@@ -633,11 +665,7 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
                         if (blocksReview(result))
                           throw new Error("Could not save wait conditions. Try again.");
                       }}
-                      onMoveSelected={moveSelected}
-                      state={state}
-                      productService={productService}
-                      controls={evidencePreview.data?.controls ?? []}
-                      previewUrl={evidenceUrl}
+                      target={targetPicking}
                     />
                   ) : undefined
                 }
