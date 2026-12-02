@@ -102,10 +102,8 @@ it("opens nothing under a healthy step, and offers a new target when its tap fai
     act(async () =>
       root!.render(
         <RecordingReviewInspector
-          selectedActions={[action]}
           selectedAction={action}
           canEdit
-          selectionIsContiguous
           failed={failed}
           onEdit={() => {}}
           target={{ controls: [], previewUrl: null, onTry: vi.fn(), onKeep: vi.fn() }}

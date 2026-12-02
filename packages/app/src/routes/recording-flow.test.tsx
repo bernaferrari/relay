@@ -2304,7 +2304,7 @@ describe("record, review, replay, and save", () => {
       fake.service,
       platformWithStorage().platform,
     );
-    await click(button("More step tools"));
+    await click(button("More review actions"));
     const suggest = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
       (item) => item.textContent?.trim() === "Suggest improvements",
     );

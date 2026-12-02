@@ -14,21 +14,7 @@ import {
   imagePointFromClick,
   type RecordingEvidenceControl,
 } from "../data/recording-evidence-target";
-import {
-  ListChecks,
-  MoreHorizontal,
-  Redo2,
-  Sparkles,
-  ScanLine,
-  Scissors,
-  Undo2,
-} from "lucide-react";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@relay/ui-react/components/dropdown-menu";
+import { MoreHorizontal, Sparkles, ScanLine } from "lucide-react";
 import { EmptyState } from "../components/product-patterns";
 import {
   recordedMomentCount,
@@ -106,7 +92,7 @@ export function RecordingEvidencePanel({
   }, []);
   return (
     <section
-      className={`@container grid h-full min-h-0 min-w-0 ${fullPage ? "grid-rows-[auto_auto_minmax(0,1fr)]" : "grid-rows-[auto_minmax(0,1fr)]"} self-start p-3 text-card-foreground`}
+      className={`@container grid h-full min-h-0 min-w-0 ${fullPage ? "grid-rows-[auto_minmax(0,1fr)]" : "grid-rows-[minmax(0,1fr)]"} relative self-start p-3 text-card-foreground`}
       aria-labelledby="recording-evidence-title"
     >
       {/* The selected row already names the step; the stage only says which moment it shows. */}
@@ -115,37 +101,6 @@ export function RecordingEvidencePanel({
           ? `${stepNumber ? `Step ${stepNumber}: ` : ""}${reviewActionCopy(action).title}`
           : "Step preview"}
       </h2>
-      <div className="relative flex min-h-8 items-center justify-center">
-        {/* Before/After and Elements only mean something once there is a screen to show. */}
-        {hasScreens ? (
-          <>
-            <ScreenshotMomentSwitch
-              label="Evidence moment"
-              value={showingReplayFailure ? "failure" : evidenceRole}
-              items={[
-                { value: "entrance", label: "Before" },
-                { value: "exit", label: "After" },
-                ...(failureEvidence ? [{ value: "failure" as const, label: "At failure" }] : []),
-              ]}
-              onChange={(moment: "entrance" | "exit" | "failure") =>
-                moment === "failure" ? onShowReplayFailure?.() : onEvidenceRoleChange(moment)
-              }
-            />
-            <Button
-              className="absolute right-0"
-              size="sm"
-              variant="ghost"
-              aria-label="Show tappable areas"
-              aria-pressed={showElements}
-              title="Outline everything Relay can tap on this screen"
-              onClick={() => setShowElements(!showElements)}
-            >
-              <ScanLine aria-hidden="true" />
-              <span className="@max-[520px]:sr-only">Tappable areas</span>
-            </Button>
-          </>
-        ) : null}
-      </div>
       {fullPage ? (
         <div className="mt-2 grid gap-2 rounded-md border border-border bg-muted/40 p-2 text-xs">
           <div className="flex items-center justify-between gap-2">
@@ -185,7 +140,8 @@ export function RecordingEvidencePanel({
       ) : null}
       <div
         ref={stage}
-        className="mt-3 flex min-h-0 items-start justify-center overflow-hidden p-2"
+        // Room at the bottom for the floating Before/After control.
+        className={`flex min-h-0 items-start justify-center overflow-hidden p-2 ${hasScreens ? "pb-14" : ""}`}
         style={{ "--capture-height": `${captureHeight}px` } as CSSProperties}
       >
         {loading ? (
@@ -281,6 +237,35 @@ export function RecordingEvidencePanel({
           </div>
         )}
       </div>
+      {/* Before/After floats on the preview instead of taking a row of its own. */}
+      {hasScreens ? (
+        <div className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-xl bg-background/95 p-1 shadow-md ring-1 ring-border backdrop-blur-sm">
+          <ScreenshotMomentSwitch
+            framed={false}
+            label="Evidence moment"
+            value={showingReplayFailure ? "failure" : evidenceRole}
+            items={[
+              { value: "entrance", label: "Before" },
+              { value: "exit", label: "After" },
+              ...(failureEvidence ? [{ value: "failure" as const, label: "At failure" }] : []),
+            ]}
+            onChange={(moment: "entrance" | "exit" | "failure") =>
+              moment === "failure" ? onShowReplayFailure?.() : onEvidenceRoleChange(moment)
+            }
+          />
+          <span aria-hidden="true" className="h-5 w-px bg-border" />
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="Show tappable areas"
+            aria-pressed={showElements}
+            title="Outline everything Relay can tap on this screen"
+            onClick={() => setShowElements(!showElements)}
+          >
+            <ScanLine aria-hidden="true" />
+          </Button>
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -292,13 +277,10 @@ export function RecordingActionsPanel({
   titleEditor,
   rowTools,
   optimization,
-  canOptimize,
   editing,
   selecting = false,
+  selectionActions,
   onSelectionModeChange,
-  onOptimize,
-  trim,
-  history,
   onSelect,
   onToggle,
   failedActionId,
@@ -317,15 +299,11 @@ export function RecordingActionsPanel({
     isFetched: boolean;
     suggestions: readonly OptimizationSuggestion[];
   };
-  canOptimize: boolean;
   editing: boolean;
   selecting?: boolean;
+  /** Merge and Remove, shown in the selection bar once several steps are chosen. */
+  selectionActions?: ReactNode;
   onSelectionModeChange?(active: boolean): void;
-  onOptimize(): void;
-  /** The recording trimmer, toggled from the same toolbar as the other step tools. */
-  trim?: { open: boolean; onToggle(): void };
-  /** Undo and redo for step edits; shown while editing. */
-  history?: { canUndo: boolean; canRedo: boolean; onUndo(): void; onRedo(): void };
   onSelect(actionId: string): void;
   onToggle(actionId: string, checked: boolean): void;
 }) {
@@ -335,77 +313,29 @@ export function RecordingActionsPanel({
       className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden text-card-foreground"
       aria-labelledby="recording-actions-title"
     >
-      <div className="flex min-h-12 min-w-0 items-center justify-between gap-2 border-b border-border px-4 py-2">
-        <h2
-          id="recording-actions-title"
-          className="flex items-center gap-2 text-sm font-medium"
-          aria-label={recordedMomentCount(actions.length)}
-        >
-          Steps
-          <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs font-normal text-muted-foreground">
-            {actions.length}
+      {/* The list starts right away; undo, redo and the step tools live in the page header. */}
+      <h2
+        id="recording-actions-title"
+        className="sr-only"
+        aria-label={recordedMomentCount(actions.length)}
+      >
+        Steps
+      </h2>
+      {selecting ? (
+        <div className="flex min-h-10 items-center justify-between gap-2 border-b border-border pr-1 pl-3">
+          <span className="text-xs text-muted-foreground" role="status">
+            {selectedActionIds.length > 1
+              ? `${selectedActionIds.length} selected`
+              : "Choose steps to merge or remove"}
           </span>
-        </h2>
-        {/* Every way to change the steps lives here, beside the steps; the page header keeps
-            only naming and saving. */}
-        <div className="-mr-2 flex min-w-0 items-center justify-end gap-0.5">
-          {editing && history ? (
-            <div className="flex items-center" role="group" aria-label="Edit history">
-              {(
-                [
-                  ["Undo", Undo2, history.onUndo, history.canUndo],
-                  ["Redo", Redo2, history.onRedo, history.canRedo],
-                ] as const
-              ).map(([label, Icon, onClick, can]) => (
-                <Button
-                  key={label}
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label={label}
-                  title={label}
-                  onClick={onClick}
-                  disabled={!can}
-                >
-                  <Icon aria-hidden="true" />
-                </Button>
-              ))}
-            </div>
-          ) : null}
-          {editing && !selecting ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={<Button size="icon-sm" variant="ghost" aria-label="More step tools" />}
-              >
-                <MoreHorizontal aria-hidden="true" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="min-w-56">
-                <DropdownMenuItem onClick={() => onSelectionModeChange?.(true)}>
-                  <ListChecks aria-hidden="true" />
-                  Select several steps
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={onOptimize}
-                  disabled={!canOptimize || optimization.isFetching}
-                >
-                  <Sparkles aria-hidden="true" />
-                  {optimization.isFetching ? "Checking…" : "Suggest improvements"}
-                </DropdownMenuItem>
-                {trim ? (
-                  <DropdownMenuItem onClick={trim.onToggle}>
-                    <Scissors aria-hidden="true" />
-                    {trim.open ? "Hide trim" : "Trim recording"}
-                  </DropdownMenuItem>
-                ) : null}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          ) : null}
-          {selecting ? (
+          <div className="flex items-center gap-1">
+            {selectionActions}
             <Button size="sm" variant="ghost" onClick={() => onSelectionModeChange?.(false)}>
-              Done selecting
+              Done
             </Button>
-          ) : null}
+          </div>
         </div>
-      </div>
+      ) : null}
 
       {editing && optimization.suggestions.length ? (
         <div

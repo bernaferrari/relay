@@ -37,6 +37,7 @@ import { reviewPersistence } from "../data/recording-review-persistence";
 import { useRecordingNameDraft } from "../data/use-recording-name-draft";
 import {
   RecordingReviewInspector,
+  RecordingSelectionActions,
   RecordingStepTitleField,
   stepTargetPicking,
 } from "./recording-review-inspector";
@@ -489,6 +490,32 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
                   productService.saveDraft && !saved ? () => leaveDraft.mutate() : undefined
                 }
                 onReplay={() => transition.mutate({ action: "replay" })}
+                history={
+                  editing
+                    ? {
+                        canUndo: canEdit && undoStack.length > 0,
+                        canRedo: canEdit && redoStack.length > 0,
+                        onUndo: () => restore("undo"),
+                        onRedo: () => restore("redo"),
+                      }
+                    : undefined
+                }
+                stepTools={
+                  editing && !selecting
+                    ? {
+                        onSelectSeveral: () => {
+                          setSelecting(true);
+                          setSelectedActionIds([]);
+                        },
+                        onSuggest: () => void optimization.refetch(),
+                        canSuggest: Boolean(sessionId),
+                        suggesting: optimization.isFetching,
+                        trim: review?.timeline
+                          ? { open: trimOpen, onToggle: () => setTrimOpen((open) => !open) }
+                          : undefined,
+                      }
+                    : undefined
+                }
                 onSave={() =>
                   transition.mutate({
                     action: "approve",
@@ -580,10 +607,8 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
                 inlineEditor={
                   editing ? (
                     <RecordingReviewInspector
-                      selectedActions={selectedActions}
                       selectedAction={selectedAction}
                       canEdit={canEdit}
-                      selectionIsContiguous={selectionIsContiguous}
                       failed={Boolean(
                         selectedAction && failedReplay?.actionId === selectedAction.id,
                       )}
@@ -606,25 +631,17 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
                   isFetched: optimization.isFetched,
                   suggestions: optimization.data?.proposal?.suggestions ?? [],
                 }}
-                canOptimize={Boolean(sessionId)}
                 editing={editing}
                 selecting={selecting}
-                onSelectionModeChange={(active) => {
-                  setSelecting(active);
-                  if (active) setSelectedActionIds([]);
-                }}
-                onOptimize={() => void optimization.refetch()}
-                history={{
-                  canUndo: canEdit && undoStack.length > 0,
-                  canRedo: canEdit && redoStack.length > 0,
-                  onUndo: () => restore("undo"),
-                  onRedo: () => restore("redo"),
-                }}
-                trim={
-                  review?.timeline
-                    ? { open: trimOpen, onToggle: () => setTrimOpen((open) => !open) }
-                    : undefined
+                selectionActions={
+                  <RecordingSelectionActions
+                    selectedActions={selectedActions}
+                    canEdit={canEdit}
+                    selectionIsContiguous={selectionIsContiguous}
+                    onEdit={edit}
+                  />
                 }
+                onSelectionModeChange={setSelecting}
                 onSelect={(actionId) => {
                   if (selecting) toggleAction(actionId, !selectedActionIds.includes(actionId));
                   else {

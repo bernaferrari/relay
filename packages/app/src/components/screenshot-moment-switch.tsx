@@ -6,7 +6,10 @@ export function ScreenshotMomentSwitch<Value extends string>({
   value,
   onChange,
   label = "Screenshot moment",
+  framed = true,
 }: {
+  /** Off when the switch already sits inside its own floating bar. */
+  framed?: boolean;
   items: readonly { value: Value; label: string }[];
   value: Value;
   onChange(value: Value): void;
@@ -16,7 +19,7 @@ export function ScreenshotMomentSwitch<Value extends string>({
     <div
       role="group"
       aria-label={label}
-      className="inline-flex shrink-0 gap-0.5 rounded-lg border border-border bg-muted/40 p-0.5"
+      className={`inline-flex shrink-0 gap-0.5 ${framed ? "rounded-lg border border-border bg-muted/40 p-0.5" : ""}`}
     >
       {items.map((item) => (
         <Button

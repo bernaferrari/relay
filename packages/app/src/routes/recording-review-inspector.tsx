@@ -105,30 +105,25 @@ export function RecordingStepTitleField({
 }
 
 /**
- * What opens under the selected row: only what needs attention. Existing waits, a way to fix a
- * tap that failed, or the actions for several selected steps. Usually nothing.
+ * What opens under the selected row: only what needs attention. Existing waits or a way to fix
+ * a tap that failed. Usually nothing.
  */
 export function RecordingReviewInspector({
-  selectedActions,
   selectedAction,
   canEdit,
-  selectionIsContiguous,
   failed,
   onEdit,
   onSaveWait,
   target,
 }: {
-  selectedActions: readonly ReviewAction[];
   selectedAction?: ReviewAction;
   canEdit: boolean;
-  selectionIsContiguous: boolean;
   /** The selected step is where the last run stopped. */
   failed: boolean;
   onEdit(edit: AuthoringRecordingEdit): void;
   onSaveWait?(edit: AuthoringRecordingEdit): Promise<void>;
   target: StepTargetPicking;
 }) {
-  const [removeOpen, setRemoveOpen] = useState(false);
   if (selectedAction) {
     const fixTarget =
       selectedAction.kind === "tap" && (failed || selectedAction.proofStatus === "unresolved");
@@ -155,36 +150,49 @@ export function RecordingReviewInspector({
       </div>
     );
   }
+  return null;
+}
+
+/** Merge and Remove for several chosen steps; shown in the selection bar above the list. */
+export function RecordingSelectionActions({
+  selectedActions,
+  canEdit,
+  selectionIsContiguous,
+  onEdit,
+}: {
+  selectedActions: readonly ReviewAction[];
+  canEdit: boolean;
+  selectionIsContiguous: boolean;
+  onEdit(edit: AuthoringRecordingEdit): void;
+}) {
+  const [removeOpen, setRemoveOpen] = useState(false);
   if (selectedActions.length < 2) return null;
   return (
-    <div className="flex items-center gap-2 pt-1">
-      <span className="text-xs text-muted-foreground">{selectedActions.length} steps selected</span>
-      <div className="ml-auto flex items-center gap-1">
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() =>
-            onEdit({ kind: "merge", actionIds: selectedActions.map((action) => action.id) })
-          }
-          disabled={!canEdit || !selectionIsContiguous}
-          title={
-            selectionIsContiguous
-              ? "Combine into one step"
-              : "Only steps next to each other can be combined"
-          }
-        >
-          <Combine aria-hidden="true" /> Merge
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={!canEdit}
-          onClick={() => setRemoveOpen(true)}
-          className="text-destructive hover:text-destructive"
-        >
-          <Trash2 aria-hidden="true" /> Remove
-        </Button>
-      </div>
+    <div className="flex items-center gap-1">
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={() =>
+          onEdit({ kind: "merge", actionIds: selectedActions.map((action) => action.id) })
+        }
+        disabled={!canEdit || !selectionIsContiguous}
+        title={
+          selectionIsContiguous
+            ? "Combine into one step"
+            : "Only steps next to each other can be combined"
+        }
+      >
+        <Combine aria-hidden="true" /> Merge
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        disabled={!canEdit}
+        onClick={() => setRemoveOpen(true)}
+        className="text-destructive hover:text-destructive"
+      >
+        <Trash2 aria-hidden="true" /> Remove
+      </Button>
       <RemoveStepsDialog
         open={removeOpen}
         onOpenChange={setRemoveOpen}
