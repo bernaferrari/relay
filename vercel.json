@@ -1,7 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
-  "installCommand": "pnpm --filter @relay/site... install --frozen-lockfile --ignore-scripts",
+  "installCommand": "pnpm --filter @relay/site... install --frozen-lockfile --ignore-scripts --store-dir .pnpm-store",
   "buildCommand": "pnpm build:site",
   "outputDirectory": "packages/site/out",
   "cleanUrls": true
