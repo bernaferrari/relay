@@ -27,7 +27,7 @@ import {
   summarizeProductStability,
 } from "../data/stability-product-service";
 import { useLatestTestReport } from "../hooks/use-latest-test-report";
-import { PageLoading, RecordingProblem, needsNewRecording } from "./recording-shared";
+import { PageLoading, RecordingProblem } from "./recording-shared";
 import {
   WORKSPACE_DESTINATION_KEY,
   parseWorkspaceDestination,
@@ -45,6 +45,7 @@ import {
 } from "../data/start-owned-test-run";
 import { useTestDocumentReview } from "../data/test-document-surface";
 import { ReviewRecordingPage } from "./review-recording-page";
+import { TestStartProblem, staleTestMessage } from "./test-start-problem";
 import { TestRunSettings } from "./test-run-settings";
 import { TestWorkspaceActions } from "./test-workspace-actions";
 import { StageModeContext, TestWorkspaceStage, type StageMode } from "./test-stage";
@@ -56,7 +57,6 @@ import { StepOutcomesProvider } from "./test-step-outcomes";
 import { RunInspection } from "./run-page";
 
 const routeApi = getRouteApi("/tests/$testId");
-const staleTestMessage = "The saved test changed.";
 
 export function TestPage() {
   const { runService, platform, queryClient, productService, testEditorService } = useRouteContext({
@@ -551,90 +551,21 @@ export function TestPage() {
           </Button>
         }
       />
-      <RecordingProblem
-        className="mx-4 my-3 !mt-3 !max-w-none"
-        operation="run"
+      <TestStartProblem
+        testId={testId}
+        appMapId={test.data?.appMapId}
+        deviceTest={deviceTest}
+        site={editorDocument.data?.test.startUrl ?? editorDocument.data?.test.originApplication}
         error={start.error}
-        testContext={{ testId, appMapId: test.data?.appMapId }}
-        recovery={
-          start.error instanceof TypeError && start.error.message === staleTestMessage
-            ? {
-                code: "test-document-changed",
-                title: "Saved test changed",
-                detail: staleTestMessage,
-                recovery: "Reload to review its latest steps.",
-                retryable: false,
-              }
-            : riskReview
-              ? undefined
-              : start.data?.recovery
-        }
-        action={
-          start.error instanceof TypeError && start.error.message === staleTestMessage ? (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                start.reset();
-                setSettingsOpen(false);
-                void queryClient.invalidateQueries({
-                  queryKey: ["test-editor", testId, test.data?.appMapId],
-                });
-              }}
-            >
-              Reload test
-            </Button>
-          ) : needsNewRecording(start.data?.recovery) ? (
-            <Button
-              nativeButton={false}
-              variant="outline"
-              size="sm"
-              render={
-                <Link
-                  to="/tests/new"
-                  search={{
-                    app: test.data?.appMapId,
-                    ...(deviceTest
-                      ? { targetKind: "device" }
-                      : {
-                          site:
-                            editorDocument.data?.test.startUrl ??
-                            editorDocument.data?.test.originApplication,
-                        }),
-                  }}
-                />
-              }
-            >
-              Record new test
-            </Button>
-          ) : start.data?.recovery?.sourceCode === "raw-evidence-variant-recapture-required" ? (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                start.reset();
-                setSettingsOpen(false);
-              }}
-            >
-              Review steps
-            </Button>
-          ) : start.error || start.data?.recovery?.code === "mutation-outcome-unknown" ? (
-            <Button nativeButton={false} variant="outline" size="sm" render={<Link to="/runs" />}>
-              Check run status
-            </Button>
-          ) : (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={(event) => {
-                start.reset();
-                focusRunSetup(event);
-              }}
-            >
-              Review run setup
-            </Button>
-          )
-        }
+        recovery={riskReview ? undefined : start.data?.recovery}
+        closeSetup={() => {
+          start.reset();
+          setSettingsOpen(false);
+        }}
+        reviewSetup={(event) => {
+          start.reset();
+          focusRunSetup(event);
+        }}
       />
 
       {!loading && !test.data && !test.isError ? (

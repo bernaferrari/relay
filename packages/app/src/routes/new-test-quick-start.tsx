@@ -159,10 +159,7 @@ export function NewTestQuickStart({
                 }}
               >
                 {authoringMethods.map(({ value, title, detail }) => (
-                  <Label
-                    key={value}
-                    className="cursor-pointer items-start gap-3 rounded-xl border border-border p-3 hover:bg-muted/40 has-data-checked:border-primary/50 has-data-checked:bg-primary/5 has-data-disabled:cursor-default sm:p-4"
-                  >
+                  <Label variant="choice" key={value} className="cursor-pointer items-start gap-3">
                     <RadioGroupItem
                       className="mt-0.5"
                       value={value}

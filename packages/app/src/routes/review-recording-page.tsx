@@ -1,3 +1,4 @@
+import { RecordingNameField } from "./recording-name-field";
 import { RecordingSaveProgress, useSavedRecordingDestination } from "./recording-save-progress";
 import { RecordingReviewStatus } from "./recording-review-status";
 import { RecordingReviewActions } from "./recording-review-actions";
@@ -15,9 +16,7 @@ import { RecordingTrimPanel } from "./recording-trim-panel";
 import { EditorSaveStatus } from "../components/editor-save-status";
 import { WorkbenchPage } from "../components/page-layout";
 import type { AuthoringRecordingEdit } from "@relay/protocol";
-import { Field, FieldDescription, FieldLabel } from "@relay/ui-react/components/field";
 import { Button } from "@relay/ui-react/components/button";
-import { Input } from "@relay/ui-react/components/input";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useNavigate, useParams, useRouteContext } from "@tanstack/react-router";
 import { ChevronLeft } from "lucide-react";
@@ -243,7 +242,7 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
   });
   const { into } = destination;
   const nameDraft = useRecordingNameDraft({ platform, nameDraftKey, saved, snapshot });
-  const { testName, nameWrites, nameSaveState, nameSaveError } = nameDraft;
+  const { testName, nameWrites, nameSaveState } = nameDraft;
   const persistence = reviewPersistence({
     nameSaveState,
     nameChanged: Boolean(testName.trim() && snapshot?.title && testName.trim() !== snapshot.title),
@@ -421,35 +420,10 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
         heading={
           reviewReady && !into ? (
             <div className="flex min-w-0 flex-1 items-center gap-2">
-              <Field className="-ml-2.5 w-auto min-w-0 shrink flex-row items-center gap-2">
-                <FieldLabel className="sr-only" htmlFor="review-test-name">
-                  Test name
-                </FieldLabel>
-                <Input
-                  id="review-test-name"
-                  // Reads as the page's heading; the field chrome appears on hover and focus.
-                  className="h-8 w-auto max-w-xl min-w-40 field-sizing-content border-transparent bg-transparent px-2.5 text-base font-semibold md:text-base tracking-tight hover:border-border focus-visible:border-ring dark:bg-transparent"
-                  value={testName}
-                  disabled={leaveDraft.isPending || transition.isPending}
-                  onChange={(event) => nameDraft.changeName(event.currentTarget.value)}
-                  placeholder="Name this test"
-                  maxLength={160}
-                  autoComplete="off"
-                  spellCheck
-                  required
-                />
-                {nameSaveError ? <FieldDescription>{nameSaveError}</FieldDescription> : null}
-                {nameDraft.canRetryNameSave ? (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={nameSaveState === "saving"}
-                    onClick={nameDraft.retryNameSave}
-                  >
-                    Retry saving name
-                  </Button>
-                ) : null}
-              </Field>
+              <RecordingNameField
+                nameDraft={nameDraft}
+                disabled={leaveDraft.isPending || transition.isPending}
+              />
               {reviewStatus}
             </div>
           ) : undefined

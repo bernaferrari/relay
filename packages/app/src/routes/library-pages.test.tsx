@@ -266,7 +266,8 @@ describe("Tests library", () => {
     await act(async () => history.back());
     await settle();
     expect(history.location.pathname).toBe("/tests");
-    expect(main.scrollTop).toBe(384);
+    // Restoration runs after the returning collection has painted twice.
+    await vi.waitFor(() => expect(main.scrollTop).toBe(384));
     expect(document.activeElement).toBe(
       document.querySelector('a[href="/tests/test-checkout-internal"]'),
     );
