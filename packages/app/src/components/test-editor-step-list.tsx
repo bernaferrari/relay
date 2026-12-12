@@ -79,7 +79,8 @@ export function TestEditorStepOutline({
       platformBlocker: stepPlatformBlockers?.[entry.step.id],
     })
       .split(" · ")[0]!
-      .replace(/^Ready$/, "");
+      .replace(/^Ready$/, "")
+      .replace(/^Needs setup$/, "Needs setup to run");
   return (
     <section className="min-w-0" aria-labelledby="test-steps-title">
       {/* Narrow windows name the list (and show save state) in the view switcher bar. */}
