@@ -81,9 +81,12 @@ export function createDevice(explicitContext?: TargetContext): Device {
   const key = targetKey(context);
   let device = devicesByTarget.get(key);
   if (!device) {
-    const native = createAgentDeviceClient({
-      session: process.env.AGENT_DEVICE_SESSION?.trim() || targetSessionName(context),
-    });
+    // The 0.22 SDK attaches by default. Let the first local request ensure
+    // its daemon, using the same lifecycle and cancellation rules as the CLI.
+    const native = createAgentDeviceClient(
+      { session: process.env.AGENT_DEVICE_SESSION?.trim() || targetSessionName(context) },
+      { ensureLocalDaemon: true },
+    );
     device = buildDeviceTransport(
       native as unknown as Parameters<typeof buildDeviceTransport>[0],
       context,

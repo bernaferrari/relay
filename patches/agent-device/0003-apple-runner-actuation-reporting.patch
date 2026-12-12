@@ -1,8 +1,8 @@
 diff --git a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+CommandExecution.swift b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+CommandExecution.swift
-index 7d2cfa982..f587b1e65 100644
+index fc8c3dd4a6..ba83684dc7 100644
 --- a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+CommandExecution.swift
 +++ b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+CommandExecution.swift
-@@ -38,6 +38,48 @@ extension RunnerTests {
+@@ -38,6 +38,36 @@ extension RunnerTests {
      }
    }
  
@@ -18,8 +18,7 @@ index 7d2cfa982..f587b1e65 100644
 +  private func selectorTapActuation(
 +    expectedPoint: CGPoint?,
 +    usedNonHittableFallback: Bool,
-+    executor: ActuationOutcomeExecutor,
-+    mechanismFallback: ActuationFallbackPayload?
++    executor: ActuationOutcomeExecutor
 +  ) -> ActuationOutcomePayload {
 +    let coordinateReason: String?
 +    if usedNonHittableFallback {
@@ -33,50 +32,41 @@ index 7d2cfa982..f587b1e65 100644
 +      targeting: .element,
 +      geometry: expectedPoint == nil ? .runnerElementFrame : .runnerExpectedPoint,
 +      executor: executor,
-+      coordinateFallback: coordinateReason.map { ActuationFallbackPayload(reason: $0) },
-+      mechanismFallback: mechanismFallback
++      coordinateFallback: coordinateReason.map { ActuationFallbackPayload(reason: $0) }
 +    )
-+  }
-+
-+  /// A synthesized-touch request that fell back is a substitution only when a different injector
-+  /// finally fired. If the implementation still reached synthesized touch through a later internal
-+  /// route, the final executor itself carries the fact and no mechanism fallback is reported.
-+  private func mechanismFallbackIfSubstituted(
-+    _ fallback: ActuationFallbackPayload?,
-+    finalExecutor: ActuationOutcomeExecutor
-+  ) -> ActuationFallbackPayload? {
-+    finalExecutor == .xctestSynthesizedTouch ? nil : fallback
 +  }
 +
    @MainActor
    private func executePrepared(
      command: Command,
-@@ -391,6 +433,7 @@ extension RunnerTests {
+@@ -391,7 +421,8 @@ extension RunnerTests {
              y: touchPoint.y
            )
-           var fallback: GestureFallback?
-+          var synthesizedMechanismFallback: ActuationFallbackPayload?
+           func selectorTapResponse(
+-            timing: (gestureStartUptimeMs: Double, gestureEndUptimeMs: Double)
++            timing: (gestureStartUptimeMs: Double, gestureEndUptimeMs: Double),
++            executor: ActuationOutcomeExecutor
+           ) throws -> Response {
+             if isTextEntry {
+               try waitForTextEntryReadinessAfterTap(app: activeApp, element: element)
+@@ -404,32 +435,41 @@ extension RunnerTests {
+               maestroNonHittableCoordinateFallbackUsed:
+                 command.allowNonHittableCoordinateFallback == true
+                 ? match.usedNonHittableFallback
+-                : nil
++                : nil,
++              actuation: selectorTapActuation(
++                expectedPoint: expectedPoint,
++                usedNonHittableFallback: match.usedNonHittableFallback,
++                executor: executor
++              )
+             )
+           }
            if command.synthesized == true {
              switch try performSynthesizedTapGesture(app: activeApp, x: touchPoint.x, y: touchPoint.y) {
              case .performed(let timing):
-@@ -407,22 +450,35 @@ extension RunnerTests {
-                 maestroNonHittableCoordinateFallbackUsed:
-                   command.allowNonHittableCoordinateFallback == true
-                   ? match.usedNonHittableFallback
--                  : nil
-+                  : nil,
-+                actuation: selectorTapActuation(
-+                  expectedPoint: expectedPoint,
-+                  usedNonHittableFallback: match.usedNonHittableFallback,
-+                  executor: .xctestSynthesizedTouch,
-+                  mechanismFallback: nil
-+                )
-               )
-             case .xctestFallback(let message, let hint):
-               fallback = .coordinateTap(message, hint: hint)
-+              synthesizedMechanismFallback = ActuationFallbackPayload(
-+                reason: RunnerActuationFallbackReason.synthesizedTouchUnavailable
-+              )
+-              return try selectorTapResponse(timing: timing)
++              return try selectorTapResponse(timing: timing, executor: .xctestSynthesizedTouch)
              case .refused(_, let refusal):
                return refusedTapResponse(refusal)
              }
@@ -97,31 +87,16 @@ index 7d2cfa982..f587b1e65 100644
              return try activateElement(app: activeApp, element: element, action: "tap by selector")
            }
            if let response = unsupportedResponse(for: outcome) {
-@@ -441,7 +497,16 @@ extension RunnerTests {
-             maestroNonHittableCoordinateFallbackUsed:
-               command.allowNonHittableCoordinateFallback == true
-               ? match.usedNonHittableFallback
--              : nil
-+              : nil,
-+            actuation: selectorTapActuation(
-+              expectedPoint: expectedPoint,
-+              usedNonHittableFallback: match.usedNonHittableFallback,
-+              executor: finalExecutor ?? .unknown,
-+              mechanismFallback: mechanismFallbackIfSubstituted(
-+                synthesizedMechanismFallback,
-+                finalExecutor: finalExecutor ?? .unknown
-+              )
-+            )
-           )
+             clearRememberedTextEntryTap()
+             return response
+           }
+-          return try selectorTapResponse(timing: timing)
++          return try selectorTapResponse(timing: timing, executor: finalExecutor ?? .unknown)
          }
          clearRememberedTextEntryTap()
-@@ -471,19 +536,32 @@ extension RunnerTests {
-           )
-         }
-         var fallback: GestureFallback?
-+        var synthesizedMechanismFallback: ActuationFallbackPayload?
-         if command.synthesized == true {
-           switch try performSynthesizedTapGesture(app: activeApp, x: x, y: y) {
+         return Response(ok: false, error: ErrorPayload(code: RunnerWireErrorCode.elementNotFound, message: "element not found"))
+@@ -462,19 +502,33 @@ extension RunnerTests {
+           switch try performSynthesizedTapGesture(app: activeApp, x: x, y: y, context: context) {
            case .performed(let timing):
              rememberTextEntryTap(textInput)
 -            return gestureResponse(message: "tapped", timing: timing)
@@ -129,11 +104,6 @@ index 7d2cfa982..f587b1e65 100644
 +              message: "tapped",
 +              timing: timing,
 +              actuation: ActuationOutcomePayload(executor: .xctestSynthesizedTouch)
-+            )
-           case .xctestFallback(let message, let hint):
-             fallback = .coordinateTap(message, hint: hint)
-+            synthesizedMechanismFallback = ActuationFallbackPayload(
-+              reason: RunnerActuationFallbackReason.synthesizedTouchUnavailable
 +            )
            case .refused(_, let refusal):
              return refusedTapResponse(refusal)
@@ -150,31 +120,19 @@ index 7d2cfa982..f587b1e65 100644
          if let response = unsupportedResponse(for: outcome) {
            clearRememberedTextEntryTap()
            return response
-@@ -493,7 +571,14 @@ extension RunnerTests {
-           message: "tapped",
-           timing: timing,
-           frame: .touch(touchFrame),
--          fallback: fallback
-+          fallback: fallback,
-+          actuation: ActuationOutcomePayload(
-+            executor: finalExecutor ?? .unknown,
-+            mechanismFallback: mechanismFallbackIfSubstituted(
-+              synthesizedMechanismFallback,
-+              finalExecutor: finalExecutor ?? .unknown
-+            )
-+          )
-         )
+         }
+         rememberTextEntryTap(textInput)
+-        return gestureResponse(message: "tapped", timing: timing, frame: .touch(touchFrame))
++        return gestureResponse(
++          message: "tapped",
++          timing: timing,
++          frame: .touch(touchFrame),
++          actuation: ActuationOutcomePayload(executor: finalExecutor ?? .unknown)
++        )
        }
        clearRememberedTextEntryTap()
-@@ -527,6 +612,7 @@ extension RunnerTests {
-       }
-       let durationMs = command.durationMs ?? 800
-       let fallback: GestureFallback?
-+      var synthesizedMechanismFallback: ActuationFallbackPayload?
- #if os(iOS)
-       let policyKind = SynthesizedGesturePolicyKind.coordinateLongPress
-       let context = try synthesizedCoordinateContext(app: activeApp)
-@@ -535,9 +621,17 @@ extension RunnerTests {
+       return Response(ok: false, error: ErrorPayload(message: "tap requires a selector or x/y"))
+@@ -513,7 +567,12 @@ extension RunnerTests {
        }) {
        case .performed(let timing):
          let touchFrame = context.map { touchVisualizationFrame(point: SurfacePoint(CGPoint(x: x, y: y)), context: $0) }
@@ -185,64 +143,56 @@ index 7d2cfa982..f587b1e65 100644
 +          frame: .touch(touchFrame),
 +          actuation: ActuationOutcomePayload(executor: .xctestSynthesizedTouch)
 +        )
-       case .xctestFallback(let message, let hint):
-         fallback = GestureFallback(strategy: "xctest-coordinate-long-press", message: message, hint: hint)
-+        synthesizedMechanismFallback = ActuationFallbackPayload(
-+          reason: RunnerActuationFallbackReason.synthesizedTouchUnavailable
-+        )
        case .refused(_, let refusal):
          return refusalResponse(refusal)
        }
-@@ -551,11 +645,20 @@ extension RunnerTests {
+@@ -525,7 +584,17 @@ extension RunnerTests {
        if let response = unsupportedResponse(for: outcome) {
          return response
        }
+-      return gestureResponse(message: "long pressed", timing: timing, frame: .touch(touchFrame))
 +#if os(tvOS)
 +      let finalExecutor = ActuationOutcomeExecutor.providerNative
 +#else
 +      let finalExecutor = ActuationOutcomeExecutor.xctestCoordinate
 +#endif
-       return gestureResponse(
-         message: "long pressed",
-         timing: timing,
-         frame: .touch(touchFrame),
--        fallback: fallback
-+        fallback: fallback,
-+        actuation: ActuationOutcomePayload(
-+          executor: finalExecutor,
-+          mechanismFallback: synthesizedMechanismFallback
-+        )
-       )
++      return gestureResponse(
++        message: "long pressed",
++        timing: timing,
++        frame: .touch(touchFrame),
++        actuation: ActuationOutcomePayload(executor: finalExecutor)
++      )
+ #endif
      case .drag:
        guard let x = command.x, let y = command.y, let x2 = command.x2, let y2 = command.y2 else {
 diff --git a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+GestureExecution.swift b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+GestureExecution.swift
-index 226032e1c..0d3cb4e27 100644
+index 11795adbbb..b301ce9f75 100644
 --- a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+GestureExecution.swift
 +++ b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+GestureExecution.swift
-@@ -100,7 +100,8 @@ extension RunnerTests {
+@@ -90,7 +90,8 @@ extension RunnerTests {
+     message: String,
      timing: (gestureStartUptimeMs: Double, gestureEndUptimeMs: Double),
      frame: GestureFrame = .none,
-     fallback: GestureFallback? = nil,
 -    maestroNonHittableCoordinateFallbackUsed: Bool? = nil
 +    maestroNonHittableCoordinateFallbackUsed: Bool? = nil,
 +    actuation: ActuationOutcomePayload? = nil
    ) -> Response {
      let data: DataPayload
      switch frame {
-@@ -112,7 +113,8 @@ extension RunnerTests {
-         gestureFallback: fallback?.strategy,
-         gestureFallbackMessage: fallback?.message,
-         gestureFallbackHint: fallback?.hint,
+@@ -99,7 +100,8 @@ extension RunnerTests {
+         message: message,
+         gestureStartUptimeMs: timing.gestureStartUptimeMs,
+         gestureEndUptimeMs: timing.gestureEndUptimeMs,
 -        maestroNonHittableCoordinateFallbackUsed: maestroNonHittableCoordinateFallbackUsed
 +        maestroNonHittableCoordinateFallbackUsed: maestroNonHittableCoordinateFallbackUsed,
 +        actuation: actuation
        )
      case .touch(let f):
        data = DataPayload(
-@@ -126,7 +128,8 @@ extension RunnerTests {
-         gestureFallback: fallback?.strategy,
-         gestureFallbackMessage: fallback?.message,
-         gestureFallbackHint: fallback?.hint,
+@@ -110,7 +112,8 @@ extension RunnerTests {
+         y: f?.y,
+         referenceWidth: f?.referenceWidth,
+         referenceHeight: f?.referenceHeight,
 -        maestroNonHittableCoordinateFallbackUsed: maestroNonHittableCoordinateFallbackUsed
 +        maestroNonHittableCoordinateFallbackUsed: maestroNonHittableCoordinateFallbackUsed,
 +        actuation: actuation
@@ -250,10 +200,10 @@ index 226032e1c..0d3cb4e27 100644
      case .drag(let f):
        data = DataPayload(
 diff --git a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+Interaction.swift b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+Interaction.swift
-index aa1af6a8e..a69ae78e4 100644
+index 7bc8652e44..abca636178 100644
 --- a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+Interaction.swift
 +++ b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+Interaction.swift
-@@ -99,6 +99,14 @@ extension RunnerTests {
+@@ -104,6 +104,14 @@ extension RunnerTests {
      var rawMatchCount: Int = 0
    }
  
@@ -268,7 +218,7 @@ index aa1af6a8e..a69ae78e4 100644
  #if os(iOS)
    /// Whether a touch reached the device. `.notSent` refused before any touch-down; `.interrupted`
    /// began a contact that did not complete.
-@@ -649,13 +657,30 @@ extension RunnerTests {
+@@ -691,13 +699,30 @@ extension RunnerTests {
      y: Double,
      context: SynthesizedCoordinateContext? = nil
    ) throws -> RunnerInteractionOutcome {
@@ -302,7 +252,7 @@ index aa1af6a8e..a69ae78e4 100644
  #endif
    }
  
-@@ -673,17 +698,33 @@ extension RunnerTests {
+@@ -715,17 +740,33 @@ extension RunnerTests {
      y: Double,
      context: SynthesizedCoordinateContext?
    ) throws -> RunnerInteractionOutcome {
@@ -336,14 +286,14 @@ index aa1af6a8e..a69ae78e4 100644
      case .performed:
 -      return .performed
 +      return RunnerTapExecution(outcome: .performed, executor: .xctestSynthesizedTouch)
-     case .xctestFallback(let message, let hint):
-       throw RunnerCoordinateRefusal(message: message, hint: hint)
      case .refused(_, let refusal):
+       let text = refusal.refusalText
+       throw RunnerUnsupportedOperationRefusal(kind: .coordinate, message: text?.message ?? "synthesized tap refused", hint: text?.hint)
 diff --git a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+Models.swift b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+Models.swift
-index 8952590e1..1a956100f 100644
+index 6ca4804706..3b962b5bfc 100644
 --- a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+Models.swift
 +++ b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+Models.swift
-@@ -519,6 +519,86 @@ struct TargetActivationFactPayload: Codable {
+@@ -527,6 +527,86 @@ struct TargetActivationFactPayload: Codable {
    let otherActiveApplicationPid: Int?
  }
  
@@ -430,7 +380,7 @@ index 8952590e1..1a956100f 100644
  struct DataPayload: Codable {
    var auditIssues: [NativeAuditIssuePayload]?
    var message: String?
-@@ -592,6 +672,11 @@ struct DataPayload: Codable {
+@@ -597,6 +677,11 @@ struct DataPayload: Codable {
    var keyboardAvoided: Bool?
    var keyboardMinY: Double?
    var maestroNonHittableCoordinateFallbackUsed: Bool?
@@ -443,10 +393,10 @@ index 8952590e1..1a956100f 100644
    var executionProfile: String?
    var textEntryRoute: String?
 diff --git a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+TypeExecution.swift b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+TypeExecution.swift
-index d147b64a3..1a3a5dc95 100644
+index b8b822f17a..f5be4da98d 100644
 --- a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+TypeExecution.swift
 +++ b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+TypeExecution.swift
-@@ -186,6 +186,13 @@ extension RunnerTests {
+@@ -184,6 +184,13 @@ extension RunnerTests {
        referenceWidth: frame.isEmpty ? nil : Double(frame.width),
        referenceHeight: frame.isEmpty ? nil : Double(frame.height),
        maestroNonHittableCoordinateFallbackUsed: maestroNonHittableCoordinateFallbackUsed,
@@ -461,25 +411,10 @@ index d147b64a3..1a3a5dc95 100644
      )
      if let unconfirmed = textResult.unconfirmed {
 diff --git a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/UnitTests/RunnerTests+CommandExecutionTests.swift b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/UnitTests/RunnerTests+CommandExecutionTests.swift
-index 27d36a8f7..a0cc45df5 100644
+index c4aa2c93a9..33e67d74c9 100644
 --- a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/UnitTests/RunnerTests+CommandExecutionTests.swift
 +++ b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/UnitTests/RunnerTests+CommandExecutionTests.swift
-@@ -76,6 +76,14 @@ extension RunnerTests {
-       response.data?.gestureFallbackHint,
-       "Falling back to XCTest coordinate tap may be slower and can still need a healthy accessibility tree."
-     )
-+    XCTAssertEqual(response.data?.actuation?.targeting, .element)
-+    XCTAssertEqual(response.data?.actuation?.geometry, .runnerElementFrame)
-+    XCTAssertEqual(response.data?.actuation?.executor, .xctestCoordinate)
-+    XCTAssertEqual(
-+      response.data?.actuation?.mechanismFallback?.reason,
-+      RunnerActuationFallbackReason.synthesizedTouchUnavailable
-+    )
-+    XCTAssertNil(response.data?.actuation?.coordinateFallback)
-   }
- #endif
- 
-@@ -250,6 +258,9 @@ extension RunnerTests {
+@@ -248,6 +248,9 @@ extension RunnerTests {
  
      XCTAssertEqual(response.data?.message, "tapped", String(describing: response.error))
      XCTAssertFalse(didRecordXCTestFailure(since: failures))
@@ -490,11 +425,11 @@ index 27d36a8f7..a0cc45df5 100644
        app.staticTexts["agent-device-text-entry-focus"].label,
        "focus",
 diff --git a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/UnitTests/RunnerTests+ModelsTests.swift b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/UnitTests/RunnerTests+ModelsTests.swift
-index 6078094eb..acdbaf3f9 100644
+index 4294d4d1a6..b1c7b1794f 100644
 --- a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/UnitTests/RunnerTests+ModelsTests.swift
 +++ b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/UnitTests/RunnerTests+ModelsTests.swift
-@@ -30,6 +30,57 @@ extension RunnerTests {
-     )
+@@ -51,6 +51,57 @@ extension RunnerTests {
+     XCTAssertNil(TouchReceiverElementPayload(["rect": ["x": 0, "y": 0, "width": 402]]))
    }
  
 +  func testActuationOutcomePayloadKeepsItsAdditiveWireShape() throws {
@@ -552,10 +487,10 @@ index 6078094eb..acdbaf3f9 100644
      try JSONDecoder().decode(Command.self, from: Data(json.utf8))
    }
 diff --git a/apple/runner/RUNNER_PROTOCOL.md b/apple/runner/RUNNER_PROTOCOL.md
-index 7075025d6..96315a266 100644
+index 77c0d2d8cc..a66fb4a1f1 100644
 --- a/apple/runner/RUNNER_PROTOCOL.md
 +++ b/apple/runner/RUNNER_PROTOCOL.md
-@@ -337,6 +337,8 @@ prompt, which the runner leaves unanswered. Either can follow a dispatch, so the
+@@ -347,6 +347,8 @@ prompt, which the runner leaves unanswered. Either can follow a dispatch, so the
  
  `data` is command-specific. Common fields include snapshot nodes, text lookup results, gesture timing, visibility metadata, and screenshot or recording output details.
  
@@ -565,7 +500,7 @@ index 7075025d6..96315a266 100644
  Its shape is `{kind: "reported" | "derived", rect: {x, y, width, height}}` or
  `{kind: "missing", reason: "not-provided" | "invalid"}`.
 diff --git a/packages/command-runtime/src/commands/interaction/runtime/actuation-outcome.ts b/packages/command-runtime/src/commands/interaction/runtime/actuation-outcome.ts
-index 30c48399e..11221360b 100644
+index 30c48399e6..11221360b1 100644
 --- a/packages/command-runtime/src/commands/interaction/runtime/actuation-outcome.ts
 +++ b/packages/command-runtime/src/commands/interaction/runtime/actuation-outcome.ts
 @@ -1,5 +1,6 @@
@@ -604,7 +539,7 @@ index 30c48399e..11221360b 100644
    }
    const mechanismFallback = readFallbackFact(candidate.mechanismFallback);
 diff --git a/packages/contracts/src/actuation-outcome.ts b/packages/contracts/src/actuation-outcome.ts
-index d0d192515..a7a252a9a 100644
+index d0d192515d..a7a252a9ae 100644
 --- a/packages/contracts/src/actuation-outcome.ts
 +++ b/packages/contracts/src/actuation-outcome.ts
 @@ -34,16 +34,19 @@ export type ActuationGeometry =
@@ -655,13 +590,13 @@ index d0d192515..a7a252a9a 100644
  export const ACTUATION_MECHANISM_FALLBACK_HELPER_INPUT_NOT_CONFIRMED =
    'automation-helper-input-not-confirmed';
 diff --git a/packages/contracts/src/interactor-types.ts b/packages/contracts/src/interactor-types.ts
-index 678422d73..9dc93cf5f 100644
+index 5dcf2ebc61..9731537b20 100644
 --- a/packages/contracts/src/interactor-types.ts
 +++ b/packages/contracts/src/interactor-types.ts
 @@ -6,6 +6,7 @@ import type { BackMode } from './back-mode.ts';
  import type { IosSystemSurfaceProvenance } from './ios-system-surface.ts';
- import type { DeviceRotation } from './device-rotation.ts';
- import type { FillUnconfirmedVerification } from './fill-evidence.ts';
+ import type { DeviceRotation, LockScreenState } from './device-rotation.ts';
+ import type { FillTargetIdentityEvidence, FillUnconfirmedVerification } from './fill-evidence.ts';
 +import type { ActuationBackendFragment } from './actuation-outcome.ts';
  import type { ScrollDirection } from './scroll-gesture.ts';
  import type { ScrollExecutionOptions } from './scroll-command.ts';
@@ -675,27 +610,17 @@ index 678422d73..9dc93cf5f 100644
  };
  
  /**
-@@ -177,9 +180,17 @@ export type CloudTextEntryReadiness = (typeof CLOUD_TEXT_ENTRY_READINESS)[number
- export type FillBackendResult =
-   | {
-       textEntryReadiness?: CloudTextEntryReadiness;
-+      /**
-+       * The platform-owned actuation fragment (actuation-outcome.ts), forwarded
-+       * opaquely for the command runtime's merge into the actuation outcome.
-+       */
-+      actuation?: ActuationBackendFragment;
-       verification?: never;
-     }
--  | ({ textEntryReadiness?: CloudTextEntryReadiness } & FillUnconfirmedVerification);
-+  | ({
-+      textEntryReadiness?: CloudTextEntryReadiness;
-+      actuation?: ActuationBackendFragment;
-+    } & FillUnconfirmedVerification);
- 
- export type SnapshotOptions = BaseSnapshotOptions & {
-   appBundleId?: string;
+@@ -174,7 +177,7 @@ export type CloudTextEntryReadiness = (typeof CLOUD_TEXT_ENTRY_READINESS)[number
+  * an accessibility value that does not echo the entry). The Apple runner
+  * carries its own readiness equivalent in Swift.
+  */
+-export type FillBackendResult = FillTargetIdentityEvidence &
++export type FillBackendResult = FillTargetIdentityEvidence & { actuation?: ActuationBackendFragment } &
+   (
+     | {
+         textEntryReadiness?: CloudTextEntryReadiness;
 diff --git a/packages/daemon/src/execution/__tests__/type-text-runtime.test.ts b/packages/daemon/src/execution/__tests__/type-text-runtime.test.ts
-index cb8e4e57e..b4d795d5c 100644
+index cb8e4e57e8..b4d795d5c1 100644
 --- a/packages/daemon/src/execution/__tests__/type-text-runtime.test.ts
 +++ b/packages/daemon/src/execution/__tests__/type-text-runtime.test.ts
 @@ -85,12 +85,18 @@ test('resolves one admitted binding and reproduces the retired leaf result exact
@@ -766,7 +691,7 @@ index cb8e4e57e..b4d795d5c 100644
  test('parse rejects a leading snapshot ref, empty text, and an out-of-range delay', () => {
 diff --git a/packages/daemon/src/execution/interaction/internal/interaction-actuation-runner.ts b/packages/daemon/src/execution/interaction/internal/interaction-actuation-runner.ts
 new file mode 100644
-index 000000000..88821e89a
+index 0000000000..88821e89ac
 --- /dev/null
 +++ b/packages/daemon/src/execution/interaction/internal/interaction-actuation-runner.ts
 @@ -0,0 +1,128 @@
@@ -899,7 +824,7 @@ index 000000000..88821e89a
 +  ) as ActuationOutcome;
 +}
 diff --git a/packages/daemon/src/execution/interaction/internal/interaction-touch-actuation-outcome.test.ts b/packages/daemon/src/execution/interaction/internal/interaction-touch-actuation-outcome.test.ts
-index 9e277382e..d173ddb91 100644
+index 9e277382eb..d173ddb913 100644
 --- a/packages/daemon/src/execution/interaction/internal/interaction-touch-actuation-outcome.test.ts
 +++ b/packages/daemon/src/execution/interaction/internal/interaction-touch-actuation-outcome.test.ts
 @@ -12,16 +12,21 @@ import {
@@ -1076,7 +1001,7 @@ index 9e277382e..d173ddb91 100644
 +  ).toBeUndefined();
 +});
 diff --git a/packages/daemon/src/execution/interaction/internal/interaction-touch-direct-ios.ts b/packages/daemon/src/execution/interaction/internal/interaction-touch-direct-ios.ts
-index d4ee94c3d..6b5584bcc 100644
+index d4ee94c3de..6b5584bccd 100644
 --- a/packages/daemon/src/execution/interaction/internal/interaction-touch-direct-ios.ts
 +++ b/packages/daemon/src/execution/interaction/internal/interaction-touch-direct-ios.ts
 @@ -22,6 +22,7 @@ import {
@@ -1100,7 +1025,7 @@ index d4ee94c3d..6b5584bcc 100644
      });
      return {
 diff --git a/packages/daemon/src/execution/type-text-runtime.ts b/packages/daemon/src/execution/type-text-runtime.ts
-index eb6cfbbe8..d14fbe063 100644
+index eb6cfbbe82..d14fbe0633 100644
 --- a/packages/daemon/src/execution/type-text-runtime.ts
 +++ b/packages/daemon/src/execution/type-text-runtime.ts
 @@ -1,3 +1,4 @@
@@ -1133,10 +1058,10 @@ index eb6cfbbe8..d14fbe063 100644
    };
  }
 diff --git a/packages/platform-apple/src/interactions.test.ts b/packages/platform-apple/src/interactions.test.ts
-index 248181d55..d7c9332e2 100644
+index ee1a2e9af7..a114e132e7 100644
 --- a/packages/platform-apple/src/interactions.test.ts
 +++ b/packages/platform-apple/src/interactions.test.ts
-@@ -668,8 +668,7 @@ test('iosRunnerOverrides rejects macOS desktop scroll duration above the shared
+@@ -657,8 +657,7 @@ test('iosRunnerOverrides rejects macOS desktop scroll duration above the shared
  
  // #1588 widened `Interactor.type` to a bag purely so a `textEntryRoute` string
  // could escape the runner. This narrowing replaced it: the runner wire payload
@@ -1146,7 +1071,7 @@ index 248181d55..d7c9332e2 100644
  test('iosRunnerOverrides narrows the runner type payload to the text-entry route', async () => {
    mockRunAppleRunnerCommand.mockResolvedValueOnce({
      textEntryRoute: 'synthesized-first-responder',
-@@ -691,6 +690,57 @@ test('iosRunnerOverrides narrows the runner type payload to the text-entry route
+@@ -680,6 +679,57 @@ test('iosRunnerOverrides narrows the runner type payload to the text-entry route
    });
  });
  
@@ -1205,7 +1130,7 @@ index 248181d55..d7c9332e2 100644
    mockRunAppleRunnerCommand.mockResolvedValueOnce({ textEntryRoute: 'unmodelled-route' });
  
 diff --git a/packages/platform-apple/src/interactions.ts b/packages/platform-apple/src/interactions.ts
-index 093cff472..451b7fd31 100644
+index c7d0df8d2c..a5bc9c388f 100644
 --- a/packages/platform-apple/src/interactions.ts
 +++ b/packages/platform-apple/src/interactions.ts
 @@ -1,4 +1,9 @@
@@ -1218,7 +1143,7 @@ index 093cff472..451b7fd31 100644
  import { singlePointerPlanEndpoints } from '@agent-device/gestures/gesture-plan';
  import type { GesturePlan } from '@agent-device/contracts/gesture-plan-types';
  import {
-@@ -327,7 +332,46 @@ async function runSingleApplePress(
+@@ -337,7 +342,46 @@ async function runSingleApplePress(
   */
  function readTypeTextBackendResult(result: Record<string, unknown>): TypeTextBackendResult {
    const route = result.textEntryRoute;

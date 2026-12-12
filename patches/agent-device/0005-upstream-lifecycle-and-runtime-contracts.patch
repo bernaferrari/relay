@@ -1,0 +1,303 @@
+diff --git a/packages/client/src/index.ts b/packages/client/src/index.ts
+index 1f56e862b7..b00f3f99a2 100644
+--- a/packages/client/src/index.ts
++++ b/packages/client/src/index.ts
+@@ -69,7 +69,7 @@ import {
+   type DaemonCommandName,
+ } from '@agent-device/command-surface';
+ import type { CommandResult } from '@agent-device/command-registry/command-result';
+-import { createDaemonTransport, createRequestGuard } from '@agent-device/daemon-client';
++import { createDaemonTransport, createEnsuredDaemonTransport, createRequestGuard } from '@agent-device/daemon-client';
+ import {
+   daemonBaseUrlIsLocal,
+   resolveDaemonPaths,
+@@ -93,6 +93,8 @@ export function createAgentDeviceClient(
+   config: AgentDeviceClientConfig = {},
+   deps: {
+     transport?: AgentDeviceDaemonTransport;
++    /** Opt the local Relay client into the CLI's lazy ensure-and-attach transport. */
++    ensureLocalDaemon?: boolean;
+     /** The embedded runtime registry, shared by source preparation and execution. */
+     resolveReplayBackend?: ReplayBackendResolver;
+     host?: HostEnvironment;
+@@ -101,7 +103,11 @@ export function createAgentDeviceClient(
+   } = {},
+ ): AgentDeviceClient {
+   const host = deps.host ?? captureHostEnvironment(process);
+-  const transport = deps.transport ?? createDaemonTransport(host);
++  const transport =
++    deps.transport ??
++    (deps.ensureLocalDaemon && !config.daemonBinding && !config.daemonLifecycle
++      ? createEnsuredDaemonTransport({ host })
++      : createDaemonTransport(host));
+   // A typo in a JSON or JS config must not fall through to the default and manage a daemon.
+   readDaemonLifecycle(config.daemonLifecycle);
+   // A pin on one daemon instance is read once, here: every request of this client authenticates with
+diff --git a/packages/contracts/src/platform-runtime-unavailable.ts b/packages/contracts/src/platform-runtime-unavailable.ts
+index ed63a1dc2f..eac67cd240 100644
+--- a/packages/contracts/src/platform-runtime-unavailable.ts
++++ b/packages/contracts/src/platform-runtime-unavailable.ts
+@@ -238,6 +238,8 @@ export function createUnavailablePlatformRuntimeFacts(
+       keyboardEnter: frozen.keyboard,
+       readClipboard: frozen.clipboard,
+       writeClipboard: frozen.clipboard,
++      pasteClipboard: frozen.clipboard,
++      copyClipboard: frozen.clipboard,
+       home: frozen.systemButton,
+       appSwitcher: frozen.systemButton,
+       actionButton: frozen.systemButton,
+diff --git a/packages/daemon-client/src/__tests__/daemon-client-startup.fixtures.ts b/packages/daemon-client/src/__tests__/daemon-client-startup.fixtures.ts
+index 540f5222b4..fd542c0227 100644
+--- a/packages/daemon-client/src/__tests__/daemon-client-startup.fixtures.ts
++++ b/packages/daemon-client/src/__tests__/daemon-client-startup.fixtures.ts
+@@ -3,9 +3,9 @@ import fs from 'node:fs';
+ import { vi } from 'vitest';
+ import { runCmdDetachedMonitored } from '@agent-device/host-kit/command';
+ import { readVersion } from '@agent-device/host-kit/version';
+-import { mkdtempForTestSync } from '@agent-device/test-kit/tmp-dir';
+-import { currentDaemonCodeSignature } from '../../__tests__/test-utils/daemon-http-fixture.ts';
+-import { spawnRegisteredDaemonFixture } from '../../__tests__/test-utils/registered-daemon-fixture.ts';
++import { mkdtempForTestSync } from '@agent-device/test-kit';
++import { currentDaemonCodeSignature } from './code-signature-fixture.ts';
++import { spawnRegisteredDaemonFixture } from './registered-daemon-fixture.ts';
+ import type { DaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
+ 
+ const mockRunCmdDetached = vi.mocked(runCmdDetachedMonitored);
+@@ -49,12 +49,3 @@ export function installSpawnedHttpDaemon(paths: DaemonPaths, httpPort: number):
+     );
+   });
+ }
+-
+-export function captureStderr(): { read(): string; restore(): void } {
+-  let captured = '';
+-  const write = vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+-    captured += String(chunk);
+-    return true;
+-  });
+-  return { read: () => captured, restore: () => write.mockRestore() };
+-}
+diff --git a/packages/daemon-client/src/__tests__/daemon-client-startup.test.ts b/packages/daemon-client/src/__tests__/daemon-client-startup.test.ts
+index df056f13fc..dbb33741dc 100644
+--- a/packages/daemon-client/src/__tests__/daemon-client-startup.test.ts
++++ b/packages/daemon-client/src/__tests__/daemon-client-startup.test.ts
+@@ -9,23 +9,20 @@ vi.mock('@agent-device/host-kit/command', async (importOriginal) => ({
+ }));
+ 
+ import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
+-import { sendToDaemon } from '../daemon-client.ts';
+-import { ensureDaemon } from '../daemon-client-lifecycle.ts';
+-import { closeLoopbackServer, supportsLoopbackBind } from '@agent-device/test-kit/loopback';
++import { createEnsuredDaemonTransport, ensureDaemon } from '../index.ts';
++import { closeLoopbackServer, skipWhenLoopbackUnavailable, startHttpDaemonFixture } from '@agent-device/test-kit';
+ import {
+   currentDaemonCodeSignature,
+-  startHttpDaemonFixture,
+-} from '../../__tests__/test-utils/daemon-http-fixture.ts';
++} from './code-signature-fixture.ts';
+ import {
+   finishRegisteredDaemonFixture,
+   finishRegisteredDaemonFixtures,
+   spawnRegisteredDaemonFixture,
+-} from '../../__tests__/test-utils/registered-daemon-fixture.ts';
++} from './registered-daemon-fixture.ts';
+ import { runCmdDetachedMonitored } from '@agent-device/host-kit/command';
+ import { sleep } from '@agent-device/host-kit/retry';
+ import { readVersion } from '@agent-device/host-kit/version';
+ import {
+-  captureStderr,
+   installSpawnedHttpDaemon,
+   makeTempStateDir,
+   writeUnreachableDaemonInfo,
+@@ -41,10 +38,7 @@ afterEach(async () => {
+ 
+ for (const initialState of ['cold start', 'unreachable replacement'] as const) {
+   test(`concurrent requests serialize one local daemon ${initialState}`, async (t) => {
+-    if (!(await supportsLoopbackBind())) {
+-      t.skip('loopback listeners are not permitted in this environment');
+-      return;
+-    }
++    if (await skipWhenLoopbackUnavailable(t)) return;
+     const stateDir = makeTempStateDir('agent-device-daemon-concurrent-startup-');
+     const paths = resolveDaemonPaths(stateDir);
+     const freshDaemon = await startHttpDaemonFixture({ via: 'single-owner' });
+@@ -54,7 +48,8 @@ for (const initialState of ['cold start', 'unreachable replacement'] as const) {
+       await closeLoopbackServer(unreachable.server);
+       writeUnreachableDaemonInfo(paths, unreachable.port);
+     }
+-    const stderr = captureStderr();
++    const onReplaced = vi.fn();
++    const sendToDaemon = createEnsuredDaemonTransport({ onReplaced });
+     try {
+       const responses = await Promise.all(
+         ['first', 'second'].map((id) =>
+@@ -81,30 +76,26 @@ for (const initialState of ['cold start', 'unreachable replacement'] as const) {
+         ['first', 'second'],
+       );
+       assert.equal(
+-        stderr.read().split('Replacing daemon').length - 1,
++        onReplaced.mock.calls.length,
+         initialState === 'cold start' ? 0 : 1,
+       );
+     } finally {
+-      stderr.restore();
+       await closeLoopbackServer(freshDaemon.server);
+     }
+   }, 15_000);
+ }
+ 
+ test('queued startup callers retain one teardown owner and retry after failed startup', async (t) => {
+-  if (!(await supportsLoopbackBind())) {
+-    t.skip('loopback listeners are not permitted in this environment');
+-    return;
+-  }
++  if (await skipWhenLoopbackUnavailable(t)) return;
+   const stateDir = makeTempStateDir('agent-device-daemon-startup-owner-');
+   const paths = resolveDaemonPaths(stateDir);
+   const daemon = await startHttpDaemonFixture({ via: 'startup-owner' });
+   installSpawnedHttpDaemon(paths, daemon.port);
+-  const settings = { paths, transportPreference: 'http', serverMode: 'http' } as const;
++  const settings = { stateDir, daemonTransport: 'http', daemonServerMode: 'http' } as const;
+   try {
+     const first = await Promise.all([ensureDaemon(settings), ensureDaemon(settings)]);
+     assert.deepEqual(
+-      first.map(({ startedByClient }) => startedByClient),
++      first.map(({ started }) => started),
+       [true, false],
+     );
+     assert.equal(mockRunCmdDetached.mock.calls.length, 1);
+@@ -120,7 +111,7 @@ test('queued startup callers retain one teardown owner and retry after failed st
+     const recovery = await Promise.allSettled([ensureDaemon(settings), ensureDaemon(settings)]);
+     assert.equal(recovery[0]?.status, 'rejected');
+     assert.equal(recovery[1]?.status, 'fulfilled');
+-    if (recovery[1]?.status === 'fulfilled') assert.equal(recovery[1].value.startedByClient, true);
++    if (recovery[1]?.status === 'fulfilled') assert.equal(recovery[1].value.started, true);
+     assert.equal(mockRunCmdDetached.mock.calls.length, 3, 'failed owner releases the startup lock');
+   } finally {
+     await closeLoopbackServer(daemon.server);
+@@ -128,10 +119,7 @@ test('queued startup callers retain one teardown owner and retry after failed st
+ }, 15_000);
+ 
+ test('startup serialization does not block an independent state directory', async (t) => {
+-  if (!(await supportsLoopbackBind())) {
+-    t.skip('loopback listeners are not permitted in this environment');
+-    return;
+-  }
++  if (await skipWhenLoopbackUnavailable(t)) return;
+   const firstPaths = resolveDaemonPaths(makeTempStateDir('agent-device-daemon-blocked-startup-'));
+   const secondPaths = resolveDaemonPaths(
+     makeTempStateDir('agent-device-daemon-independent-startup-'),
+@@ -155,9 +143,9 @@ test('startup serialization does not block an independent state directory', asyn
+   });
+   let firstReady = false;
+   const first = ensureDaemon({
+-    paths: firstPaths,
+-    transportPreference: 'http',
+-    serverMode: 'http',
++    stateDir: firstPaths.baseDir,
++    daemonTransport: 'http',
++    daemonServerMode: 'http',
+   }).then((result) => {
+     firstReady = true;
+     return result;
+@@ -172,18 +160,18 @@ test('startup serialization does not block an independent state directory', asyn
+       await sleep(10);
+     }
+     const second = await ensureDaemon({
+-      paths: secondPaths,
+-      transportPreference: 'http',
+-      serverMode: 'http',
++      stateDir: secondPaths.baseDir,
++      daemonTransport: 'http',
++      daemonServerMode: 'http',
+     });
+-    assert.equal(second.startedByClient, true);
++    assert.equal(second.started, true);
+     assert.equal(
+       firstReady,
+       false,
+       'another directory can start while the first is still publishing',
+     );
+     fs.rmSync(deferredPublication);
+-    assert.equal((await first).startedByClient, true);
++    assert.equal((await first).started, true);
+     assert.equal(mockRunCmdDetached.mock.calls.length, 2);
+   } finally {
+     fs.rmSync(deferredPublication, { force: true });
+diff --git a/packages/daemon/src/execution/__tests__/type-text-runtime.test.ts b/packages/daemon/src/execution/__tests__/type-text-runtime.test.ts
+index b4d795d5c1..78905fe0ff 100644
+--- a/packages/daemon/src/execution/__tests__/type-text-runtime.test.ts
++++ b/packages/daemon/src/execution/__tests__/type-text-runtime.test.ts
+@@ -13,6 +13,7 @@ import {
+ } from '@agent-device/contracts/platform-runtime-operations';
+ import {
+   type TypeTextInput,
++  type TypeTextRuntimeOperations,
+   typeTextRuntimeOperationFacts,
+ } from '@agent-device/contracts/type-text-runtime';
+ import { deviceShape } from '@agent-device/kernel/device';
+@@ -40,7 +41,7 @@ const unavailable = Object.freeze({
+ });
+ 
+ function runtimeHarness(fact: RuntimeOperationFact = available) {
+-  const typeText = vi.fn(
++  const typeText = vi.fn<TypeTextRuntimeOperations['typeText']>(
+     async (_input: TypeTextInput) => ({ textEntryRoute: 'synthesized-first-responder' }) as const,
+   );
+   const facts: RuntimeFacts<PlatformRuntimeOperations> = {
+@@ -114,7 +115,7 @@ test('resolves one admitted binding and reproduces the retired leaf result exact
+ 
+ test('omits textEntryRoute when the owner types blind, exactly as the leaf did', async () => {
+   const harness = runtimeHarness();
+-  harness.typeText.mockResolvedValueOnce(undefined as never);
++  harness.typeText.mockResolvedValueOnce(undefined);
+ 
+   const resolved = await resolveBoundTypeTextRuntime({
+     platformServices: daemonPlatformServicesFixture(),
+diff --git a/packages/daemon/src/execution/handlers/session-clipboard.ts b/packages/daemon/src/execution/handlers/session-clipboard.ts
+index c27087132d..c992ef24b7 100644
+--- a/packages/daemon/src/execution/handlers/session-clipboard.ts
++++ b/packages/daemon/src/execution/handlers/session-clipboard.ts
+@@ -224,7 +224,7 @@ async function resolveBoundClipboardRuntime(
+       inspectFacts,
+       bindDevice,
+       platformServices,
+-      readiness: true,
++      readinessScope: params.requestScope,
+     });
+     if (admission.type === 'response') return { ok: false, response: admission.response };
+     const runtime = admission.runtime;
+@@ -238,7 +238,7 @@ async function resolveBoundClipboardRuntime(
+       inspectFacts,
+       bindDevice,
+       platformServices,
+-      readiness: true,
++      readinessScope: params.requestScope,
+     });
+     if (admission.type === 'response') return { ok: false, response: admission.response };
+     const runtime = admission.runtime;
+diff --git a/packages/platform-android/src/text-input.ts b/packages/platform-android/src/text-input.ts
+index 21c469217f..2ce7c6b824 100644
+--- a/packages/platform-android/src/text-input.ts
++++ b/packages/platform-android/src/text-input.ts
+@@ -99,7 +99,7 @@ export async function typeAndroid(device: DeviceInfo, text: string, delayMs = 0)
+ 
+ export type FillAndroidResult =
+   | (FillTargetIdentityEvidence & FillUnconfirmedVerification & { actuation?: ActuationBackendFragment })
+-  | (FillTargetIdentityEvidence & { actuation: ActuationBackendFragment })
++  | (FillTargetIdentityEvidence & { actuation?: ActuationBackendFragment })
+   | void;
+ 
+ /**
+diff --git a/packages/provider-revyl/src/facts-runtime.test.ts b/packages/provider-revyl/src/facts-runtime.test.ts
+index 83a4e78971..40be204188 100644
+--- a/packages/provider-revyl/src/facts-runtime.test.ts
++++ b/packages/provider-revyl/src/facts-runtime.test.ts
+@@ -104,6 +104,8 @@ const EXPECTED_CELLS = {
+   querySelector: 'mode',
+   readAlert: 'mode',
+   readClipboard: 'mode',
++  pasteClipboard: 'mode',
++  copyClipboard: 'mode',
+   readSetting: 'mode',
+   readTextAtPoint: 'mode',
+   screenRecordingCleanup: 'mode',

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const vendorDir = join(root, "vendor", "agent-device");
 const patchDir = join(root, "patches", "agent-device");
-const upstreamCommit = "3e0814c574f55e92b5d067bcdfbb0720c12b9e26";
+const upstreamCommit = "1a22820a532e81fc1e9a5dd3e62c1e30ed444630";
 
 function git(args, options = {}) {
   return execFileSync("git", ["-C", vendorDir, ...args], { encoding: "utf8", ...options });

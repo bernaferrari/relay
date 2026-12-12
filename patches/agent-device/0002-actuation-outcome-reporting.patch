@@ -330,7 +330,7 @@ index daf2d269f..f56b65d88 100644
      },
      observation,
 diff --git a/packages/command-runtime/src/commands/interaction/runtime/interactions.test.ts b/packages/command-runtime/src/commands/interaction/runtime/interactions.test.ts
-index ed9fead95..00bb76557 100644
+index 03dc29cfd..d331d8af7 100644
 --- a/packages/command-runtime/src/commands/interaction/runtime/interactions.test.ts
 +++ b/packages/command-runtime/src/commands/interaction/runtime/interactions.test.ts
 @@ -32,7 +32,16 @@ test('runtime click taps an explicit point without requiring a snapshot', async
@@ -352,10 +352,10 @@ index ed9fead95..00bb76557 100644
  
  test('runtime click with verify captures a baseline for point targets and reports evidence', async () => {
 diff --git a/packages/command-runtime/src/commands/interaction/runtime/interactions.ts b/packages/command-runtime/src/commands/interaction/runtime/interactions.ts
-index c5c8da8a6..0caa99b02 100644
+index 0d5e3817d..1fa6c64bb 100644
 --- a/packages/command-runtime/src/commands/interaction/runtime/interactions.ts
 +++ b/packages/command-runtime/src/commands/interaction/runtime/interactions.ts
-@@ -24,6 +24,11 @@ import { resolveInteractionTarget, type InteractionRequestTarget } from './resol
+@@ -25,6 +25,11 @@ import { resolveInteractionTarget, type InteractionRequestTarget } from './resol
  import { admitResolvedTarget } from './pre-dispatch-admission.ts';
  import { pointObservationOf } from './target-visibility-stages.ts';
  import { dispatchNativeRefInteraction } from './native-ref-interaction.ts';
@@ -367,7 +367,7 @@ index c5c8da8a6..0caa99b02 100644
  import type {
    ExpectedResolvedTarget,
    ResolveInteractionTargetParams,
-@@ -56,6 +61,12 @@ export type PressCommandOptions = CommandContext &
+@@ -57,6 +62,12 @@ export type PressCommandOptions = CommandContext &
      preresolvedTarget?: PreresolvedInteractionTarget;
      /** Internal Maestro replay policy: replay taps resolved bounds, so admission skips the hittability read. */
      allowNonHittableCoordinateFallback?: boolean;
@@ -380,7 +380,7 @@ index c5c8da8a6..0caa99b02 100644
    } & PostActionObservationOptions;
  
  export type ClickCommandOptions = PressCommandOptions;
-@@ -131,6 +142,10 @@ export const fillCommand: RuntimeCommand<FillCommandOptions, FillCommandResult>
+@@ -133,6 +144,10 @@ export const fillCommand: RuntimeCommand<FillCommandOptions, FillCommandResult>
      nodeType && !isResolvedTextInput
        ? `fill target ${formatTargetForWarning(resolved)} resolved to "${nodeType}", attempting fill anyway.`
        : undefined;
@@ -391,7 +391,7 @@ index c5c8da8a6..0caa99b02 100644
    return await applyPostActionObservation(
      runtime,
      options,
-@@ -138,8 +153,11 @@ export const fillCommand: RuntimeCommand<FillCommandOptions, FillCommandResult>
+@@ -140,8 +155,11 @@ export const fillCommand: RuntimeCommand<FillCommandOptions, FillCommandResult>
      {
        ...resolved,
        text: options.text,
@@ -404,7 +404,7 @@ index c5c8da8a6..0caa99b02 100644
      },
      observation,
    );
-@@ -195,13 +213,21 @@ async function tapCommand(
+@@ -197,13 +215,21 @@ async function tapCommand(
      throw error;
    }
    const formattedBackendResult = toBackendResult(backendResult);
@@ -427,7 +427,7 @@ index c5c8da8a6..0caa99b02 100644
      },
      observation,
    );
-@@ -316,13 +342,20 @@ async function tapRefPlanCommand(
+@@ -318,13 +344,20 @@ async function tapRefPlanCommand(
    // sequence.points.
    const finalTarget: ResolvedInteractionTarget = members[0]!.atRest;
    const formattedBackendResult = toBackendResult(lastBackendResult);
@@ -498,7 +498,7 @@ index 68bf80b5a..b33641977 100644
    };
  }
 diff --git a/packages/contracts/package.json b/packages/contracts/package.json
-index bcdc02268..b6ab60367 100644
+index 0d3b1b1b9..4f7113dee 100644
 --- a/packages/contracts/package.json
 +++ b/packages/contracts/package.json
 @@ -8,6 +8,10 @@
@@ -603,18 +603,18 @@ index 000000000..d0d192515
 +  'executor' | 'executorDetail' | 'mechanismFallback'
 +>;
 diff --git a/packages/contracts/src/interaction.ts b/packages/contracts/src/interaction.ts
-index 2ba662085..f06c61d9f 100644
+index 12b499410..9cd53ceb1 100644
 --- a/packages/contracts/src/interaction.ts
 +++ b/packages/contracts/src/interaction.ts
 @@ -8,6 +8,7 @@ import type {
- import type { ResponseCost } from '@agent-device/kernel/contracts';
+ import type { ResponseCoordinates, ResponseCost } from '@agent-device/kernel/contracts';
  import type { ClickButton } from './click-button.ts';
- import type { FillUnconfirmedVerification } from './fill-evidence.ts';
+ import type { FillTargetIdentityEvidence, FillUnconfirmedVerification } from './fill-evidence.ts';
 +import type { ActuationOutcome } from './actuation-outcome.ts';
  
  export type InteractionSelectorTarget = {
    kind: 'selector';
-@@ -396,6 +397,12 @@ type TouchResponseDataBase = {
+@@ -398,6 +399,12 @@ type TouchResponseDataBase = {
    maestroNonHittableCoordinateFallbackAllowed?: boolean;
    maestroNonHittableCoordinateFallbackUsed?: boolean;
    maestroFallbackReason?: 'non-hittable-coordinate';
@@ -627,7 +627,7 @@ index 2ba662085..f06c61d9f 100644
  };
  
  type TouchResponsePoint = TouchResponseDataBase & {
-@@ -496,6 +503,7 @@ export type PressSequenceSummary = {
+@@ -499,6 +506,7 @@ export type PressSequenceSummary = {
   */
  export type PressCommandResult = ResolvedInteractionTarget & {
    backendResult?: Record<string, unknown>;
@@ -635,7 +635,7 @@ index 2ba662085..f06c61d9f 100644
    message?: string;
    warning?: string;
    evidence?: InteractionEvidence;
-@@ -511,6 +519,7 @@ export type FillCommandResult = ResolvedInteractionTarget & {
+@@ -514,6 +522,7 @@ export type FillCommandResult = ResolvedInteractionTarget & {
    text: string;
    warning?: string;
    backendResult?: Record<string, unknown>;
@@ -643,7 +643,7 @@ index 2ba662085..f06c61d9f 100644
    message?: string;
    evidence?: InteractionEvidence;
    settle?: SettleObservation;
-@@ -523,6 +532,7 @@ export type FillCommandResult = ResolvedInteractionTarget & {
+@@ -526,6 +535,7 @@ export type FillCommandResult = ResolvedInteractionTarget & {
  export type LongPressCommandResult = ResolvedInteractionTarget & {
    durationMs?: number;
    backendResult?: Record<string, unknown>;
@@ -651,7 +651,7 @@ index 2ba662085..f06c61d9f 100644
    message?: string;
    warning?: string;
    settle?: SettleObservation;
-@@ -534,6 +544,7 @@ export type LongPressCommandResult = ResolvedInteractionTarget & {
+@@ -537,6 +547,7 @@ export type LongPressCommandResult = ResolvedInteractionTarget & {
   */
  export type HoverCommandResult = ResolvedInteractionTarget & {
    backendResult?: Record<string, unknown>;
@@ -751,7 +751,7 @@ index 42ba420ea..0329672a6 100644
    config: AgentDeviceRuntimeConfig,
    resolved: ResolvedInteractionTarget,
 diff --git a/packages/daemon/src/core/fill-backend-result.ts b/packages/daemon/src/core/fill-backend-result.ts
-index 40a203552..8bcb5970a 100644
+index dc85f0102..7d76dfbd3 100644
 --- a/packages/daemon/src/core/fill-backend-result.ts
 +++ b/packages/daemon/src/core/fill-backend-result.ts
 @@ -4,6 +4,7 @@ import {
@@ -762,11 +762,11 @@ index 40a203552..8bcb5970a 100644
  
  type RawUnconfirmedVerification = Record<string, unknown> & {
    requested: string;
-@@ -17,7 +18,17 @@ export function readFillBackendResult(result: Record<string, unknown> | void): F
-     ? { textEntryReadiness: readiness }
-     : {};
+@@ -21,7 +22,17 @@ export function readFillBackendResult(result: Record<string, unknown> | void): F
+     ...(result?.targetIdentity === 'unverified' ? { targetIdentity: 'unverified' as const } : {}),
+   };
    const unconfirmed = readFillUnconfirmedVerification(result);
--  return unconfirmed ? { ...textEntryReadiness, ...unconfirmed } : textEntryReadiness;
+-  return unconfirmed ? { ...evidence, ...unconfirmed } : evidence;
 +  // The actuation fragment is the platform-owned channel the command runtime
 +  // merges into the response's actuation outcome: forwarded opaquely, never
 +  // interpreted at this boundary.
@@ -776,7 +776,7 @@ index 40a203552..8bcb5970a 100644
 +        // validates the shape before merging it.
 +        { actuation: result.actuation as ActuationBackendFragment }
 +      : {};
-+  const base = { ...textEntryReadiness, ...actuation };
++  const base = { ...evidence, ...actuation };
 +  return unconfirmed ? { ...base, ...unconfirmed } : base;
  }
  
@@ -1076,7 +1076,7 @@ index f470e366e..d4ee94c3d 100644
  }
  
 diff --git a/packages/daemon/src/execution/interaction/internal/interaction-touch-press.ts b/packages/daemon/src/execution/interaction/internal/interaction-touch-press.ts
-index 44875cbfc..d85df572b 100644
+index b668b41a8..f7260fe3f 100644
 --- a/packages/daemon/src/execution/interaction/internal/interaction-touch-press.ts
 +++ b/packages/daemon/src/execution/interaction/internal/interaction-touch-press.ts
 @@ -72,18 +72,23 @@ export async function dispatchTargetedTouchViaRuntime(
@@ -1120,9 +1120,9 @@ index 44875cbfc..d85df572b 100644
          preresolvedTarget: req.internal?.findResolvedTarget,
 +        directDelegation,
        }),
-     afterRun: async (result, readiness) => {
+     afterRun: async (result, readiness, afterAction) => {
        if (session.lease?.leaseProvider) return undefined;
-@@ -172,6 +179,8 @@ async function runTargetedTouchInteraction(params: {
+@@ -173,6 +180,8 @@ async function runTargetedTouchInteraction(params: {
    expectedResolvedTarget?: ReplayTargetGuardDenotation;
    /** #1654: a mutating `find`'s already-resolved node; see daemon/daemon-request.ts. */
    preresolvedTarget?: PreresolvedInteractionTarget;
@@ -1131,7 +1131,7 @@ index 44875cbfc..d85df572b 100644
  }): Promise<TargetedTouchResult> {
    const { runtime, command, target, sessionName, requestId, flags, expectedResolvedTarget } =
      params;
-@@ -202,6 +211,7 @@ function pressRuntimeOptions(
+@@ -203,6 +212,7 @@ function pressRuntimeOptions(
      flags: CommandFlags | undefined;
      refs: readonly string[] | undefined;
      preresolvedTarget?: PreresolvedInteractionTarget;
@@ -1139,7 +1139,7 @@ index 44875cbfc..d85df572b 100644
    },
    shared: {
      session: string;
-@@ -231,6 +241,7 @@ function pressRuntimeOptions(
+@@ -232,6 +242,7 @@ function pressRuntimeOptions(
      ...(flags?.maestro?.allowNonHittableCoordinateFallback === true
        ? { allowNonHittableCoordinateFallback: true }
        : {}),
@@ -1168,10 +1168,10 @@ index ffb637294..1f9c9b15f 100644
      return {
        ref: stripAtPrefix(result.target.ref),
 diff --git a/packages/platform-android/src/__tests__/text-input-fill.test.ts b/packages/platform-android/src/__tests__/text-input-fill.test.ts
-index bbfffd23c..66f7c4795 100644
+index ed8e6bb30..e36608eca 100644
 --- a/packages/platform-android/src/__tests__/text-input-fill.test.ts
 +++ b/packages/platform-android/src/__tests__/text-input-fill.test.ts
-@@ -288,6 +288,7 @@ test('fillAndroid returns target-bound unconfirmed evidence when an input mask r
+@@ -331,6 +331,7 @@ test('fillAndroid returns target-bound unconfirmed evidence when an input mask r
        const result = await fillAndroid(ANDROID_EMULATOR, 100, 50, '0501234567');
  
        assert.deepEqual(result, {
@@ -1430,10 +1430,10 @@ index 2eaa8fab4..eb1dae961 100644
  export function runAndroidAutomationHelper(
    device: DeviceInfo,
 diff --git a/packages/platform-android/src/input-actions.ts b/packages/platform-android/src/input-actions.ts
-index e7042acb3..af9b8313e 100644
+index 4e509966e..c3d1c0fae 100644
 --- a/packages/platform-android/src/input-actions.ts
 +++ b/packages/platform-android/src/input-actions.ts
-@@ -44,19 +44,35 @@ export async function pressAndroid(
+@@ -45,20 +45,35 @@ export async function pressAndroid(
    x: number,
    y: number,
    options?: AndroidInputDispatchOptions,
@@ -1446,11 +1446,12 @@ index e7042acb3..af9b8313e 100644
 +    // The probe and the attempt use the same liveness check, so a skipped
 +    // helper means adb was the only injector — no substitution. A live helper
 +    // whose input comes back unconfirmed means adb substituted for it.
-+    const helperSupported = options?.signal
++    const helperSupported = options?.signal || options?.channel === 'adb-shell'
 +      ? false
 +      : await androidAutomationHelperInputSupported(device);
      if (
 -      !options?.signal &&
+-      options?.channel !== 'adb-shell' &&
 +      helperSupported &&
        (await runAndroidAutomationHelper(device, { action: 'input', input: { kind: 'tap', x, y } }))
 -    )
@@ -1475,46 +1476,68 @@ index e7042acb3..af9b8313e 100644
      throw discloseAdbInputDispatch(error);
    }
 diff --git a/packages/platform-android/src/text-input.ts b/packages/platform-android/src/text-input.ts
-index 2055e4de4..f521bf8b3 100644
+index c4cd6507f..21c469217 100644
 --- a/packages/platform-android/src/text-input.ts
 +++ b/packages/platform-android/src/text-input.ts
-@@ -40,6 +40,7 @@ import {
+@@ -46,6 +46,7 @@ import {
    sendAndroidImeHelperTextCommitted,
  } from './ime-helper.ts';
  import { getAndroidTestImeOwnership } from './ime-state.ts';
 +import type { ActuationBackendFragment } from '@agent-device/contracts/actuation-outcome';
  import { discloseAdbInputDispatch } from './adb-failure.ts';
- import { focusAndroid } from './input-actions.ts';
+ import { focusAndroid, type AndroidInputDispatchOptions } from './input-actions.ts';
  import type { AndroidHelperSessionOptions } from './snapshot-helper-types.ts';
-@@ -88,6 +89,18 @@ export async function typeAndroid(device: DeviceInfo, text: string, delayMs = 0)
+@@ -96,7 +97,18 @@ export async function typeAndroid(device: DeviceInfo, text: string, delayMs = 0)
    });
  }
  
 +export type FillAndroidResult =
-+  | (FillUnconfirmedVerification & { actuation?: ActuationBackendFragment })
-+  | { actuation: ActuationBackendFragment }
++  | (FillTargetIdentityEvidence & FillUnconfirmedVerification & { actuation?: ActuationBackendFragment })
++  | (FillTargetIdentityEvidence & { actuation: ActuationBackendFragment })
 +  | void;
 +
-+/**
+ /**
 + * Which injector wrote the fill's text, as the actuation outcome's platform-owned fragment:
 + * the provider's own injection, the automation helper, the test IME (a keyboard write), or the
 + * adb shell writer. The shell writer is the designed route whenever the helper could not take
 + * the fill (`delayMs > 0`, or no live session) — it is a substitution, reported as
 + * mechanismFallback, only when a live helper came back unconfirmed.
-+ */
- export async function fillAndroid(
-   device: DeviceInfo,
-   x: number,
-@@ -95,7 +108,7 @@ export async function fillAndroid(
-   text: string,
++ *
+  * Replaces the text of the field at the point. Outside a daemon session, the fill owns the helper
+  * generation its reads start: the pre-read and the verification samples share one helper start and
+  * one stop, and the helper is stopped before the fill returns. The held helper serves the fill's
+@@ -110,9 +122,7 @@ export async function fillAndroid(
    delayMs = 0,
    helper: AndroidHelperSessionOptions = {},
+   resolvedTarget?: ElementTextTarget,
+-): Promise<
+-  (FillUnconfirmedVerification & FillTargetIdentityEvidence) | FillTargetIdentityEvidence | void
+-> {
++): Promise<FillAndroidResult> {
+   const fill = () => fillAndroidTarget(device, { x, y, text, delayMs }, helper, resolvedTarget);
+   if (helper.helperSessionScope === 'daemon-session') return await fill();
+   return await holdAndroidSnapshotHelperSessionForOperation(
+@@ -126,9 +136,7 @@ async function fillAndroidTarget(
+   input: { x: number; y: number; text: string; delayMs: number },
+   helper: AndroidHelperSessionOptions,
+   resolvedTarget: ElementTextTarget | undefined,
+-): Promise<
+-  (FillUnconfirmedVerification & FillTargetIdentityEvidence) | FillTargetIdentityEvidence | void
+-> {
++): Promise<FillAndroidResult> {
+   const { x, y } = input;
+   const preRead = await readAndroidFillTargetForInput(device, { x, y }, helper, resolvedTarget);
+   const result = await fillAndroidAfterPreRead(device, input, helper, preRead.capture);
+@@ -141,7 +149,7 @@ async function fillAndroidAfterPreRead(
+   input: { x: number; y: number; text: string; delayMs: number },
+   helper: AndroidHelperSessionOptions,
+   beforeCapture: Awaited<ReturnType<typeof readAndroidFillTargetBeforeMutation>>,
 -): Promise<FillUnconfirmedVerification | void> {
 +): Promise<FillAndroidResult> {
-   const beforeCapture = await readAndroidFillTargetBeforeMutation(device, x, y, helper);
+   const { x, y, text, delayMs } = input;
    const beforeTarget = beforeCapture?.targetInput ?? null;
    const providerText = resolveAndroidTextInjector(device);
-@@ -103,11 +116,15 @@ export async function fillAndroid(
+@@ -149,13 +157,16 @@ async function fillAndroidAfterPreRead(
      await providerText({ action: 'fill', target: { x, y }, text, delayMs });
      emitAndroidTextDiagnostic('fill', 'provider-native', text);
      const verification = await verifyAndroidFilledText(device, x, y, text, helper);
@@ -1523,17 +1546,19 @@ index 2055e4de4..f521bf8b3 100644
 +      executor: 'android-provider-native',
 +    });
    }
+   const inputDispatch = resolveAndroidFillInputDispatch(helper);
 -  const { runAndroidAutomationHelper } = await import('./automation-helper.ts');
 +  const { androidAutomationHelperInputSupported, runAndroidAutomationHelper } =
 +    await import('./automation-helper.ts');
-+  const helperLive = delayMs === 0 && (await androidAutomationHelperInputSupported(device));
++  const helperLive = delayMs === 0 && inputDispatch.channel !== 'adb-shell' && (await androidAutomationHelperInputSupported(device));
    if (
 -    delayMs === 0 &&
+-    inputDispatch.channel !== 'adb-shell' &&
 +    helperLive &&
      (await runAndroidAutomationHelper(device, {
        action: 'input',
        input: { kind: 'fill', x, y, text },
-@@ -115,8 +132,16 @@ export async function fillAndroid(
+@@ -163,8 +174,16 @@ async function fillAndroidAfterPreRead(
    ) {
      emitAndroidTextDiagnostic('fill', 'android-helper', text);
      const verification = await verifyAndroidFilledText(device, x, y, text, helper, beforeCapture);
@@ -1551,7 +1576,7 @@ index 2055e4de4..f521bf8b3 100644
    let lastVerification: AndroidFillVerification | null = null;
    let dispatchedSteps = 0;
    try {
-@@ -134,7 +159,15 @@ export async function fillAndroid(
+@@ -182,7 +201,15 @@ async function fillAndroidAfterPreRead(
            beforeTarget,
            helper,
          );
@@ -1568,7 +1593,7 @@ index 2055e4de4..f521bf8b3 100644
        }
        const verification = await runAndroidShellFillAttempt(
          device,
-@@ -142,9 +175,12 @@ export async function fillAndroid(
+@@ -190,18 +217,31 @@ async function fillAndroidAfterPreRead(
          helper,
        );
        lastVerification = verification;
@@ -1582,8 +1607,10 @@ index 2055e4de4..f521bf8b3 100644
 +        );
        }
        const unconfirmed = buildAndroidFillUnconfirmedVerification(text, beforeTarget, verification);
-       if (unconfirmed) return reportAndroidFillUnconfirmed(unconfirmed);
-@@ -153,7 +189,17 @@ export async function fillAndroid(
+-      if (unconfirmed) return reportAndroidFillUnconfirmed(unconfirmed);
++      if (unconfirmed) return withFillActuation(reportAndroidFillUnconfirmed(unconfirmed), shellActuation);
+     }
+   } catch (error) {
      throw discloseDispatchAfterSteps(error, dispatchedSteps);
    }
  
@@ -1601,12 +1628,12 @@ index 2055e4de4..f521bf8b3 100644
 +  return { ...(verification ?? {}), actuation: fragment };
  }
  
- type AndroidShellFillAttempt = {
+ /** Only a daemon-session fill dispatches its input over the helper session. */
 diff --git a/packages/platform-android/src/touch-executor.ts b/packages/platform-android/src/touch-executor.ts
-index 13606f2dc..359f7f8eb 100644
+index b42515536..b0b689587 100644
 --- a/packages/platform-android/src/touch-executor.ts
 +++ b/packages/platform-android/src/touch-executor.ts
-@@ -29,9 +29,14 @@ export async function executeAndroidTouchPlan(
+@@ -30,9 +30,14 @@ export async function executeAndroidTouchPlan(
            }
          : loweredPlan;
      const result = (await provider.touch(providerPlan)) ?? {};
