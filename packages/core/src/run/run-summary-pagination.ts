@@ -1,3 +1,4 @@
+import { runFailureSummary } from "./run-failure-summary.js";
 import { captureReviewQueueForRun } from "../capture/capture-review-queue.js";
 import { runSummaryLineage } from "./run-matrix-case.js";
 import type { RunSummary } from "@relay/protocol";
@@ -59,8 +60,10 @@ export type PersistedRunSummaryPageInput = RunSummaryPageInput & {
 
 function persistedSummary(run: PersistedRun): RunSummary {
   const lineage = runSummaryLineage(run);
+  const failureSummary = runFailureSummary(run);
   return {
     ...lineage,
+    ...(failureSummary ? { failureSummary } : {}),
     captureSummary: captureReviewQueueForRun(run).summary,
     id: run.id,
     action: run.action,

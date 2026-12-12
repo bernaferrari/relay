@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { accountHealthState } from "./sign-ins-health";
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Button } from "@relay/ui-react/components/button";
@@ -239,9 +240,7 @@ type Draft = { key: string; browserId: string; accountId: string };
 
 /** A browser is one identity: its most recent saved sign-in, else signed out. */
 export function defaultAccount(accounts: readonly ProductBrowserAuthFixture[] | undefined): string {
-  const usable = (accounts ?? []).filter(
-    (account) => !account.revokedAt && (!account.expiresAt || account.expiresAt > Date.now()),
-  );
+  const usable = (accounts ?? []).filter((account) => accountHealthState(account) === "ready");
   return [...usable].sort((a, b) => b.createdAt - a.createdAt)[0]?.id ?? SIGNED_OUT;
 }
 

@@ -35,7 +35,16 @@ import {
 /** `children` replaces the routed page, e.g. to keep the shell around a root error. */
 export function AppShell({ platform, children }: { platform: Platform; children?: ReactNode }) {
   const [commandOpen, setCommandOpen] = useState(false);
-  const [navigationOpen, setNavigationOpen] = useState(true);
+  const [regularOpen, setRegularOpen] = useState(true);
+  const [recordingOpen, setRecordingOpen] = useState(false);
+  const [narrow, setNarrow] = useState(() => window.matchMedia("(width < 1160px)").matches);
+  useEffect(() => {
+    const query = window.matchMedia("(width < 1160px)");
+    const update = () => setNarrow(query.matches);
+    query.addEventListener("change", update);
+    update();
+    return () => query.removeEventListener("change", update);
+  }, []);
   const commandReturnFocus = useRef<HTMLElement | null>(null);
   const changeCommandOpen = useCallback((open: boolean) => {
     if (open)
@@ -44,6 +53,9 @@ export function AppShell({ platform, children }: { platform: Platform; children?
     setCommandOpen(open);
   }, []);
   const location = useLocation();
+  const compactRecording = narrow && /^\/recordings\/[^/]+$/.test(location.pathname);
+  const navigationOpen = compactRecording ? recordingOpen : regularOpen;
+  const setNavigationOpen = compactRecording ? setRecordingOpen : setRegularOpen;
   const navigate = useNavigate();
   const router = useRouter();
   const historyAvailability = useHistoryAvailability(router.history);

@@ -128,6 +128,7 @@ export type ProductRunIdentity = {
 };
 
 export type ProductRunSummary = {
+  failureSummary?: string;
   captureSummary?: RunSummary["captureSummary"];
   /** Known retained frames; zero means the Runs list should not request a thumbnail. */
   frameCount?: number;
@@ -417,6 +418,7 @@ function projectRun(run: RunSummary, maps: readonly AppMap[]): ProductRunSummary
   };
   return {
     id: run.id,
+    ...(run.failureSummary ? { failureSummary: run.failureSummary } : {}),
     captureSummary: run.captureSummary,
     frameCount: run.frameCount,
     title,

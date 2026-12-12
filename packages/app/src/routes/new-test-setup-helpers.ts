@@ -1,3 +1,4 @@
+import { accountHealthState } from "./sign-ins-health";
 import type { ProductBrowserAccount } from "../data/app-resources-product-service";
 import { accountDisplayName } from "./account-presentation";
 import { websiteHost, type WebsiteAccount } from "./new-test-quick-start";
@@ -46,7 +47,7 @@ export function websiteAccounts(
   const matching = accounts
     .filter(
       (item) =>
-        !item.fixture.revokedAt &&
+        accountHealthState(item.fixture) === "ready" &&
         Boolean(item.fixture.reference) &&
         [
           ...(item.fixture.origins ?? []),

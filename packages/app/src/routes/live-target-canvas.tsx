@@ -97,6 +97,7 @@ export function LiveTargetCanvas({
   const pointerStart = useRef<Point | undefined>(undefined);
   const wheel = useRef<{ point: Point; x: number; y: number } | undefined>(undefined);
   const wheelTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const browserKeyboard = useRef(false);
   const composing = useRef(false);
   const attachCanvas = useCallback(
     (node: HTMLCanvasElement | null) => {
@@ -108,6 +109,7 @@ export function LiveTargetCanvas({
   const streaming = status === "streaming";
   const interactive = streaming && inputEnabled;
   const keyboard = useLiveKeyboardQueue({
+    browser: directBrowser,
     enabled: interactive,
     busy,
     scope: inputScope ?? browserContext?.sessionId ?? targetTitle,
@@ -174,6 +176,7 @@ export function LiveTargetCanvas({
   function pointerDown(event: PointerEvent<HTMLCanvasElement>) {
     pointerStart.current = undefined;
     if (!interactive || busy || !insideFrame(event)) return;
+    browserKeyboard.current = Boolean(directBrowser && recording);
     event.currentTarget.focus({ preventScroll: true });
     event.currentTarget.setPointerCapture(event.pointerId);
     pointerStart.current = point(event);
@@ -230,6 +233,16 @@ export function LiveTargetCanvas({
 
   function keyTarget(event: KeyboardEvent<HTMLCanvasElement>) {
     if (!interactive || composing.current || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (browserKeyboard.current && event.key === "Escape") {
+      browserKeyboard.current = false;
+      if (!fullscreen.expanded) fullscreen.trigger.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (browserKeyboard.current && event.key === "Tab" && !event.shiftKey) {
+      event.preventDefault();
+      keyboard.enqueue({ kind: "key", key: "tab" });
+      return;
+    }
     if (event.key === "Enter") {
       event.preventDefault();
       keyboard.enqueue({ kind: "key", key: "enter" });
@@ -331,6 +344,14 @@ export function LiveTargetCanvas({
             pointerStart.current = undefined;
           }}
           onWheel={wheelTarget}
+          onBlur={() => {
+            browserKeyboard.current = false;
+          }}
+          aria-description={
+            directBrowser && recording
+              ? "After clicking the page, Tab moves between fields. Escape returns to recording controls."
+              : undefined
+          }
           onKeyDown={keyTarget}
           onPaste={pasteTarget}
           onCompositionStart={() => {

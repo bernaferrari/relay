@@ -1,3 +1,4 @@
+import { runFailureSummary } from "./run-failure-summary.js";
 import { readCommittedRunManifest } from "./run-manifest.js";
 import {
   captureReviewQueueForRun,
@@ -97,13 +98,19 @@ function database(root: string): DatabaseSync {
     db.exec("ALTER TABLE runs ADD COLUMN capture_summary_json TEXT");
   if (!columns.some((column) => column.name === "matrix_case_json"))
     db.exec("ALTER TABLE runs ADD COLUMN matrix_case_json TEXT");
-  db.exec("PRAGMA user_version=5");
+  if (!columns.some((column) => column.name === "failure_summary"))
+    db.exec("ALTER TABLE runs ADD COLUMN failure_summary TEXT");
+  db.exec("PRAGMA user_version=6");
   return db;
 }
 
 const summaryMigrations = new Map<string, Promise<void>>();
 
-const SUMMARY_MIGRATION_KEYS = ["capture-summary-v1", "matrix-case-v2"] as const;
+const SUMMARY_MIGRATION_KEYS = [
+  "capture-summary-v1",
+  "matrix-case-v2",
+  "failure-summary-v1",
+] as const;
 /** Screenshot counts re-read under the "first capture on a passing run" policy. */
 const PASSING_RUN_POLICY_KEY = "capture-summary-explicit-review-v2";
 
@@ -184,6 +191,9 @@ function rowToRecord(row: Record<string, unknown>): CatalogRecord {
       : {}),
     ...(row.source_test_json
       ? { sourceTest: JSON.parse(requiredText(row.source_test_json, "source_test_json")) }
+      : {}),
+    ...(row.failure_summary
+      ? { failureSummary: requiredText(row.failure_summary, "failure_summary") }
       : {}),
     ...(row.capture_summary_json
       ? {
@@ -294,12 +304,16 @@ export async function indexRun(
         db.prepare(`
           UPDATE runs SET
             capture_summary_json=COALESCE(capture_summary_json, ?),
-            source_test_json=?, matrix_case_json=?
+            source_test_json=?, matrix_case_json=?,
+            failure_summary=CASE WHEN written_at=? AND outcome IS ? THEN ? ELSE failure_summary END
           WHERE id=?
         `).run(
           JSON.stringify(captureReviewQueueForRun(run as CaptureReviewRun).summary),
           JSON.stringify(lineage.sourceTest) ?? null,
           JSON.stringify(lineage.matrixCase) ?? null,
+          Number(run.writtenAt),
+          optionalText(run.outcome, "outcome"),
+          runFailureSummary(run) ?? null,
           String(run.id),
         );
         db.exec("COMMIT");
@@ -346,8 +360,8 @@ export async function indexRun(
       INSERT INTO runs (
         id, dir, action, title, status, outcome, review_json, platform, serial, batch_id,
         queued_at, started_at, finished_at, duration_ms, written_at, frame_count,
-        artifact_count, artifact_bytes, storage_bytes, evidence_complete, source_revision_json, source_test_json, capture_summary_json, matrix_case_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        artifact_count, artifact_bytes, storage_bytes, evidence_complete, source_revision_json, source_test_json, capture_summary_json, matrix_case_json, failure_summary
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         dir=excluded.dir, action=excluded.action, title=excluded.title, status=excluded.status,
         outcome=excluded.outcome, review_json=excluded.review_json, platform=excluded.platform, serial=excluded.serial,
@@ -356,7 +370,7 @@ export async function indexRun(
         written_at=excluded.written_at, frame_count=excluded.frame_count,
         artifact_count=excluded.artifact_count, artifact_bytes=excluded.artifact_bytes,
         storage_bytes=excluded.storage_bytes, evidence_complete=excluded.evidence_complete,
-        source_revision_json=excluded.source_revision_json, source_test_json=excluded.source_test_json, capture_summary_json=excluded.capture_summary_json, matrix_case_json=excluded.matrix_case_json
+        source_revision_json=excluded.source_revision_json, source_test_json=excluded.source_test_json, capture_summary_json=excluded.capture_summary_json, matrix_case_json=excluded.matrix_case_json, failure_summary=excluded.failure_summary
     `).run(
       String(run.id),
       String(run.dir),
@@ -382,6 +396,7 @@ export async function indexRun(
       JSON.stringify(lineage.sourceTest) ?? null,
       JSON.stringify(captureReviewQueueForRun(run as CaptureReviewRun).summary),
       JSON.stringify(lineage.matrixCase) ?? null,
+      runFailureSummary(run) ?? null,
     );
     db.prepare("DELETE FROM surface_comparisons WHERE run_id=?").run(String(run.id));
     const insertSurfaceComparison = db.prepare(`

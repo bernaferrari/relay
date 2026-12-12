@@ -201,6 +201,7 @@ export type TraceStepDto = {
 };
 
 export type RunSummary = JobSummary & {
+  failureSummary?: string;
   captureSummary?: import("./capture/capture-review.js").CaptureReviewSummary;
   writtenAt: number;
   artifactCount: number;

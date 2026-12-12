@@ -257,6 +257,7 @@ test("projects run views with durable identity, human joins, phases, and filters
         status: "error",
         queuedAt: 4,
         outcome: "product-failure",
+        failureSummary: "Expected “Done”, but saw “Declined”.",
         title: "Checkout",
         platform: "android",
         review: {
@@ -272,6 +273,7 @@ test("projects run views with durable identity, human joins, phases, and filters
     maps,
   );
   assert.equal(runs[0]?.phase, "failed");
+  assert.equal(runs[0]?.failureSummary, "Expected “Done”, but saw “Declined”.");
   assert.deepEqual(runs[0]?.identity, {
     runId: "run-failed",
     appMapId: "app-one",

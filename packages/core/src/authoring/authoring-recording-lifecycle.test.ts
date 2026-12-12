@@ -829,3 +829,74 @@ test("cancellation never infers completion or executes a wait", async () => {
   );
   assert.equal(result.take!.revisions.at(-1)!.actions.length, 1);
 });
+
+test("browser typing keeps one replayable value per field and every redacted dispatch receipt", async () => {
+  let tick = 100;
+  let session = recordingSession();
+  session.target = { kind: "browser", platform: "browser", targetId: "browser-1" };
+  const dispatched: AuthoringInteraction[] = [];
+  async function record(interaction: AuthoringInteraction, field = "email") {
+    session = await recordAuthoringInteraction(
+      session,
+      interaction,
+      {
+        async observe() {
+          return String(++tick);
+        },
+        async execute(_session, value) {
+          dispatched.push(value);
+        },
+      },
+      dependencies({
+        now: () => ++tick,
+        async persistObservation(key) {
+          const frame = observation(key, tick);
+          frame.nodes = [{ identifier: field, focused: true }];
+          return { observation: frame, evidence: [evidence(frame.evidenceIds[0]!, tick)] };
+        },
+        async persistEvidence() {
+          throw new Error("No video expected");
+        },
+        async writeSession() {},
+      }),
+    );
+  }
+  await record({ kind: "tap", target: { label: "Email" } });
+  for (const text of "a@b.co") await record({ kind: "type", text });
+  await record({ kind: "steps", steps: [{ kind: "press-key", key: "tab" }] }, "code");
+  await record({ kind: "type", text: "1" }, "code");
+  await record({ kind: "type", text: "2" }, "next");
+  await record({ kind: "type", text: "3" }, "next");
+  const revision = session.take!.revisions.at(-1)!;
+  const actions = revision.actions;
+  assert.deepEqual(
+    actions.map(({ steps }) => (steps[0]?.kind === "type" ? steps[0].text : steps[0]?.kind)),
+    ["tap", "a@b.co", "press-key", "12", "3"],
+  );
+  assert.equal(actions[1]!.entranceObservationId, actions[0]!.exitObservationId);
+  assert.equal(actions[1]!.exitObservationId, actions[2]!.entranceObservationId);
+  assert.equal(revision.observations?.length, dispatched.length + 1);
+  assert.equal(dispatched.length, 11);
+  const raw = session.take!.rawEvents!;
+  assert.equal(
+    raw.filter(
+      (event) => event.kind === "interaction-outcome" && event.links.actionId === actions[1]!.id,
+    ).length,
+    6,
+  );
+  assert.ok(!JSON.stringify(raw).includes("a@b.co"));
+  const firstKey = session.take!.revisions[2]!.actions[1]!.steps[0]!;
+  assert.equal(firstKey.kind, "type");
+  assert.equal(firstKey.text, "a");
+
+  await record({ kind: "steps", steps: [{ kind: "press-key", key: "tab" }] });
+  await record({ kind: "type", text: "secret:" });
+  await record({ kind: "type", text: "inbox.code" });
+  await record({ kind: "type", text: "{" });
+  await record({ kind: "type", text: "{name}}" });
+  const values = session
+    .take!.revisions.at(-1)!
+    .actions.slice(-3)
+    .map(({ steps }) => (steps[0]?.kind === "type" ? steps[0].text : undefined));
+  assert.deepEqual(values, ["secret:", "inbox.code{", "{name}}"]);
+});

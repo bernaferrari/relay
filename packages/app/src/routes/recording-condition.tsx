@@ -99,7 +99,14 @@ export function RecordingCondition({
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!pending) onOpenChange(next);
+        if (pending) return;
+        if (next && !error) {
+          setText("");
+          setKind("wait");
+          setSeconds(60);
+          setPause(10);
+        }
+        onOpenChange(next);
       }}
     >
       <DialogTrigger

@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { accountHealthState } from "./sign-ins-health";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useRouteContext } from "@tanstack/react-router";
@@ -41,7 +42,7 @@ export function BrowserWorkspacePicker({
     enabled: !creating && Boolean(selected),
   });
   const validFixtures = (fixtures.data ?? []).filter(
-    (fixture) => !fixture.revokedAt && (!fixture.expiresAt || fixture.expiresAt > Date.now()),
+    (fixture) => accountHealthState(fixture) === "ready",
   );
   // One browser is one identity: open as its saved sign-in, else as its current session.
   const account =

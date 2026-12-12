@@ -313,7 +313,13 @@ test("retained catalog lineage backfills once and preserves pagination, pins and
 test("summary migration preserves newer indexed state while filling missing lineage", async () => {
   const root = await mkdtemp(join(tmpdir(), "relay-lineage-mutable-state-"));
   try {
-    const stale = await commit(root, run("existing", 1));
+    const stale = await commit(
+      root,
+      run("existing", 1, {
+        outcome: "product-failure",
+        error: "expect: Expected “Done”, but saw “Declined”.",
+      }),
+    );
     const missing = await commit(root, run("missing", 2));
     const cacheKey = `surface-comparison-v1-${"a".repeat(64)}`;
     const current = {
@@ -400,4 +406,51 @@ test("authenticated lineage pagination retains exact Project and owner fences", 
     listPersistedRunSummariesPageAtRoot({ ...input, ownerId: "other", cursor: first.nextCursor }),
     RunListCursorError,
   );
+});
+
+test("both run lists distinguish check failures without copying raw driver logs", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-check-summary-"));
+  try {
+    const saved = [
+      await commit(
+        root,
+        run("declined", 3, {
+          outcome: "product-failure",
+          error: "expect: Expected “Done”, but saw “Declined”.",
+        }),
+      ),
+      await commit(
+        root,
+        run("history", 2, {
+          outcome: "product-failure",
+          error:
+            "expect: Expected “Done” in the recorded section, but found it only in a different section.",
+        }),
+      ),
+      await commit(
+        root,
+        run("driver", 1, { outcome: "harness-failure", error: "private driver log" }),
+      ),
+    ];
+    const local = await catalogSummaryPage(root);
+    const auth = await listPersistedRunSummariesPageAtRoot({
+      rootDirectory: root,
+      projectId: "project-a",
+      ownerId: "owner-a",
+      loadRuns: async () => saved,
+    });
+    for (const rows of [local.summaries, auth.runs]) {
+      assert.deepEqual(
+        rows.map((row) => row.failureSummary),
+        [
+          "Expected “Done”, but saw “Declined”.",
+          "Expected “Done” in the recorded section, but found it only in a different section.",
+          undefined,
+        ],
+      );
+      assert.ok(!JSON.stringify(rows).includes("private driver log"));
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

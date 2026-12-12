@@ -84,7 +84,7 @@ export function RunsPage() {
         (!app || run.appMapId === app) &&
         (!testId || run.testId === testId) &&
         (!deferredQuery ||
-          `${run.title} ${run.testName ?? ""} ${run.appName ?? ""} ${run.targetName ?? ""} ${platformName(run.platform) ?? ""}`
+          `${run.title} ${run.testName ?? ""} ${run.appName ?? ""} ${run.targetName ?? ""} ${platformName(run.platform) ?? ""} ${run.failureSummary ?? ""}`
             .toLocaleLowerCase()
             .includes(deferredQuery)),
     );
@@ -351,10 +351,11 @@ function RunRow({
   const plan = Boolean(run.batchId);
   const title = plan ? run.title : (run.testName ?? run.title);
   const device = run.targetName ?? platformName(run.platform);
-  const screenshotReview = screenshotReviewLabel(run.captureSummary);
+  const failure = plan ? undefined : run.failureSummary;
+  const screenshotReview = failure ? undefined : screenshotReviewLabel(run.captureSummary);
   const genericBrowser = device === "Browser";
   const chromeBrowser = run.platform === "browser" && /\bchrome\b/i.test(run.targetName ?? "");
-  const className = `${libraryRowSurface} ${libraryRowContent} h-16 grid-cols-[auto_minmax(0,1fr)_auto] gap-3.5 sm:gap-5`;
+  const className = `${libraryRowSurface} ${libraryRowContent} ${failure ? "" : "h-16"} grid-cols-[auto_minmax(0,1fr)_auto] gap-3.5 sm:gap-5`;
   const state = runStateOf(run);
   const body = (
     <>
@@ -395,6 +396,11 @@ function RunRow({
                 : formatDuration(run.durationMs)}
           </span>
         </span>
+        {failure ? (
+          <span className="line-clamp-2 text-sm text-foreground wrap-anywhere" title={failure}>
+            {failure}
+          </span>
+        ) : null}
       </span>
       <span className="flex min-w-0 items-center gap-3">
         <span className="grid justify-items-end gap-2">

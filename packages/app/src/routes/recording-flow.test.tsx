@@ -543,6 +543,9 @@ describe("record, review, replay, and save", () => {
         timeoutMs: kind === "check" ? 10_000 : 60_000,
       });
       expect(document.querySelector('[role="dialog"]')).toBeNull();
+      await click(button("Wait or check"));
+      expect(document.querySelector<HTMLInputElement>("#condition-text")?.value).toBe("");
+      expect(button("Add step").disabled).toBe(true);
     },
   );
 

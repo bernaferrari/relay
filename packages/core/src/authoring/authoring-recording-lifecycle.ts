@@ -1,3 +1,4 @@
+import { isSecretReferenceText } from "../sign-in/secret-references.js";
 import { recordedStepDigest } from "../recorded/recorded-entrance-proof.js";
 import { randomUUID } from "node:crypto";
 import { AUTHORING_RAW_CAPTURE_VERSION } from "@relay/protocol";
@@ -181,6 +182,64 @@ function interactionLabel(
   )
     return interaction.label;
   return undefined;
+}
+
+/** A browser sends a separate insert for every keystroke. Keep the raw
+ * receipts and observations, but edit and replay one contiguous field value. */
+function extendBrowserTyping(
+  revision: AuthoringTakeRevision,
+  next: AuthoringAction,
+  entrance: AuthoringObservation | undefined,
+  exit: AuthoringObservation,
+): AuthoringAction | undefined {
+  const previous = revision.actions.at(-1);
+  const first = previous?.steps[0];
+  const last = next.steps[0];
+  if (
+    previous?.source !== "captured" ||
+    next.source !== "captured" ||
+    previous.steps.length !== 1 ||
+    next.steps.length !== 1 ||
+    first?.kind !== "type" ||
+    last?.kind !== "type" ||
+    first.target ||
+    last.target ||
+    first.mode === "replace" ||
+    last.mode === "replace" ||
+    first.group !== last.group ||
+    !entrance ||
+    previous.exitObservationId !== entrance.id
+  )
+    return;
+  const start = revision.observations?.find((item) => item.id === previous.entranceObservationId);
+  if (!start) return;
+  // A segmented form may move focus automatically, without a click or Tab.
+  const a = start.nodes?.find((node) => node.focused === true);
+  const b = entrance.nodes?.find((node) => node.focused === true);
+  if (
+    a?.browserScope !== b?.browserScope ||
+    a?.identifier !== b?.identifier ||
+    a?.index !== b?.index ||
+    Boolean(a) !== Boolean(b)
+  )
+    return;
+  const text = first.text + last.text;
+  // Preserve literal input and any existing variable or secret boundaries.
+  if (
+    text.includes("{{") ||
+    isSecretReferenceText(first.text) ||
+    isSecretReferenceText(last.text) ||
+    isSecretReferenceText(text)
+  )
+    return;
+  return {
+    ...previous,
+    steps: [{ ...first, text }],
+    finishedAt: next.finishedAt,
+    exitObservationId: exit.id,
+    evidenceIds: next.evidenceIds,
+    proofStatus: authoringTransitionProofStatus(start, exit),
+  };
 }
 
 /**
@@ -387,6 +446,10 @@ export async function recordAuthoringInteraction<Captured>(
       ? { browserResolution: interaction.browserResolution }
       : {}),
   };
+  const extended =
+    session.target.kind === "browser" && interaction.kind === "type"
+      ? extendBrowserTyping(revisionAtEntrance, action, entrance, captured.observation)
+      : undefined;
   const next = nextRevision(session, "recording", (revision) => {
     // The interval between completed interactions is operator/CUA idle time,
     // not application behavior. Only an explicit `{ kind: "wait", ms }`
@@ -395,7 +458,9 @@ export async function recordAuthoringInteraction<Captured>(
     return {
       ...revision,
       ...(action.entranceCaptureVersion === 1 ? { entranceCaptureVersion: 1 as const } : {}),
-      actions: [...revision.actions, action],
+      actions: extended
+        ? [...revision.actions.slice(0, -1), extended]
+        : [...revision.actions, action],
       evidence: [
         ...revision.evidence,
         ...entranceEvidence,
@@ -412,13 +477,13 @@ export async function recordAuthoringInteraction<Captured>(
         intentEventId,
         outcome: "succeeded",
         finishedAt,
-        action,
+        action: extended ?? action,
         exit: captured.observation,
       })
     : appendAuthoringRawInteraction(next.take!, {
         target: next.target,
         interaction,
-        action,
+        action: extended ?? action,
         entrance,
         exit: captured.observation,
       });

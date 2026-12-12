@@ -205,6 +205,7 @@ export function TestPage() {
   const canStart =
     (usePairs ? pairedPlatformReady && paired.workspace.rows.length > 0 : targetReady) &&
     !configuration.loading &&
+    !editorDocument.isFetching &&
     admission.status === "ready" &&
     textInputs.ready &&
     !(usePairs && Object.keys(textInputs.variables).length) &&
@@ -482,7 +483,10 @@ export function TestPage() {
         meta={
           test.data &&
           (recentRuns.isLoading || recentRuns.isError || recentRuns.data?.length || liveRunId) ? (
-            <TestLastRunLine history={recentRuns} running={Boolean(activeRun || liveRunId)} />
+            <TestLastRunLine
+              history={recentRuns}
+              running={Boolean(start.isPending || activeRun || liveRunId)}
+            />
           ) : undefined
         }
         appMapId={test.data?.appMapId}
@@ -494,6 +498,7 @@ export function TestPage() {
         liveRunId={liveRunId}
         onOpenDetails={() => setDetailsRequest((count) => count + 1)}
         startPending={start.isPending}
+        refreshingDocument={editorDocument.isFetching}
         configurationLabel={configurationLabel}
         configurationName={
           usePairs

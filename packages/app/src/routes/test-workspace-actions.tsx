@@ -24,6 +24,7 @@ export function TestWorkspaceActions({
   attachedRunId,
   liveRunId,
   startPending,
+  refreshingDocument,
   onOpenDetails,
   configurationLabel,
   configurationName,
@@ -46,6 +47,7 @@ export function TestWorkspaceActions({
   attachedRunId?: string;
   liveRunId?: string;
   startPending: boolean;
+  refreshingDocument: boolean;
   onOpenDetails?(): void;
   configurationLabel: string;
   configurationName: string;
@@ -122,7 +124,7 @@ export function TestWorkspaceActions({
                 size="sm"
                 segment={testPresent ? "start" : "standalone"}
                 onClick={onRun}
-                disabled={startPending}
+                disabled={startPending || refreshingDocument}
                 title={configurationLabel}
                 aria-description={configurationLabel}
               >

@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { accountHealthState } from "./sign-ins-health";
 import {
   Dialog,
   DialogClose,
@@ -40,7 +41,7 @@ export function useBrowserAccounts(
 /** One browser, one identity: the newest sign-in that is still valid. */
 function signedInAs(accounts: readonly ProductBrowserAuthFixture[] | undefined) {
   return [...(accounts ?? [])]
-    .filter((account) => !account.revokedAt)
+    .filter((account) => accountHealthState(account) === "ready")
     .sort((a, b) => b.createdAt - a.createdAt)[0]?.name;
 }
 

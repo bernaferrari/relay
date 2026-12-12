@@ -73,8 +73,8 @@ export function RecordTestHeader({
         <DialogContent showCloseButton={false}>
           <DialogTitle>Cancel recording?</DialogTitle>
           <DialogDescription>
-            End this recording without saving a test. Captured evidence remains available in
-            Activity. To keep the steps as a test, choose Stop and review instead.
+            Cancel ends the recording without saving a test. To keep your steps, choose Stop and
+            review.
           </DialogDescription>
           <div className="flex justify-end gap-2 pt-4">
             <DialogClose render={<Button variant="ghost">Keep recording</Button>} />

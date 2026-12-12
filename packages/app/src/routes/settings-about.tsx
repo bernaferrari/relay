@@ -119,10 +119,14 @@ export function AboutSettings() {
           </li>
         </ol>
         <div className="flex flex-wrap gap-2">
-          <Button render={<Link to="/tests/new" />}>
+          <Button nativeButton={false} render={<Link to="/tests/new" />}>
             <Plus aria-hidden="true" /> New test
           </Button>
-          <Button variant="ghost" render={<Link to="/runs" search={{ view: "needs-review" }} />}>
+          <Button
+            variant="ghost"
+            nativeButton={false}
+            render={<Link to="/runs" search={{ view: "needs-review" }} />}
+          >
             Review screenshots
           </Button>
         </div>

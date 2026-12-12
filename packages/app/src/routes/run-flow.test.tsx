@@ -1084,8 +1084,13 @@ describe("Run and report", () => {
     const fake = fakeRunService();
     const editor = fakeEditorService();
     const get = editor.get.bind(editor);
+    let release!: () => void;
+    const refreshed = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     let revision = 1;
     editor.get = async (id, app) => {
+      if (revision === 2) await refreshed;
       const document = await get(id, app);
       return document ? { ...document, revision } : undefined;
     };
@@ -1101,6 +1106,10 @@ describe("Run and report", () => {
     revision = 2;
     await act(async () => fake.complete());
     await settle();
+    expect(button("Run").disabled).toBe(true);
+    await act(async () => release());
+    await settle();
+    expect(button("Run").disabled).toBe(false);
     await click(button("Run"));
     expect(fake.startInputs).toHaveLength(2);
     expect(fake.startInputs[1]).toMatchObject({ documentRevision: 2 });

@@ -75,12 +75,12 @@ export type LiveTargetInput =
   | { kind: "history"; direction: "back" | "forward" | "reload" }
   | { kind: "tap"; target: { identifier?: string; label?: string; text?: string } }
   | { kind: "touch"; action: "down" | "move" | "up" | "cancel"; x: number; y: number }
-  | { kind: "key"; key: "enter" | "backspace" | "back" | "home" | "recents"; text?: string }
+  | { kind: "key"; key: "enter" | "backspace" | "tab" | "back" | "home" | "recents"; text?: string }
   | { kind: "scroll"; x: number; y: number; scrollX: number; scrollY: number };
 
 export type LiveTargetInteraction = Extract<
   AuthoringInteraction,
-  { kind: "tap" | "type" | "swipe" | "key" | "device" }
+  { kind: "tap" | "type" | "swipe" | "key" | "device" | "steps" }
 >;
 
 export type LiveTargetSession = {
@@ -769,14 +769,19 @@ function normalizeInteraction(
     (value.key === "back" || value.key === "home" || value.key === "recents")
   )
     return { kind: "key", key: value.key };
+  if (
+    value.kind === "key" &&
+    frame &&
+    (value.key === "tab" || value.key === "backspace" || value.key === "enter")
+  ) {
+    return {
+      kind: "steps",
+      steps: [{ kind: "press-key", key: value.key }],
+      label: `Press ${value.key[0]!.toUpperCase()}${value.key.slice(1)}`,
+    };
+  }
   if (value.kind === "key" && value.key === "enter") {
     return { kind: "device", action: "keyboard-enter" };
-  }
-  if (value.kind === "key" && (value.key === "Enter" || value.key === "Backspace")) {
-    // Enter/backspace are target mutations, not durable authoring key steps.
-    // Product recording can still represent them as a typed interaction when
-    // a caller supplies the exact intent through its own input adapter.
-    return undefined;
   }
   if (value.kind === "click") {
     return {
@@ -858,6 +863,7 @@ export function browserPreviewInput(
   if (value.kind === "key") {
     if (value.text) return { ...binding, kind: "text", text: value.text };
     if (value.key === "enter") return { ...binding, kind: "key", key: "Enter" };
+    if (value.key === "tab") return { ...binding, kind: "key", key: "Tab" };
     if (value.key === "backspace") return { ...binding, kind: "key", key: "Backspace" };
     if (value.key === "back") return { ...binding, kind: "history", direction: "back" };
   }

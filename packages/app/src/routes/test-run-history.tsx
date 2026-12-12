@@ -31,7 +31,7 @@ export function TestRunHistory({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[min(720px,85dvh)] w-[min(640px,calc(100vw-32px))] max-w-none flex-col gap-0 overflow-hidden p-0">
+      <DialogContent className="flex max-h-[min(720px,85dvh)] w-[min(640px,calc(100vw-32px))] sm:max-w-none flex-col gap-0 overflow-hidden p-0">
         <header className="space-y-1 px-6 pt-6 pb-4 pr-12">
           <DialogTitle>Run history</DialogTitle>
           <DialogDescription className="truncate">{name}</DialogDescription>
@@ -70,7 +70,7 @@ export function TestRunHistory({
                     to="/runs/$runId"
                     params={{ runId: run.id }}
                     onClick={() => onOpenChange(false)}
-                    className="group flex min-h-16 items-center gap-4 rounded-md px-2 py-3 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+                    className="group flex min-h-16 flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md px-2 py-3 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
                   >
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <OutcomeMark outcome={run.outcome ?? run.phase} />
@@ -87,6 +87,11 @@ export function TestRunHistory({
                       {formatRunDate(run.finishedAt ?? run.startedAt ?? run.queuedAt)}
                     </time>
                     <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+                    {run.failureSummary ? (
+                      <p className="basis-full text-sm text-foreground wrap-anywhere">
+                        {run.failureSummary}
+                      </p>
+                    ) : null}
                   </Link>
                 </li>
               ))}

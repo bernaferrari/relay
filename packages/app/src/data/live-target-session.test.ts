@@ -192,6 +192,9 @@ describe("live target session", () => {
       x: 20,
       y: 30,
     });
+    for (const key of ["tab", "backspace", "enter"] as const) {
+      await sessionController.input({ kind: "key", key });
+    }
     stop();
     sessionController.close();
 
@@ -209,6 +212,11 @@ describe("live target session", () => {
           },
         },
       },
+      ...["Tab", "Backspace", "Enter"].map((key) => ({
+        kind: "steps",
+        steps: [{ kind: "press-key", key: key.toLowerCase() }],
+        label: "Press " + key,
+      })),
     ]);
   });
 

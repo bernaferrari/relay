@@ -33,13 +33,15 @@ it("distinguishes saved logins without losing their identity and puts the newest
   expect(accounts.map((item) => item.fixture.id)).toEqual(["old", "firefox", "new"]);
 });
 
-it("excludes revoked and unrelated logins and keeps an unambiguous account name short", () => {
+it("excludes expired, revoked and unrelated logins and keeps an unambiguous account name short", () => {
   const revoked = account("revoked", 2);
   revoked.fixture.revokedAt = 3;
+  const expired = account("expired", 4);
+  expired.fixture.expiresAt = 0;
   const unrelated = account("other-site", 3);
   unrelated.target.startUrl = "https://other.example";
   unrelated.fixture.origins = ["https://other.example"];
   expect(
-    websiteAccounts([account("member", 1), revoked, unrelated], "https://shop.example/"),
+    websiteAccounts([account("member", 1), revoked, expired, unrelated], "https://shop.example/"),
   ).toEqual([{ name: "Member", reference: "authfx:member:1", targetId: "browser-member" }]);
 });

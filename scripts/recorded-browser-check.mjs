@@ -84,6 +84,17 @@ try {
   await page
     .locator('[data-slot="capture-live-target"][width][height][aria-disabled="false"]')
     .waitFor();
+  await page.setViewportSize({ width: 960, height: 630 });
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-slot="capture-live-target"]')?.getBoundingClientRect().width >
+      600,
+  );
+  await page.setViewportSize({ width: 1366, height: 820 });
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[aria-label="Relay navigation"]')?.getBoundingClientRect().left >= 0,
+  );
   const normalWidth = await canvas.evaluate((node) => node.getBoundingClientRect().width);
   await page.getByRole("button", { name: "Fullscreen recording" }).click();
   await page.getByRole("button", { name: "Exit fullscreen" }).waitFor();
@@ -120,6 +131,7 @@ try {
   let failedReport;
   for (const [value, verdict] of [
     ["Done", "Passed"],
+    ["Done", "Passed"],
     ["History", "Failed"],
     ["Done", "Passed"],
     ["Declined", "Failed"],
@@ -129,6 +141,15 @@ try {
     await text("Run on").waitFor();
     await click("Run");
     const report = page.getByRole("link", { name: /Open report/u }).filter({ hasText: verdict });
+    await page.waitForFunction(
+      (seen) =>
+        [...document.querySelectorAll('main a[href*="/runs/"]')].some(
+          (link) =>
+            link.textContent.includes("Open report") && !seen.includes(link.getAttribute("href")),
+        ),
+      [...reports],
+      { timeout: 100_000 },
+    );
     await report.waitFor({ timeout: 100_000 });
     const href = await report.getAttribute("href");
     assert.ok(href && !reports.has(href), "Expected a fresh run report");
@@ -138,11 +159,24 @@ try {
   }
   assert.ok(failedReport);
   await page.getByRole("button", { name: "Run history" }).click();
+  const checkFailures = async (scope) => {
+    await scope
+      .getByRole("link")
+      .filter({ hasText: /in the recorded section/u })
+      .waitFor();
+    await scope
+      .getByRole("link")
+      .filter({ hasText: /but saw “Declined”/u })
+      .waitFor();
+  };
+  await checkFailures(page.getByRole("dialog"));
   await click("View all runs");
   await page
     .getByRole("button", { name: "Remove test filter for Checkout confirmation" })
     .waitFor();
   await page.getByRole("tab", { name: "Failed", exact: true }).click();
+  await checkFailures(page.getByRole("main"));
+  console.log("History and filtered runs distinguish both failed checks");
   const search = page.getByRole("searchbox", { name: "Search runs" });
   await search.fill("absent test");
   await text("No runs match your search").waitFor();

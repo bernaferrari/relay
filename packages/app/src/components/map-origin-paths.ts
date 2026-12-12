@@ -13,29 +13,41 @@ export function useMapOriginPaths(
   showControlOrigins: boolean,
   loadAccessibilityTree?: (uri: string) => Promise<unknown>,
 ): PresentedMapPath[] {
+  const uris = useMemo(
+    () =>
+      showControlOrigins && loadAccessibilityTree
+        ? [
+            ...new Set(
+              visibleScreens.flatMap((screen) =>
+                screen.accessibilityTreeUri ? [screen.accessibilityTreeUri] : [],
+              ),
+            ),
+          ]
+        : [],
+    [visibleScreens, showControlOrigins, loadAccessibilityTree],
+  );
   const treeValues = useQueries({
-    queries: visibleScreens.map((screen) => ({
-      queryKey: ["map-accessibility", screen.accessibilityTreeUri],
-      queryFn: () => loadAccessibilityTree!(screen.accessibilityTreeUri!),
-      enabled: Boolean(showControlOrigins && screen.accessibilityTreeUri && loadAccessibilityTree),
+    queries: uris.map((uri) => ({
+      queryKey: ["map-accessibility", uri],
+      queryFn: () => loadAccessibilityTree!(uri),
       staleTime: Infinity,
       retry: false,
     })),
     combine: (results) => results.map((result) => result.data),
   });
-  const controlsByScreen = useMemo(
-    () =>
-      new Map(
-        visibleScreens.map((screen, index) => {
-          const dimensions = imageDimensions.get(screen.id);
-          return [
-            screen.id,
-            dimensions ? accessibilityControls(treeValues[index], dimensions) : [],
-          ] as const;
-        }),
-      ),
-    [visibleScreens, treeValues, imageDimensions],
-  );
+  const controlsByScreen = useMemo(() => {
+    const trees = new Map(uris.map((uri, index) => [uri, treeValues[index]]));
+    return new Map(
+      visibleScreens.map((screen) => {
+        const dimensions = imageDimensions.get(screen.id);
+        const tree = screen.accessibilityTreeUri && trees.get(screen.accessibilityTreeUri);
+        return [
+          screen.id,
+          dimensions && tree ? accessibilityControls(tree, dimensions) : [],
+        ] as const;
+      }),
+    );
+  }, [visibleScreens, uris, treeValues, imageDimensions]);
   const originPaths = visiblePaths.map((path) => {
     if (!showControlOrigins || path.sourceAnchor || !path.sourceTarget) return path;
     const target = path.sourceTarget;

@@ -16,15 +16,35 @@ const recoverText = (inputs: LiveTargetInput[]) =>
     )
     .join("");
 
+/** Batch only characters already waiting for acknowledgement. Never cross
+ * a focus/navigation key, a paste, or a recipe variable or secret delimiter. */
+function takeInput(inputs: LiveTargetInput[], browser: boolean): LiveTargetInput {
+  const first = inputs.shift()!;
+  if (!browser || first.kind !== "key" || !("text" in first) || first.text?.length !== 1)
+    return first;
+  let text = first.text;
+  while (inputs.length) {
+    const next = inputs[0]!;
+    if (next.kind !== "key" || !("text" in next) || next.text?.length !== 1) break;
+    const combined = text + next.text;
+    if (combined.includes("{{") || combined.startsWith("secret:")) break;
+    text = combined;
+    inputs.shift();
+  }
+  return { ...first, text };
+}
+
 /** Buffer intended keys, never retry an uncertain mutation, and never carry
  * pending text into a different preview session. Clicks remain fenced by busy. */
 export function useLiveKeyboardQueue({
   enabled,
+  browser,
   busy,
   scope,
   send,
 }: {
   enabled: boolean;
+  browser: boolean;
   busy: boolean;
   scope: string;
   send(input: LiveTargetInput): Promise<boolean>;
@@ -54,7 +74,7 @@ export function useLiveKeyboardQueue({
         latest.current.enabled &&
         !latest.current.busy
       ) {
-        const input = current.inputs.shift()!;
+        const input = takeInput(current.inputs, browser);
         let delivered = false;
         try {
           delivered = await latest.current.send(input);

@@ -119,6 +119,7 @@ describe("LiveTargetCanvas", () => {
       finish(true);
     });
     expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual({ kind: "key", key: "enter", text: "bc" });
     await act(async () => {
       finish(false);
     });
@@ -160,6 +161,39 @@ describe("LiveTargetCanvas", () => {
       scrollX: -30,
       scrollY: 0,
     });
+  });
+
+  it("batches queued browser typing without crossing keys or forming recipe references", async () => {
+    const sent: LiveTargetInput[] = [];
+    const host = mountCanvas([
+      {
+        title: "Browser",
+        detail: "",
+        targetPlatform: "browser",
+        send: async (input) => {
+          sent.push(input);
+          return true;
+        },
+      },
+    ]);
+    const canvas = host.querySelector("canvas")!;
+    await act(async () => {
+      for (const key of [
+        "a",
+        ...Array.from("bc"),
+        "Enter",
+        ...Array.from("{{name}}"),
+        "Backspace",
+        ...Array.from("secret:inbox.code"),
+      ]) {
+        canvas.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+      }
+    });
+    expect(
+      sent.map((input) =>
+        input.kind === "key" ? ("text" in input ? input.text : input.key) : input.kind,
+      ),
+    ).toEqual(["a", "bc", "enter", "{", "{name}}", "backspace", "secret", ":inbox.code"]);
   });
 
   it("never sends buffered text to a replacement preview session", async () => {

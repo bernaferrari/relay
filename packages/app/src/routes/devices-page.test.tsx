@@ -86,6 +86,7 @@ async function render(
   path: string,
   options: {
     listDevices?: DeviceProductService["list"];
+    listAuthenticationFixtures?: BrowserSpacesProductService["listAuthenticationFixtures"];
     listSpaces?: BrowserSpacesProductService["listSpaces"];
   } = {},
 ) {
@@ -109,6 +110,7 @@ async function render(
     },
   };
   const browserSpacesService = {
+    listAuthenticationFixtures: options.listAuthenticationFixtures ?? (async () => []),
     listSpaces: options.listSpaces ?? (async () => spaces),
   } as BrowserSpacesProductService;
   const host = document.createElement("div");
@@ -296,6 +298,39 @@ describe("Devices catalog", () => {
     expect(
       document.querySelector('a[data-slot="device-row"][href*="historical-first"]'),
     ).not.toBeNull();
+  });
+
+  it("shows the latest valid sign-in when newer credentials have expired", async () => {
+    await render("/devices", {
+      listAuthenticationFixtures: async (targetId) => {
+        const expired = {
+          id: "expired",
+          targetId,
+          reference: "authfx:expired:1",
+          revision: 1,
+          name: "Expired login",
+          createdAt: 2,
+          cookieCount: 1,
+          origins: [],
+          expiresAt: 1,
+        };
+        return targetId === "grok-daily"
+          ? [
+              expired,
+              {
+                ...expired,
+                id: "valid",
+                reference: "authfx:valid:1",
+                name: "Valid login",
+                createdAt: 1,
+                expiresAt: Date.now() + 60000,
+              },
+            ]
+          : [expired];
+      },
+    });
+    expect(document.body.textContent).toContain("Valid login");
+    expect(document.body.textContent).not.toContain("Expired login");
   });
 
   it("prioritizes named websites and discloses local browsers without removing any selection", async () => {

@@ -72,6 +72,7 @@ export type JobSummaryDto = {
 };
 
 export type RunSummaryDto = JobSummaryDto & {
+  failureSummary?: string;
   captureSummary?: import("../capture/capture-review.js").CaptureReviewSummary;
   writtenAt: number;
   artifactCount: number;
