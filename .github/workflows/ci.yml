@@ -83,6 +83,27 @@ jobs:
       - name: Run architecture contract tests
         run: pnpm run test:architecture
 
+      # The fixture renderer runs from source. Surface layout regressions and
+      # capture Linux screenshots before the longer package and coverage jobs.
+      - name: Check Product visual baselines and accessibility
+        id: product-visual
+        run: pnpm run test:visual
+
+      - name: Capture hosted Product visual baselines after a mismatch
+        if: failure() && steps.product-visual.outcome == 'failure'
+        run: node scripts/product-visual-regression.mjs --update
+
+      - name: Preserve failed Product visual captures
+        if: failure() && steps.product-visual.outcome == 'failure'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: product-visual-failure
+          path: |
+            .relay/visual-regression/*.png
+            packages/app/visual-fixtures/*.png
+            packages/app/visual-fixtures/linux/*.png
+          if-no-files-found: ignore
+
       - name: Typecheck packages
         run: pnpm typecheck
 
@@ -115,25 +136,6 @@ jobs:
 
       - name: Build desktop
         run: pnpm --filter @relay/desktop build
-
-      - name: Check Product visual baselines and accessibility
-        id: product-visual
-        run: pnpm run test:visual
-
-      - name: Capture hosted Product visual baselines after a mismatch
-        if: failure() && steps.product-visual.outcome == 'failure'
-        run: node scripts/product-visual-regression.mjs --update
-
-      - name: Preserve failed Product visual captures
-        if: failure() && steps.product-visual.outcome == 'failure'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: product-visual-failure
-          path: |
-            .relay/visual-regression/*.png
-            packages/app/visual-fixtures/*.png
-            packages/app/visual-fixtures/linux/*.png
-          if-no-files-found: ignore
 
       - name: Run Product browser acceptance
         run: pnpm run test:browser
