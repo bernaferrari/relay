@@ -172,6 +172,9 @@ function evidenceItems(
       const media = frameImageMedia(frame);
       return {
         id: text(frame.path) ?? `screenshot-${index}`,
+        ...(typeof frame.imageSha256 === "string" && /^[a-f0-9]{64}$/u.test(frame.imageSha256)
+          ? { imageSha256: frame.imageSha256 }
+          : {}),
         ...(/^failed:primary:/u.test(text(frame.caption) ?? "")
           ? { tone: "critical" as const }
           : {}),

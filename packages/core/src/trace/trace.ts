@@ -21,6 +21,7 @@ export type StepTone = "dim" | "acc" | "heal" | "pass" | "fail";
 export type StepKind = "Replay" | "Agent" | "Healed" | "Capture" | "Setup" | "Verify";
 
 export type TraceFrameRef = {
+  imageSha256?: string;
   /** relative path under the run dir, e.g. frames/001.png */
   path: string;
   /** caption under the phone */

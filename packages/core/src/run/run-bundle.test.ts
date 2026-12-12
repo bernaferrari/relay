@@ -44,6 +44,10 @@ async function fixture(root: string): Promise<{ runDir: string; files: string[] 
   const runDir = join(root, "run");
   const job = completedJob(runDir);
   await writeFramePng(job, Buffer.from("png evidence").toString("base64"), "screen");
+  assert.equal(
+    job.frames[0]?.imageSha256,
+    createHash("sha256").update("png evidence").digest("hex"),
+  );
   await mkdir(join(runDir, "video"), { recursive: true });
   await writeFile(join(runDir, "video", "run.mp4"), Buffer.from("video evidence"));
   await persistRun(job);

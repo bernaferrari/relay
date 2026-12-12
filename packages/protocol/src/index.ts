@@ -168,6 +168,7 @@ export type CampaignCheckSummary = {
 };
 
 export type TraceFrameDto = {
+  imageSha256?: string;
   path: string;
   caption: string;
   capturedAt: number;

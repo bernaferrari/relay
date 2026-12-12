@@ -16,6 +16,7 @@ export type ReportEvidenceSection = {
 };
 
 export type ReportEvidenceItem = {
+  imageSha256?: string;
   phase?: "before" | "after";
   id: string;
   title: string;

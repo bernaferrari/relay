@@ -1,5 +1,5 @@
 import { destIdentityReviewItems } from "@relay/protocol";
-import type { ProductRunReportOverview } from "../data/run-product-service";
+import type { ProductRunReportOverview, ReportEvidenceItem } from "../data/run-product-service";
 
 /** Keep destination evidence separate from incidental frames after the checkpoint. */
 export function selectRunCaptureFrames(
@@ -18,18 +18,19 @@ export function selectRunCaptureFrames(
     reviewItems.length &&
     reviewItems.every((item) => item.status === "missing")
   ) {
+    const listedFrames = groupDiagnosticFrames(allFrames);
     return {
       reviewItems,
       destFrames: [],
-      listedFrames: allFrames,
+      listedFrames,
       reviewMode: false,
       selectedCapture: Math.min(
         requestedCapture ??
           Math.max(
             0,
-            allFrames.findIndex((item) => item.tone === "critical"),
+            listedFrames.findIndex((item) => item.tone === "critical"),
           ),
-        allFrames.length - 1,
+        listedFrames.length - 1,
       ),
       selectedReview: undefined,
     };
@@ -63,4 +64,26 @@ export function selectRunCaptureFrames(
   );
   const selectedReview = reviewItems[selectedCapture];
   return { reviewItems, destFrames, listedFrames, reviewMode, selectedCapture, selectedReview };
+}
+
+// Group consecutive identical diagnostic images only. Keep authored review
+// items, original trace paths, and a return to the same screen later in a run.
+function groupDiagnosticFrames(frames: readonly ReportEvidenceItem[]) {
+  const result: ReportEvidenceItem[] = [];
+  for (let index = 0; index < frames.length; index++) {
+    let primary = frames[index]!;
+    if (!primary.imageSha256 || frames[index + 1]?.imageSha256 !== primary.imageSha256) {
+      result.push(primary);
+      continue;
+    }
+    const titles = new Set([primary.title]);
+    const digest = primary.imageSha256;
+    while (frames[index + 1]?.imageSha256 === digest) {
+      const next = frames[++index]!;
+      if (next.tone === "critical") primary = next;
+      titles.add(next.title);
+    }
+    result.push({ ...primary, title: [...titles].join(" · ") });
+  }
+  return result;
 }

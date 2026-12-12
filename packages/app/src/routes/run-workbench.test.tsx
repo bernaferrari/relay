@@ -4,6 +4,7 @@ import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProductRunReportOverview } from "../data/run-product-service";
+import { selectRunCaptureFrames } from "./run-capture-selection";
 import { RunWorkbench } from "./run-workbench";
 
 vi.mock("../components/report-image", () => ({
@@ -182,30 +183,52 @@ function render(
 }
 
 describe("RunWorkbench", () => {
-  it("shows failure evidence instead of counting missing screenshots as reviewed", () => {
-    const host = render(
-      2,
-      {
-        ...report,
-        captureReview: {
-          items: ["cart", "confirmation"].map((captureId) => ({
-            captureId,
-            caption: captureId,
-            status: "missing" as const,
-            lookFor: "Order complete",
-          })),
-          summary: {
-            captured: 0,
-            missing: 2,
-            pending: 0,
-            accepted: 0,
-            issue: 0,
-            needMoreEvidence: 0,
-          },
-        },
+  const missingReport: ProductRunReportOverview = {
+    ...report,
+    captureReview: {
+      items: ["cart", "confirmation"].map((captureId) => ({
+        captureId,
+        caption: captureId,
+        status: "missing" as const,
+        lookFor: "Order complete",
+      })),
+      summary: {
+        captured: 0,
+        missing: 2,
+        pending: 0,
+        accepted: 0,
+        issue: 0,
+        needMoreEvidence: 0,
       },
-      vi.fn(),
-    );
+    },
+  };
+  it("groups only adjacent identical diagnostic frames and keeps the failed step", () => {
+    const section = report.evidence[0]!;
+    const source = {
+      ...missingReport,
+      evidence: [
+        {
+          ...section,
+          items: section.items.map((item, index) => ({
+            ...item,
+            imageSha256: (index === 2 ? "b" : "a").repeat(64),
+            ...(index === 1 ? { tone: "critical" as const } : {}),
+          })),
+        },
+      ],
+    };
+    const { listedFrames, selectedCapture } = selectRunCaptureFrames(source);
+    expect(listedFrames.map((item) => item.id)).toEqual([
+      "checkout",
+      "missing",
+      "confirmation-error",
+    ]);
+    expect(listedFrames[selectedCapture]?.title).toBe("Cart ready · Checkout submitted");
+    expect(source.evidence[0]!.items).toHaveLength(4);
+    expect(selectRunCaptureFrames(source, 2).selectedCapture).toBe(2);
+  });
+  it("shows failure evidence instead of counting missing screenshots as reviewed", () => {
+    const host = render(2, missingReport, vi.fn());
     expect(host.textContent).not.toContain("All reviewed");
     expect(host.textContent).toContain("No planned screenshots were captured");
     const jump = [...host.querySelectorAll("button")].find(

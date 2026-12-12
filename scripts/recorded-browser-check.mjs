@@ -135,9 +135,8 @@ try {
   const failure = page.getByRole("button", { name: /At failure/u });
   await failure.waitFor();
   assert.equal(await failure.getAttribute("aria-pressed"), "true");
-  await page.getByRole("button", { name: "Previous screenshot" }).click();
-  await click("Show failure screenshot");
-  await page.locator('button[aria-pressed="true"]').filter({ hasText: "At failure" }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Previous screenshot" }).isDisabled(), true);
+  await text("Screenshot 1 of 1").waitFor();
   await text("At failure").waitFor();
   assert.doesNotMatch(await page.locator("body").innerText(), /failed:primary:/u);
   console.log("Screenshots show the failure image without internal labels");

@@ -298,6 +298,7 @@ export async function writeFramePng(
     caption,
     capturedAt: options.capturedAt ?? now(),
     bytes: buf.byteLength,
+    imageSha256: createHash("sha256").update(buf).digest("hex"),
     base64,
     mime: "image/png",
     ...(options.stepId ? { stepId: options.stepId } : {}),
