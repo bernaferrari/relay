@@ -293,7 +293,7 @@ export function LiveTargetCanvas({
         fullscreen.expanded
           ? "fixed inset-0 m-0 grid h-dvh w-screen max-h-none max-w-none grid-rows-[minmax(0,1fr)_auto_auto] overflow-hidden border-0 bg-background p-4 text-foreground backdrop:bg-background/80"
           : directBrowser && recording && streaming && !rail
-            ? "relative m-0 grid h-full min-h-0 w-full content-center grid-rows-[minmax(0,auto)_auto_auto] border-0 bg-transparent p-0 text-foreground"
+            ? "relative m-0 grid h-full min-h-0 w-full content-start grid-rows-[minmax(0,auto)_auto_auto] border-0 bg-transparent p-0 text-foreground"
             : rail
               ? "relative m-0 flex h-full min-h-0 w-full flex-col border-0 bg-transparent p-0 text-foreground"
               : "relative m-0 grid h-full min-h-0 w-full grid-rows-[minmax(0,1fr)_auto_auto] border-0 bg-transparent p-0 text-foreground"
@@ -305,7 +305,7 @@ export function LiveTargetCanvas({
             ? expandedBrowser || browserFit === "contain"
               ? "relative flex min-h-0 items-center justify-center overflow-hidden bg-muted/40 p-3"
               : recording
-                ? "relative flex min-h-0 items-start justify-center overflow-auto rounded-t-lg bg-muted/40 p-3"
+                ? "relative flex min-h-0 items-start justify-center overflow-hidden rounded-t-lg bg-muted/40 p-px"
                 : "relative flex min-h-0 items-start justify-center overflow-auto bg-muted/40 p-4"
             : rail && !fullscreen.expanded
               ? "relative flex min-h-80 flex-1 items-center justify-center overflow-hidden bg-muted/40"

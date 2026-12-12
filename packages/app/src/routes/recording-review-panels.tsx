@@ -92,7 +92,7 @@ export function RecordingEvidencePanel({
   }, []);
   return (
     <section
-      className={`@container grid h-full min-h-0 min-w-0 ${fullPage ? "grid-rows-[auto_minmax(0,1fr)]" : "grid-rows-[minmax(0,1fr)]"} relative self-start p-3 text-card-foreground`}
+      className={`@container grid h-full min-h-0 min-w-0 ${fullPage ? "grid-rows-[auto_minmax(0,1fr)]" : "grid-rows-[minmax(0,1fr)]"} relative self-start p-1 text-card-foreground`}
       aria-labelledby="recording-evidence-title"
     >
       {/* The selected row already names the step; the stage only says which moment it shows. */}
@@ -140,7 +140,7 @@ export function RecordingEvidencePanel({
       ) : null}
       <div
         ref={stage}
-        className="flex min-h-0 flex-col items-center justify-center gap-3 overflow-hidden p-2"
+        className={`flex min-h-0 flex-col items-center gap-3 overflow-hidden p-1 ${previewUrl && imageSize.width > imageSize.height ? "justify-start" : "justify-center"}`}
         style={
           {
             "--capture-height": `${Math.max(0, captureHeight - (hasScreens ? 56 : 0))}px`,
@@ -187,7 +187,7 @@ export function RecordingEvidencePanel({
               <span
                 data-slot="recorded-tap"
                 aria-hidden="true"
-                className="pointer-events-none absolute left-(--tap-x) top-(--tap-y) flex size-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-brand bg-brand/25 shadow-md ring-2 ring-white/90"
+                className={`pointer-events-none absolute left-(--tap-x) top-(--tap-y) flex ${Math.min(tapPoint.xRatio, tapPoint.yRatio, 1 - tapPoint.xRatio, 1 - tapPoint.yRatio) < 0.05 ? "size-5" : "size-9"} -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-brand bg-brand/25 shadow-md ring-2 ring-white/90`}
                 style={
                   {
                     "--tap-x": `${tapPoint.xRatio * 100}%`,

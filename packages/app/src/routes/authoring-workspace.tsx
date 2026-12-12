@@ -40,7 +40,7 @@ export function AuthoringWorkspace({
   return (
     <div className="@container flex h-full min-h-0 min-w-0 flex-1 flex-col">
       <div
-        className={`grid h-full min-h-0 min-w-0 flex-1 ${setupFirst ? "grid-cols-[minmax(260px,22rem)_minmax(0,1fr)]" : "grid-cols-[clamp(16rem,30%,22rem)_minmax(0,1fr)]"} gap-3 p-3 @max-[760px]:grid-cols-[minmax(240px,16rem)_minmax(0,1fr)] @max-[520px]:grid-cols-1 @max-[520px]:shrink-0 ${setupFirst ? "@max-[520px]:h-auto @max-[520px]:flex-none @max-[520px]:grid-rows-[auto_auto]" : "@max-[520px]:min-h-115 @max-[520px]:grid-rows-[minmax(260px,1fr)_minmax(160px,.6fr)]"}`}
+        className={`grid h-full min-h-0 min-w-0 flex-1 ${setupFirst ? "grid-cols-[minmax(260px,22rem)_minmax(0,1fr)]" : "grid-cols-[clamp(16rem,30%,22rem)_minmax(0,1fr)] pt-0"} gap-3 p-3 @max-[760px]:grid-cols-[minmax(240px,16rem)_minmax(0,1fr)] @max-[520px]:grid-cols-1 @max-[520px]:shrink-0 ${setupFirst ? "@max-[520px]:h-auto @max-[520px]:flex-none @max-[520px]:grid-rows-[auto_auto]" : "@max-[520px]:min-h-115 @max-[520px]:grid-rows-[minmax(260px,1fr)_minmax(160px,.6fr)]"}`}
       >
         {controls}
         {preview}

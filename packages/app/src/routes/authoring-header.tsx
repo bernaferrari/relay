@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 /** The same navigation and action hierarchy follows a test through authoring. */
 export function AuthoringHeader({
   title,
+  titleAccessory,
   phase,
   back,
   description,
@@ -12,6 +13,7 @@ export function AuthoringHeader({
   children,
 }: {
   title: ReactNode;
+  titleAccessory?: ReactNode;
   /** Replaces the visible title (an editable name, say); `title` stays as the page heading. */
   heading?: ReactNode;
   phase?: "setup" | "record" | "review";
@@ -38,6 +40,7 @@ export function AuthoringHeader({
               {title}
             </h1>
             {heading}
+            {titleAccessory}
             {phase ? (
               <ol className="sr-only" aria-label="Recording progress">
                 {(

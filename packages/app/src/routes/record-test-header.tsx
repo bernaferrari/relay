@@ -23,7 +23,7 @@ function RecordingIndicator() {
   const elapsed = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
   return (
     <span
-      className="inline-flex items-center gap-2 rounded-full bg-destructive/10 px-3 py-1 text-xs font-medium text-destructive"
+      className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-destructive/10 px-2 py-1 text-xs font-medium text-destructive"
       role="status"
       aria-label={`Recording, ${elapsed} elapsed`}
     >
@@ -31,7 +31,7 @@ function RecordingIndicator() {
         <span className="absolute inset-0 animate-ping rounded-full bg-destructive opacity-60 motion-reduce:animate-none" />
         <span className="relative size-2 rounded-full bg-destructive" />
       </span>
-      Recording
+      <span className="hidden sm:inline">Recording</span>
       <span className="tabular-nums" aria-hidden="true">
         {elapsed}
       </span>
@@ -91,7 +91,7 @@ export function RecordTestHeader({
         </DialogContent>
         <AuthoringHeader
           title={interrupted ? "Recording interrupted" : "Record test"}
-          center={!interrupted && !failed ? <RecordingIndicator /> : undefined}
+          titleAccessory={!interrupted && !failed ? <RecordingIndicator /> : undefined}
           back={
             interrupted ? (
               <Button
