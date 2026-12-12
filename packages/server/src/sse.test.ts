@@ -266,3 +266,23 @@ test("SSE disconnect cleanup removes request, response, and drain listeners", ()
     hub.close();
   }
 });
+
+test("reconnect drains a history larger than the live queue before new events", () => {
+  const hub = createSseHub({});
+  try {
+    const cursor = publish({ type: "error", at: 1, message: "start" }).sequence;
+    for (let i = 0; i < 100; i++) publish({ type: "error", at: i + 2, message: `history-${i}` });
+    const client = fakeResponse(false);
+    hub.attach(fakeRequest({ "last-event-id": String(cursor) }), client.res);
+    assert.equal(hub.count(), 1);
+    publish({ type: "error", at: 200, message: "new event" });
+    for (let i = 0; i <= 100; i++) client.res.emit("drain");
+    assert.equal(client.chunks.length, 102);
+    assert.match(client.chunks[1]!, /history-0/);
+    assert.match(client.chunks.at(-2)!, /history-99/);
+    assert.match(client.chunks.at(-1)!, /new event/);
+    assert.equal(client.res.destroyed, false);
+  } finally {
+    hub.close();
+  }
+});

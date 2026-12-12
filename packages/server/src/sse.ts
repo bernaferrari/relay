@@ -20,6 +20,7 @@ type Client = {
   heartbeat: NodeJS.Timeout;
   visible: (event: DeviceEvent) => boolean;
   paused: boolean;
+  replay: DeviceEvent[];
   pending: DeviceEvent[];
   closed: boolean;
   cleanup: () => void;
@@ -56,6 +57,7 @@ export function createSseHub(
     client.req.off("error", client.cleanup);
     client.res.off("close", client.cleanup);
     if (client.onDrain) client.res.off("drain", client.onDrain);
+    client.replay.length = 0;
     client.pending.length = 0;
     clients.delete(client);
   };
@@ -100,9 +102,7 @@ export function createSseHub(
         client.onDrain = undefined;
         if (client.closed) return;
         client.paused = false;
-        while (!client.paused && !client.closed && !client.res.destroyed && client.pending.length) {
-          write(client, client.pending.shift()!);
-        }
+        flush(client);
       };
       client.onDrain = onDrain;
       client.res.once("drain", onDrain);
@@ -110,6 +110,15 @@ export function createSseHub(
       drop(client);
     }
   };
+  // History is already bounded by eventsAfter. Feed it at the socket’s pace
+  // before new events, so a large reconnect never exhausts the live queue.
+  function flush(client: Client) {
+    while (!client.paused && !client.closed) {
+      const event = client.replay.shift() ?? client.pending.shift();
+      if (!event) return;
+      write(client, event);
+    }
+  }
   const unsubscribe = subscribe((event) => {
     for (const client of clients) {
       if (client.closed || !client.visible(event)) continue;
@@ -153,6 +162,7 @@ export function createSseHub(
         res,
         visible,
         paused: false,
+        replay: replay.events.filter(visible),
         pending: [],
         closed: false,
         cleanup: () => undefined,
@@ -172,12 +182,8 @@ export function createSseHub(
       req.on("error", client.cleanup);
       res.on("close", client.cleanup);
 
-      for (const event of replay.events) {
-        if (!client.closed && visible(event)) write(client, event);
-      }
-      if (!client.closed && replay.gap) {
-        write(
-          client,
+      if (replay.gap) {
+        client.replay.push(
           envelopeEvent({
             type: "stream.gap",
             at: now(),
@@ -188,6 +194,7 @@ export function createSseHub(
           }),
         );
       }
+      flush(client);
     },
     count: () => clients.size,
     close() {
