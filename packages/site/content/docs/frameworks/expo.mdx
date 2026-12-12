@@ -23,11 +23,7 @@ Relay pilots the device, not the JavaScript bundle. It does not know or care whe
 
 ## Verify control before anything else
 
-Start Relay and open the local workspace:
-
-```bash
-npx -y @relay/cli
-```
+Follow [installation](/docs/getting-started/installation) to open the workspace, then run `pnpm dev:web` from the Relay folder on subsequent visits.
 
 Open **Devices** and select the exact device. Confirm three things in the preview: the app is the one you intend to test, the screen responds, and control is enabled — **View only** means pixels are available but input has not been established. Use **Open app → Choose installed app** to bring your app forward by name. Keep a physical device unlocked, awake, and reserved for the session.
 
@@ -44,11 +40,11 @@ Prefer identified controls over coordinate taps when inspection offers them; coo
 
 ## Run it again
 
-In the workspace, open the Test and press **Run**. From the shell:
+In the workspace, open the Test and press **Run**. From a second terminal in the Relay folder, use the saved app and test names.
 
 ```bash
-npx -y @relay/cli tests "My app"
-npx -y @relay/cli run "Checkout" --app "My app" --device android
+pnpm relay tests "My app"
+pnpm relay run "Checkout" --app "My app" --device android
 ```
 
 `relay devices` lists the exact targets `--device` accepts. `relay guide record` prints the bundled recording guide without needing the server at all.
@@ -57,15 +53,11 @@ Readiness is explicit: `relay tests` labels each Test **ready**, **ready (plain 
 
 ## Connect your coding agent
 
-```bash
-claude mcp add relay -- npx -y @relay/mcp
-```
-
 The default `qa` profile runs Tests and reads verdicts. Recording through an agent requires the `device` profile — see [MCP setup](/docs/agents/mcp) for the exact configuration.
 
-## CI, honestly
+## Mobile CI
 
-Mobile CI is possible but you own the device layer. The [Relay GitHub Action](https://github.com/bernaferrari/relay) accepts a `device` input, and its own documentation is direct: iOS tests need a macOS runner with a simulator Relay can control, Android tests need an emulator or attached device already configured, and mobile device setup is deliberately outside the action.
+Prepare your own device for mobile CI. The packaged GitHub Action requires a published `@relay/cli` release. Until then, use the source commands above on a configured runner. The [Relay GitHub Action](https://github.com/bernaferrari/relay) accepts a `device` input, and its own documentation is direct: iOS tests need a macOS runner with a simulator Relay can control, Android tests need an emulator or attached device already configured, and mobile device setup is deliberately outside the action.
 
 In practice that means a `macos` runner (hosted or self-hosted) for iOS, or a runner with Android emulator acceleration for Android, plus your own steps that build and install the app before Relay runs — xcodebuild, Gradle, or an EAS build artifact. As with web tests, steps that were never recorded execute from their plain-English descriptions in CI and need a model key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, or `OPENROUTER_API_KEY`).
 

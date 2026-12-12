@@ -50,7 +50,9 @@ function documentedPnpmScripts(markdown) {
   const scripts = new Set();
   for (const block of bashBlocks(markdown)) {
     for (const line of block.split("\n")) {
-      const command = line.trim().match(/^pnpm\s+(?!run\s+|--filter\s+|exec\s+)([^\s\\]+)/)?.[1];
+      const command = line
+        .trim()
+        .match(/^pnpm\s+(?!install(?:\s|$)|run\s+|--filter\s+|exec\s+)([^\s\\]+)/)?.[1];
       if (command) scripts.add(command);
       const runCommand = line.trim().match(/^pnpm\s+run\s+([^\s\\]+)/)?.[1];
       if (runCommand) scripts.add(runCommand);
@@ -74,6 +76,20 @@ for (const path of publicContractCandidates) {
 }
 const packageJson = JSON.parse(packageSource);
 const violations = [];
+
+// The CLI prints help on its own. The first copyable example in each
+// visual onboarding guide must actually launch the app.
+for (const path of [
+  "README.md",
+  "packages/site/content/docs/getting-started/installation.mdx",
+  "packages/site/content/docs/getting-started/first-test.mdx",
+]) {
+  const guide = await readFile(resolve(repositoryRoot, path), "utf8");
+  const setup = bashBlocks(guide)[0];
+  if (!setup || !/^pnpm (?:run )?dev:(?:web|desktop)\s*$/mu.test(setup)) {
+    violations.push(`${path} must open the workspace in its first setup example.`);
+  }
+}
 
 const checkedMarkdownPaths = [...checkoutPaths].filter(
   (path) =>

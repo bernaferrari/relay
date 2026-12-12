@@ -43,43 +43,28 @@ Test fails and shows the screen. Fix the stylesheet, and the **same Test** prove
 
 ## Quick start
 
-### Easy path: npx + MCP
+### Open the workspace
 
-You need **Node.js 24+** and Chrome, Chromium, or Edge for browser verification. No clone, no
-Relay account, and no metered cloud devices.
-
-```bash
-npx -y @relay/cli
-```
-
-Once the local workspace is running, connect Claude Code with one line:
-
-```bash
-claude mcp add relay -- npx -y @relay/mcp
-```
-
-Cursor and Codex can launch the same `npx -y @relay/mcp` command through their MCP settings.
-Choose **New test**, enter your website's address, and write or record one flow. The
-[first-test guide](https://relay-lime-pi.vercel.app/docs/getting-started/first-test) walks through
-it. Recorded steps do not need a model key; plain-English drafting and model-assisted actions do.
-
-### Build from source (contributors and advanced setups)
-
-You need **Node.js 24+**, **pnpm**, the **Vite+ CLI** (`vp`), Git, and Chrome, Chromium, or Edge.
+Install **Git**, **Node.js 24+**, **pnpm 12** and a browser such as Chrome, Chromium or Edge. Run these commands once to build the device runtime and open the web app.
 
 ```bash
 git clone https://github.com/bernaferrari/relay.git
 cd relay
-pnpm run agent-device:install   # initialize the pinned device-runtime submodule and apply Relay's patch
-pnpm run agent-device:build     # compile it (typecheck and tests consume its dist)
-vp install
-pnpm doctor -- --web
-pnpm ensure:serve
-pnpm dev:web       # or pnpm dev:desktop for the desktop app
+pnpm run agent-device:install
+pnpm run agent-device:build
+pnpm install --frozen-lockfile
+pnpm dev:web
 ```
 
-The source checkout is the contributor path: use it to develop Relay itself, inspect internals, or
-pin a specific revision.
+Open the local URL printed by the web launcher. Leave that terminal running. Next time, run only `pnpm dev:web` from the Relay folder.
+
+Choose **Tests → New test → Website → Record actions**, enter a URL and click **Start recording**.
+Follow [Your first test](./packages/site/content/docs/getting-started/first-test.mdx) to add a check, save and replay.
+Recorded steps need no model key. Running plain-English instructions requires a configured model.
+
+**Save test** stores a recording in your local workspace. To version a test in Git, [write or export a YAML file](./packages/site/content/docs/agents/test-files.mdx). Recorded step references require the original workspace. To share a portable test, use a website URL and plain instructions.
+
+Use `pnpm dev:desktop` for the desktop app. In another terminal, run `pnpm relay --help` for CLI commands or [connect your coding agent](#for-coding-agents).
 
 ## How it works
 
@@ -130,17 +115,15 @@ Claude Code, Cursor, and Codex can drive the same Apps, Tests, and Runs through 
 An agent can rerun a flow, read the verdict, fix the cause, and run it again. Then you review the
 exact Run it made.
 
-**CLI:** use the package directly, with no source checkout:
+Run CLI commands from the Relay folder in a second terminal. Substitute your saved test name and run ID.
 
 ```bash
-npx -y @relay/cli run "Checkout" --device browser        # rerun a saved Test
-npx -y @relay/cli inspect <run-id>                      # expected vs saw, step by step
-npx -y @relay/cli ci shop --output result.json --junit junit.xml
-npx -y @relay/cli guide                                  # bundled guides, no server needed
+pnpm relay run "Checkout" --device browser        # rerun a saved Test
+pnpm relay inspect "YOUR_RUN_ID"                 # expected vs saw, step by step
+pnpm relay guide                                  # bundled guides, no server needed
 ```
 
-From a source checkout, the same commands are available as `pnpm relay`. Add `--json` for machine
-output. Exit codes are designed for loops:
+Add `--json` for machine-readable output. Agents can use these exit codes to decide what to do next.
 
 | Code | Meaning                                                |
 | ---- | ------------------------------------------------------ |
@@ -149,33 +132,21 @@ output. Exit codes are designed for loops:
 | `3`  | Couldn't run: device, sign-in, or setup blocked it     |
 | `10` | Passed, with screenshots waiting for review            |
 
-`npx -y @relay/cli --help` lists every code.
+`pnpm relay --help` lists every code.
 
-**MCP:** connect Claude Code with one line:
+For Claude Code, build the MCP connector and register it from the Relay folder. This example assumes the default local service on port 8787.
 
 ```bash
-claude mcp add relay -- npx -y @relay/mcp
+pnpm --filter @relay/mcp build
+claude mcp add relay -- node "$PWD/packages/mcp/dist/relay-mcp.js" --server http://127.0.0.1:8787 --credential-source none --profile qa
 ```
 
-For a host that accepts `mcpServers` JSON, launch the same package:
-
-```json
-{
-  "mcpServers": {
-    "relay": {
-      "command": "npx",
-      "args": ["-y", "@relay/mcp", "--profile", "qa"]
-    }
-  }
-}
-```
+For Cursor, Codex, or an authenticated service, follow the [MCP setup guide](./packages/site/content/docs/agents/mcp.mdx).
 
 The `qa` profile covers the everyday loop: `relay_create_test`, `relay_run_test`,
 `relay_get_verdict`, `relay_check_change`, and `relay_inspect_failure`. `device` adds live control
 and recording, and `full` adds advanced raw operations. See the [MCP server](./packages/mcp/README.md)
-and the [agent plugin and skills](./plugins/relay-proof/README.md). When developing the connector
-from source, build it with `pnpm --filter @relay/mcp build` and point the host at
-`packages/mcp/dist/relay-mcp.js` instead.
+and the [agent plugin and skills](./plugins/relay-proof/README.md).
 
 ## Platforms
 

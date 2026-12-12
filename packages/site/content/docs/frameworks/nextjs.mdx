@@ -1,6 +1,6 @@
 ---
 title: Test a Next.js app
-description: Detect the dev server, run a first check in about a minute, and add Relay to CI with the GitHub Action.
+description: Detect the dev server, run a first check locally and prepare your tests for CI.
 ---
 
 Relay treats your Next.js dev or production server as a website target: it drives a real browser against the URL, so anything Next.js serves on localhost works — the app router, the pages router, or both.
@@ -12,10 +12,10 @@ Relay treats your Next.js dev or production server as a website target: it drive
 
 ## Initialize in the project
 
-From the project root:
+Follow [installation](/docs/getting-started/installation) to start the service and set `RELAY_CLI`. In that same shell, change to your Next.js project root and initialize the test files.
 
 ```bash
-npx -y @relay/cli init
+node "$RELAY_CLI" init
 ```
 
 The init command detects the `next` dependency, prefers a running localhost server, and otherwise falls back to the framework default port. It writes two files:
@@ -26,14 +26,14 @@ The init command detects the `next` dependency, prefers a running localhost serv
 Existing files are kept unless you pass `--force`. Pass `--url` when detection cannot work, for example a nonstandard port or a remote preview:
 
 ```bash
-npx -y @relay/cli init --url http://127.0.0.1:3100
+node "$RELAY_CLI" init --url http://127.0.0.1:3100
 ```
 
 Commit `.relay/config.json` and `.relay/tests/` so CI runs the same tests. Keep `.relay/state/` — the local workspace database Relay creates when it runs — out of version control.
 
 ## Run the first check
 
-Start your dev server if it is not running:
+Start your Next.js dev server in a separate terminal. Set your model key under **Settings → Advanced** in Relay or export it before starting the Relay service.
 
 ```bash
 npm run dev
@@ -42,15 +42,14 @@ npm run dev
 Then run the scaffolded test:
 
 ```bash
-export ANTHROPIC_API_KEY="your-key"  # or OPENAI_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY
-npx -y @relay/cli ci .relay/tests --confirm
+node "$RELAY_CLI" ci .relay/tests --confirm
 ```
 
-`--confirm` accepts once-per-run guarded risk, such as opening the website under test. The CLI starts or reuses the local Relay service by itself; you do not need to start anything else.
+`--confirm` accepts once-per-run guarded risk, such as opening the website under test. Keep the Relay workspace and Next.js server running while you test.
 
 The starter check is written in plain English, so a model key is required: the step is resolved semantically. Prefer saving the key in the workspace under **Settings → Advanced** over exporting it in every shell. If you want tests that need no model at all, [record them](/docs/workflows/recording) instead — recorded interactions replay deterministically.
 
-A passing run prints one table. A failure prints what the step **expected** and what it **saw**. `npx -y @relay/cli inspect <run-id>` revisits any run.
+A passing run prints one table. A failure prints what the step **expected** and what it **saw**. `node "$RELAY_CLI" inspect <run-id>` revisits any run.
 
 ## Write the tests you actually care about
 
@@ -71,13 +70,11 @@ A plain string is an action, `check:` is a validation. These are descriptions, n
 
 ## Connect your coding agent
 
-```bash
-claude mcp add relay -- npx -y @relay/mcp
-```
-
-Cursor and Codex launch the same `npx -y @relay/mcp` command through their MCP settings. The agent can then run tests, read verdicts, and repair failures in the same workspace — see [MCP setup](/docs/agents/mcp).
+[Configure the MCP connector](/docs/agents/mcp) for Claude Code, Cursor or Codex to run tests and inspect failures in the same workspace.
 
 ## Add CI with the GitHub Action
+
+**Release prerequisite.** The GitHub Action downloads `@relay/cli` from npm. Until a release is published, use the source CLI commands above on a configured runner.
 
 The action runs your YAML tests and keeps one sticky pull-request comment up to date. The workflow must build and start Next.js itself — Relay tests the running app, it does not start it for you:
 

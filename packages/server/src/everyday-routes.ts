@@ -12,6 +12,7 @@ import {
   saveAppMapTest,
   stepsFromYaml,
   testToYaml,
+  TestYamlError,
 } from "@relay/core";
 import type { AppMap, AppMapScenarioTest, OperationInput } from "@relay/protocol";
 import { HttpError, json, matchPath, parseJsonBody } from "./http.js";
@@ -19,6 +20,16 @@ import type { RequestContext } from "./security.js";
 import { applyAppMapMutation } from "./app-map/app-map-route-mutations.js";
 
 const PLAIN_ENGLISH_REASON = "Runs from its description. Record it to make it faster and exact.";
+
+function preserveTestStructure<T>(operation: () => T): T {
+  try {
+    return operation();
+  } catch (error) {
+    if (error instanceof TestYamlError)
+      throw new HttpError(409, error.message, { code: "unsupported-test-structure" });
+    throw error;
+  }
+}
 
 function slug(value: string): string {
   return (
@@ -54,10 +65,16 @@ export function findApp(
 /** The App a Test belongs to: found by id, name or website, or created for a new website. */
 async function resolveApp(
   scope: RequestContext,
-  input: { app?: string; url?: string },
+  input: { app?: string; url?: string; requiresRecording?: boolean },
 ): Promise<{ app: AppMap; createdApp: boolean }> {
   const found = findApp(await listAppMaps(scope.projectId), input);
   if (found) return { app: found, createdApp: false };
+  if (input.requiresRecording)
+    throw new HttpError(
+      409,
+      "This file refers to a recording in another workspace. Apply it where the test was recorded.",
+      { code: "recording-required" },
+    );
   if (input.app && !input.url) {
     throw new HttpError(404, `No app named “${input.app}”. Give its website to create it.`, {
       code: "app-not-found",
@@ -161,6 +178,7 @@ export async function handleEverydayRoute(input: RouteInput): Promise<boolean> {
       });
     }
     const { app, createdApp } = await resolveApp(scope, {
+      requiresRecording: parsed.steps.some((step) => Boolean(step.recorded)),
       ...(parsed.app ? { app: parsed.app } : {}),
       ...(parsed.url ? { url: parsed.url } : {}),
     });
@@ -172,7 +190,9 @@ export async function handleEverydayRoute(input: RouteInput): Promise<boolean> {
       );
     const testId =
       existing?.id ?? parsed.id ?? `test-${slug(parsed.name)}-${randomUUID().slice(0, 6)}`;
-    const steps = stepsFromYaml(testId, parsed.steps, existing?.steps ?? []);
+    const steps = preserveTestStructure(() =>
+      stepsFromYaml(testId, parsed.steps, existing?.steps ?? []),
+    );
     const keptRecorded = steps.filter((step) => step.binding.status === "resolved").length;
     await applyAppMapMutation(
       scope,
@@ -239,7 +259,7 @@ export async function handleEverydayRoute(input: RouteInput): Promise<boolean> {
       );
     const { map, test } = matches[0]!;
     json(response, 200, {
-      yaml: testToYaml(test, map.name, test.id),
+      yaml: preserveTestStructure(() => testToYaml(test, map.name, test.id)),
       appId: map.id,
       testId: test.id,
     });

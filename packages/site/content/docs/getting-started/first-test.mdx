@@ -5,23 +5,28 @@ description: Write or record one flow in your own website, run it again, and rev
 
 Your first Test is one short journey in your own website: something you check by hand today, like adding an item to a cart and reaching checkout. Write it as YAML or record it once, and Relay can repeat it whenever you want. Recording is the fastest way to make the replay exact without a model key.
 
-Relay runs locally. The npx path is the easiest start; the source checkout is the contributor path.
-
 ## 1. Get Relay running
 
-Install [Node.js 24 or newer](https://nodejs.org/en/download) and Chrome, Chromium, or Edge. Then:
+Install **Git**, **Node.js 24+**, **pnpm 12** and a browser such as Chrome, Chromium or Edge. Run these commands once to build the device runtime and open the web app.
 
-```bash title="Terminal"
-npx -y @relay/cli
+```bash
+git clone https://github.com/bernaferrari/relay.git
+cd relay
+pnpm run agent-device:install
+pnpm run agent-device:build
+pnpm install --frozen-lockfile
+pnpm dev:web
 ```
 
-Follow the CLI output to open the local workspace. For the contributor source build, use the [installation guide](/docs/getting-started/installation). For an unusual browser installation, set `RELAY_BROWSER_EXECUTABLE` to its absolute path before starting the service.
+Open the local URL printed by the web launcher. Leave that terminal running. Next time, run only `pnpm dev:web` from the Relay folder. See [installation](/docs/getting-started/installation) for desktop setup or [browser setup](/docs/devices/browser) for a custom browser location.
 
 ## 2. Record one flow
 
 Choose **New test → Website → Record actions**. Enter your site's address, such as `localhost:3000`, and choose **Start recording**.
 
-Click through the journey the way you normally would. Each action becomes a step. Choose **Wait or check → Check it is on screen** and select the text you expect, such as “Order total.” Choose **Add step**, then **Stop and review**. Name the test and select **Save test**.
+Click through the journey the way you normally would. Each action becomes a step. Choose **Wait or check → Check it is on screen** and select the text you expect, such as “Order total.” Choose **Add step**, then **Stop and review**. Name the test **Checkout** and select **Save test**.
+
+**Save test** keeps the exact steps and their evidence in the local workspace. You can [export the instructions to YAML](/docs/agents/test-files) for Git. Replaying recorded step references requires the original workspace.
 
 **Recording verified** confirms what happened during recording. Run the saved test to verify that Relay can repeat it.
 
@@ -29,7 +34,7 @@ No account, model key, Android tools, or iOS tools are needed for recorded steps
 
 ## 3. Run it again
 
-Open the test and press **Run**. Relay repeats every step in a fresh browser and shows each one with its timing and the screen it reached. If a check fails, it says what it **expected** and what it **saw**, next to the screenshot.
+Open the test and press **Run**. Relay repeats every step in the selected browser and shows each one with its timing and the screen it reached. Relay also checks the screen reached after each recorded action. A changed result can stop the run at the click, before a separate check runs. If a check fails, it says what it **expected** and what it **saw**, next to the screenshot.
 
 <DocScreenshot
   src="/images/relay-run.webp"
@@ -39,12 +44,12 @@ Open the test and press **Run**. Relay repeats every step in a fresh browser and
 
 A passing check is not the same as someone approving how the screen looks. That is a [screenshot review](/docs/workflows/review) decision.
 
-## 4. Repeat it anywhere
+## 4. Run the same test from the CLI
 
-The same saved test runs from the command line and from coding agents:
+In another terminal, open the Relay folder and run your saved test by name.
 
 ```bash
-npx -y @relay/cli run "Checkout" --device browser
+pnpm relay run "Checkout" --device browser
 ```
 
 Next, [record more journeys](/docs/workflows/recording) or learn how [runs work](/docs/workflows/running). If you write plain-English steps instead of recording exact interactions, [saved paths](/docs/workflows/saved-paths) explain how successful resolutions are replayed and refreshed. Aim for a single repeatable outcome before adding more coverage.

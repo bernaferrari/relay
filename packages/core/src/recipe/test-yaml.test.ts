@@ -196,3 +196,50 @@ steps: [Open the cart]
     /duplicates an earlier stub matcher/u,
   );
 });
+
+for (const kind of ["decision", "loop", "manual", "module"]) {
+  test(`YAML cannot flatten or replace a ${kind} step`, () => {
+    const action = { kind: "instruction", intent: "Sign out" };
+    const steps = [
+      {
+        kind,
+        intent: "Account access",
+        thenSteps: [action],
+        elseSteps: [{ ...action, intent: "Sign in" }],
+        steps: [action],
+      },
+    ] as never;
+    assert.throws(() => testToYaml({ name: "Access", steps } as never, "Accounts"), TestYamlError);
+    assert.throws(
+      () => stepsFromYaml("access", [{ kind: "instruction", intent: "Sign out" }], steps),
+      TestYamlError,
+    );
+  });
+}
+
+test("recorded checks stay bound to the exact local step or fail before replacement", () => {
+  const steps = ["one", "two"].map((id) => ({
+    id,
+    kind: "validation",
+    intent: "Done",
+    binding: { status: "resolved", kind: "connections", connectionIds: [id] },
+  })) as never;
+  const yaml = testToYaml(
+    { name: "Order", steps, startUrl: "https://shop.example" } as never,
+    "Shop",
+    "order",
+  );
+  const parsed = parseTestYaml(yaml);
+  assert.equal(parsed.app, "Shop");
+  assert.equal(parsed.url, "https://shop.example");
+  assert.throws(() => stepsFromYaml("order", parsed.steps), /original recording/);
+  assert.throws(
+    () => stepsFromYaml("order", [parsed.steps[0]!, parsed.steps[0]!], steps),
+    /original recording/,
+  );
+  assert.throws(
+    () => stepsFromYaml("order", [{ ...parsed.steps[0]!, intent: "Changed" }], steps),
+    /original recording/,
+  );
+  assert.deepEqual(stepsFromYaml("order", parsed.steps.reverse(), steps), [steps[1], steps[0]]);
+});

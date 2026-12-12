@@ -5,6 +5,8 @@ description: Write simple action and check steps, then save and run them through
 
 Use YAML for a small, readable list of instructions. Use [recording](/docs/workflows/recording) for exact interactions, or [upstream e2e](/docs/agents/e2e) when code, fixtures, hooks, and control flow are the authoritative test program.
 
+Follow [installation](/docs/getting-started/installation) to set `RELAY_CLI`, then run the examples from your project folder.
+
 ## Write a Test
 
 Save this as `settings.yaml`. Replace the URL with your test website and adapt the steps to its interface.
@@ -26,8 +28,8 @@ A plain string is an action. `do:` is the explicit action form; `check:` is a va
 With the local service running:
 
 ```bash
-npx -y @relay/cli apply ./settings.yaml
-npx -y @relay/cli run settings-opens --device browser --out ./evidence
+node "$RELAY_CLI" apply ./settings.yaml
+node "$RELAY_CLI" run settings-opens --device browser --out ./evidence
 ```
 
 `apply` saves the Test; it does not execute it. New or changed description-based steps need a configured model during execution. Applying YAML does not make those steps model-free. After a passing Run, successful browser actions and directly visible checks can replay through [saved paths](/docs/workflows/saved-paths); native actions and visual checks still evaluate live. To choose exact interactions yourself, record them and verify a replay.
@@ -42,25 +44,33 @@ npx -y @relay/cli run settings-opens --device browser --out ./evidence
 | `app`   | Existing App name or ID; use it for an App already in your workspace.       |
 | `steps` | Required non-empty list of strings, `do:` actions, or `check:` validations. |
 
-Provide `app` or `url`. Unknown fields are rejected. Do not add unsupported `retry`, `timeout`, fixture, or loop fields to this format.
+For a portable test, use a `url` and plain instructions. A named `app` must exist in the target workspace. Provide `app` or `url`. Unknown fields are rejected. Do not add unsupported `retry`, `timeout`, fixture, or loop fields to this format.
 
 ## Edit an existing Test
 
 ```bash
-npx -y @relay/cli show "Settings opens" --app "My app" > settings.yaml
-npx -y @relay/cli apply ./settings.yaml
+node "$RELAY_CLI" show "Settings opens" --app "My app" > settings.yaml
+node "$RELAY_CLI" apply ./settings.yaml
 ```
 
-The App name is an example. Use the one returned by `npx -y @relay/cli apps`.
+The App name is an example. Use the one returned by `node "$RELAY_CLI" apps`.
 
-Keep the exported ID. Steps whose words and kind remain unchanged can retain their recorded interactions. Changed steps run from their descriptions until exact interactions are recorded again or a passing Run saves a new path. Inspect the saved Test and replay after editing.
+Keep the exported test ID. For recorded interactions, `show` includes a `recorded` reference beside the action or check. For example, a recorded click might look like this.
 
-The YAML export is a description of actions and checks. It does **not** preserve every recorded locator, screenshot obligation, branch, or loop. Do not use it as a lossless backup of a complex visual Test or flatten arbitrary e2e code into it.
+```yaml
+steps:
+  - do: Click Pay now
+    recorded: step-123
+```
+
+That ID points to the original step in your local workspace. Keep the reference and its instruction together when applying the file there. A Git checkout alone cannot replay the captured interaction. For a portable test, write plain `do` and `check` steps with a website URL and configure a model for their first run.
+
+Relay refuses to export or replace tests containing decisions, loops, manual steps or modules. Edit these tests in the workspace to preserve their structure. Screenshots and run history stay local.
 
 ## Save a folder
 
 ```bash
-npx -y @relay/cli apply ./tests
+node "$RELAY_CLI" apply ./tests
 ```
 
 Relay discovers `.yaml` and `.yml` files recursively. Files are applied in order, not as one atomic transaction: if a later file is invalid, earlier files may already be saved. Read the result before retrying.

@@ -9,7 +9,7 @@ import { RunReel } from "@/components/run-reel";
 import { AgentConsole } from "@/components/agent-console";
 import { GitHubMark } from "@/components/github-mark";
 import { CopyExampleCommand } from "@/components/site-controls";
-import { repositoryUrl } from "@/lib/site";
+import { repositoryUrl, startCommands } from "@/lib/site";
 
 const container = "mx-auto w-full max-w-page px-5 sm:px-8";
 const eyebrow = "font-mono text-eyebrow font-medium uppercase";
@@ -20,8 +20,6 @@ const textLink =
 const inkButton =
   "h-12 rounded-full bg-ink px-6 text-quiet text-ink-foreground hover:bg-ink/85 dark:bg-ink-foreground dark:text-ink dark:hover:bg-ink-foreground/90";
 const quietButton = "h-12 rounded-full bg-card px-5 text-quiet";
-
-const startCommands = ["npx -y @relay/cli", "claude mcp add relay -- npx -y @relay/mcp"];
 
 const faqs = [
   {
@@ -486,34 +484,28 @@ function QuickstartSection() {
       >
         <div>
           <p className={`${eyebrow} text-ribbon-pink`}>Quickstart</p>
-          <h2 className={`${h2} mt-4`}>Two commands. Then your agent can verify.</h2>
+          <h2 className={`${h2} mt-4`}>Record your first test locally.</h2>
           <p className={`${lede} mt-6 max-w-md`}>
-            Use the npx packages for the zero-friction path: run Relay locally, then register its
-            MCP server with Claude Code. Cursor and Codex can launch the same package through their
-            MCP settings.
+            Build Relay once, then open the URL printed in your terminal. Choose New test and click
+            through your site. Replay the saved flow without a model key.
           </p>
           <ul className="mt-8 flex flex-wrap gap-2">
-            {["Node.js 24+", "A local browser", "USB devices optional", "No Relay account"].map(
-              (req) => (
-                <li
-                  key={req}
-                  className="rounded-full border bg-background px-3 py-1 font-mono text-data text-muted-foreground"
-                >
-                  {req}
-                </li>
-              ),
-            )}
+            {["Git", "Node.js 24+", "pnpm 12", "A local browser"].map((req) => (
+              <li
+                key={req}
+                className="rounded-full border bg-background px-3 py-1 font-mono text-data text-muted-foreground"
+              >
+                {req}
+              </li>
+            ))}
           </ul>
           <Link href="/docs/getting-started/first-test" className={`${textLink} mt-6`}>
             Read the walkthrough{" "}
             <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" />
           </Link>
           <p className="mt-4 max-w-md text-step leading-relaxed text-muted-foreground">
-            Building from source instead? Clone the repository, run{" "}
-            <code className="font-mono text-foreground">pnpm run agent-device:install</code> and{" "}
-            <code className="font-mono text-foreground">pnpm run agent-device:build</code>, then{" "}
-            <code className="font-mono text-foreground">vp install</code> and{" "}
-            <code className="font-mono text-foreground">pnpm dev:web</code>.
+            Next time, run <code className="font-mono text-foreground">pnpm dev:web</code> from the
+            Relay folder.
           </p>
         </div>
         <div className="overflow-hidden rounded-2xl border bg-ink text-ink-foreground shadow-terminal">
@@ -523,7 +515,7 @@ function QuickstartSection() {
               <i className="size-2.5 rounded-full bg-white/15" />
               <i className="size-2.5 rounded-full bg-white/15" />
             </span>
-            <span className="font-mono text-eyebrow text-white/40">zero-friction path</span>
+            <span className="font-mono text-eyebrow text-white/40">local setup</span>
             <span className="[&_button]:text-white/60 [&_button:hover]:bg-white/10 [&_button:hover]:text-white">
               <CopyExampleCommand text={startCommands.join("\n")} />
             </span>
@@ -537,13 +529,13 @@ function QuickstartSection() {
             ))}
             <div className="mt-3 border-t border-white/10 pt-3 text-xs leading-6">
               <p className="ps-4 -indent-4 text-white/50">
-                → No clone, no Relay account, no metered device minutes
+                → Save recordings in your local workspace
               </p>
               <p className="ps-4 -indent-4 text-white/50">
-                → New Test · enter localhost or attach a device · write or record the flow
+                → Export instructions as YAML to keep them in Git
               </p>
               <p className="ps-4 -indent-4 text-pass">
-                ✓ Your agent can rerun it, inspect the verdict, and prove the fix.
+                ✓ Rerun the same test from the app, CLI or MCP.
               </p>
             </div>
           </div>

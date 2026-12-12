@@ -7,13 +7,15 @@ description: Convert existing Maestro flows or Playwright specs into reviewable 
 
 Conversion is local file translation; it does not need a running Relay server or a model. Saving and running the result do. A newly imported Test executes from descriptions, so its first resolution needs the configured model. Passing Runs can then create [saved paths](/docs/workflows/saved-paths).
 
+Follow [installation](/docs/getting-started/installation) to set `RELAY_CLI`, then run the examples from your project folder.
+
 ## Start with a dry run
 
 Point the command at one file or a folder. `--dry-run` prints the converted YAML and writes nothing:
 
 ```bash
-npx -y @relay/cli import maestro maestro/checkout.yaml --dry-run
-npx -y @relay/cli import playwright tests/checkout.spec.ts --dry-run
+node "$RELAY_CLI" import maestro maestro/checkout.yaml --dry-run
+node "$RELAY_CLI" import playwright tests/checkout.spec.ts --dry-run
 ```
 
 A Maestro folder contributes its `.yaml` and `.yml` files. A Playwright folder contributes TypeScript and JavaScript files whose names end in `.spec.*` or `.test.*`. Folders are searched recursively; hidden entries and `node_modules` are skipped.
@@ -21,8 +23,8 @@ A Maestro folder contributes its `.yaml` and `.yml` files. A Playwright folder c
 When the output looks useful, write the draft files:
 
 ```bash
-npx -y @relay/cli import maestro maestro --out .relay/tests
-npx -y @relay/cli import playwright tests/e2e --out .relay/tests
+node "$RELAY_CLI" import maestro maestro --out .relay/tests
+node "$RELAY_CLI" import playwright tests/e2e --out .relay/tests
 ```
 
 `.relay/tests` is the default output folder. Existing files are never overwritten: if `checkout.yaml` already exists, the import writes a suffixed file such as `checkout-2.yaml` and reports that suffix in its summary. Remove obsolete duplicates before applying the whole folder.
@@ -32,10 +34,10 @@ For automation, `--json` returns `result.files`. Each entry carries `source`, `o
 Use `--input` for information the source does not provide or should not keep:
 
 ```bash
-npx -y @relay/cli import playwright tests/checkout.spec.ts \
+node "$RELAY_CLI" import playwright tests/checkout.spec.ts \
   --input '{"url":"https://shop.example"}'
 
-npx -y @relay/cli import maestro maestro/checkout.yaml \
+node "$RELAY_CLI" import maestro maestro/checkout.yaml \
   --input '{"app":"Shop","name":"Checkout"}'
 ```
 
@@ -46,8 +48,8 @@ npx -y @relay/cli import maestro maestro/checkout.yaml \
 Importing only writes YAML. Apply it when you are ready to save the Tests in Relay:
 
 ```bash
-npx -y @relay/cli apply .relay/tests
-npx -y @relay/cli run "Checkout" --device browser
+node "$RELAY_CLI" apply .relay/tests
+node "$RELAY_CLI" run "Checkout" --device browser
 ```
 
 Before applying:

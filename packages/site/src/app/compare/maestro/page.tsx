@@ -6,7 +6,7 @@ import { SiteHeader } from "@/components/site-header";
 import { SiteFooter } from "@/components/site-footer";
 import { GitHubMark } from "@/components/github-mark";
 import { CopyExampleCommand } from "@/components/site-controls";
-import { repositoryUrl } from "@/lib/site";
+import { repositoryUrl, startCommands } from "@/lib/site";
 
 const container = "mx-auto w-full max-w-page px-5 sm:px-8";
 const eyebrow = "font-mono text-eyebrow font-medium uppercase";
@@ -15,7 +15,6 @@ const lede = "text-lede leading-relaxed text-muted-foreground";
 const inkButton =
   "h-12 rounded-full bg-ink px-6 text-quiet text-ink-foreground hover:bg-ink/85 dark:bg-ink-foreground dark:text-ink dark:hover:bg-ink-foreground/90";
 const quietButton = "h-12 rounded-full bg-card px-5 text-quiet";
-const startCommands = ["npx -y @relay/cli", "claude mcp add relay -- npx -y @relay/mcp"];
 
 export const metadata: Metadata = {
   title: { absolute: "Maestro alternative: Relay vs Maestro" },
@@ -178,7 +177,7 @@ const faqs = [
   {
     question: "Which one is easier to start with?",
     answer:
-      "For a mobile-only team writing flows by hand, Maestro is simpler: install the CLI, write a YAML flow, run it — no workspace service. Relay starts with npx and keeps a local workspace running because Tests, Runs, and evidence live there. The trade is deliberate: the workspace is what makes evidence review and cross-platform reruns possible.",
+      "For a mobile-only team writing flows by hand, Maestro is simpler: install the CLI, write a YAML flow, run it — no workspace service. Relay builds from source and keeps a local workspace running because Tests, Runs, and evidence live there. The trade is deliberate: the workspace is what makes evidence review and cross-platform reruns possible.",
   },
 ];
 
@@ -452,8 +451,8 @@ function ClosingSection() {
           <p className={`${eyebrow} text-ribbon-orange`}>Try the local path</p>
           <h2 className={`${h2} mt-4`}>Verify the next change on your own machine.</h2>
           <p className={`${lede} mt-5 max-w-lg`}>
-            Start with the npx packages, connect your agent over MCP, and keep the Tests, Runs, and
-            evidence in your workspace.
+            With Git, Node.js 24+ and pnpm 12 installed, run these commands and open the printed
+            URL. Record a test in your browser, then connect your agent over MCP.
           </p>
           <Link
             href="/docs/agents/mcp"
@@ -470,7 +469,7 @@ function ClosingSection() {
               <i className="size-2.5 rounded-full bg-white/15" />
               <i className="size-2.5 rounded-full bg-white/15" />
             </span>
-            <span className="font-mono text-eyebrow text-white/40">zero-friction path</span>
+            <span className="font-mono text-eyebrow text-white/40">local setup</span>
             <span className="[&_button]:text-white/60 [&_button:hover]:bg-white/10 [&_button:hover]:text-white">
               <CopyExampleCommand text={startCommands.join("\n")} />
             </span>

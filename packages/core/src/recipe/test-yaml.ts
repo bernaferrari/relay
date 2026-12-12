@@ -22,7 +22,11 @@ import {
 } from "@relay/protocol";
 import { parseRecipeNetworkStubs } from "./recipe-network-stubs.js";
 
-export type TestYamlStep = { kind: "instruction" | "validation"; intent: string };
+export type TestYamlStep = {
+  kind: "instruction" | "validation";
+  intent: string;
+  recorded?: string;
+};
 
 export type TestYaml = {
   name: string;
@@ -84,6 +88,16 @@ export function parseTestYaml(source: string): TestYaml {
     if (typeof raw === "string") return { kind: "instruction", intent: text(raw, where) };
     if (raw && typeof raw === "object" && !Array.isArray(raw)) {
       const entries = Object.entries(raw as Record<string, unknown>);
+      if (entries.length === 2 && Object.hasOwn(raw, "recorded")) {
+        const recorded = text((raw as Record<string, unknown>).recorded, where);
+        const action = entries.find(([key]) => key === "do" || key === "check");
+        if (action)
+          return {
+            kind: action[0] === "do" ? "instruction" : "validation",
+            intent: text(action[1], where),
+            recorded,
+          };
+      }
       if (entries.length === 1) {
         const [key, body] = entries[0]!;
         if (key === "check") return { kind: "validation", intent: text(body, where) };
@@ -109,26 +123,38 @@ export function parseTestYaml(source: string): TestYaml {
   };
 }
 
-function flatSteps(steps: readonly AppMapScenarioTestStep[]): AppMapScenarioTestStep[] {
-  return steps.flatMap((step) =>
-    step.kind === "decision"
-      ? [step, ...flatSteps(step.thenSteps), ...flatSteps(step.elseSteps ?? [])]
-      : step.kind === "loop"
-        ? [step, ...flatSteps(step.steps)]
-        : [step],
+// The file format only represents a linear list. Guard replacement as well as
+// export so an older file cannot erase branches added in the editor.
+function requireLinearSteps(steps: readonly AppMapScenarioTestStep[]) {
+  const unsupported = steps.find(
+    (step) => step.kind !== "instruction" && step.kind !== "validation",
+  );
+  if (unsupported)
+    throw new TestYamlError(
+      `YAML cannot preserve a ${unsupported.kind} step. Edit this test in Relay or use a different test ID.`,
+    );
+}
+
+function needsLocalStep(step: AppMapScenarioTestStep) {
+  return (
+    step.binding.status === "resolved" || ("cache" in step.binding && Boolean(step.binding.cache))
   );
 }
 
-/** The same Test as a file. Recorded steps appear by their words. */
+/** Keep local replay bindings explicit without exporting session data. */
 export function testToYaml(test: AppMapScenarioTest, appName: string, testId?: string): string {
-  const steps = flatSteps(test.steps)
-    .filter((step) => step.kind !== "decision" && step.kind !== "loop")
-    .map((step) => (step.kind === "validation" ? { check: step.intent } : step.intent));
+  requireLinearSteps(test.steps);
+  const steps = test.steps.map((step) => {
+    if (needsLocalStep(step))
+      return { [step.kind === "validation" ? "check" : "do"]: step.intent, recorded: step.id };
+    return step.kind === "validation" ? { check: step.intent } : step.intent;
+  });
   return stringify(
     {
       name: test.name,
       ...(testId ? { id: testId } : {}),
-      ...(test.startUrl ? { url: test.startUrl } : { app: appName }),
+      ...(!test.startUrl || test.steps.some(needsLocalStep) ? { app: appName } : {}),
+      ...(test.startUrl ? { url: test.startUrl } : {}),
       ...(test.stubs?.length ? { stubs: structuredClone(test.stubs) } : {}),
       steps,
     },
@@ -146,12 +172,23 @@ export function stepsFromYaml(
   wanted: readonly TestYamlStep[],
   existing: readonly AppMapScenarioTestStep[] = [],
 ): AppMapScenarioTestStep[] {
+  requireLinearSteps(existing);
+  const reserved = new Set(wanted.map((step) => step.recorded).filter(Boolean));
   const available = [...existing];
   return wanted.map((step, index) => {
     const match = available.findIndex(
-      (candidate) => candidate.kind === step.kind && candidate.intent.trim() === step.intent,
+      (candidate) =>
+        (step.recorded
+          ? candidate.id === step.recorded && needsLocalStep(candidate)
+          : !reserved.has(candidate.id)) &&
+        candidate.kind === step.kind &&
+        candidate.intent.trim() === step.intent,
     );
     if (match >= 0) return available.splice(match, 1)[0]!;
+    if (step.recorded)
+      throw new TestYamlError(
+        `Step ${index + 1} needs its original recording. Apply the unchanged step in its original workspace or remove the recorded field to use a text instruction.`,
+      );
     return {
       id: `${testId}-step-${index + 1}-${randomUUID().slice(0, 8)}`,
       kind: step.kind,

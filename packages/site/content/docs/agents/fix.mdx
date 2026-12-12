@@ -12,15 +12,15 @@ Use it after you have looked at the failure enough to know which step matters. I
 Run IDs appear in `relay run` output and in the Runs list:
 
 ```bash
-npx -y @relay/cli runs
-npx -y @relay/cli fix <run-id>
+pnpm relay runs
+pnpm relay fix <run-id>
 ```
 
 When several steps failed, the default is the first failed step. Choose another failed step by its position in the Run's step list or by its stable step ID:
 
 ```bash
-npx -y @relay/cli fix <run-id> 3
-npx -y @relay/cli fix <run-id> <step-id>
+pnpm relay fix <run-id> 3
+pnpm relay fix <run-id> <step-id>
 ```
 
 The position is the position in the whole Run, not the position among failed steps. Selecting a passing step is rejected; one handoff covers one failed step even when the Run has several.
@@ -28,7 +28,7 @@ The position is the position in the whole Run, not the position among failed ste
 For automation, use stable JSON and read the `prompt` field:
 
 ```bash
-npx -y @relay/cli fix <run-id> --json
+pnpm relay fix <run-id> --json
 ```
 
 The JSON result carries `runId`, `status`, `title`, `summary`, the selected `step` object, `failedSteps`, and `prompt`. It adds `reason`, `device`, `durationMs`, `test`, and `reproduce` only when the Run record provides them. `test` has `appMapId` and `testId`; `reproduce` is the canonical re-run command string. A step's `expected`, `saw`, `screenshot`, and replay provenance are likewise omitted when missing rather than replaced with a guess.
@@ -58,7 +58,7 @@ When the Run carries the saved Test's identity, the prompt includes the exact ca
 relay run <test-id> --app <app-map-id>
 ```
 
-Use the CLI invocation available in your environment while preserving those arguments. In these docs that is `npx -y @relay/cli run <test-id> --app <app-map-id>`; in a source checkout it is usually `pnpm relay run <test-id> --app <app-map-id>`.
+From the Relay folder, use `pnpm relay run <test-id> --app <app-map-id>`.
 
 The loop is:
 

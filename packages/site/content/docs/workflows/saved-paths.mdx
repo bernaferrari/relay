@@ -26,7 +26,7 @@ Saved paths are workspace data. They are not part of the small hand-authored YAM
 Use machine output to see per-step replay provenance:
 
 ```bash
-npx -y @relay/cli run verdict <run-id> --json
+pnpm relay run verdict <run-id> --json
 ```
 
 In `result.verdict`, `replayedSteps` and `reResolvedSteps` count the plain-English steps with each outcome. These fields are omitted when zero. Each plain-English step can carry `replay.source`:
@@ -55,22 +55,22 @@ Forget paths when the app changed deliberately and you want fresh resolution, or
 The command needs the exact App Map revision as protection against overwriting someone else's newer edit. Find the IDs and revision first:
 
 ```bash
-npx -y @relay/cli apps
-npx -y @relay/cli tests <app-id>
-npx -y @relay/cli map get <app-id> --json
+pnpm relay apps
+pnpm relay tests <app-id>
+pnpm relay map get <app-id> --json
 ```
 
 In the map JSON, read `result.appMap.revision`. The full map also includes each Test step's stable ID. Then forget every saved path in the Test:
 
 ```bash
-npx -y @relay/cli test forget <appMapId> <testId> \
+pnpm relay test forget <appMapId> <testId> \
   --input '{"expectedRevision":42}'
 ```
 
 Or forget one plain-English step:
 
 ```bash
-npx -y @relay/cli test forget <appMapId> <testId> \
+pnpm relay test forget <appMapId> <testId> \
   --input '{"expectedRevision":42,"stepId":"<step-id>"}'
 ```
 
