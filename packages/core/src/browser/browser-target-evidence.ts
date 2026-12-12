@@ -4,7 +4,7 @@ import type { SnapshotNode } from "../device/device.js";
 import { installBrowserConsentOverlayHandler } from "./browser-consent-overlay.js";
 import {
   isBrowserExecutionContextDestroyed,
-  snapshotBrowserPageNodes,
+  captureBrowserSnapshot,
 } from "./browser-snapshot-nodes.js";
 
 export { isBrowserExecutionContextDestroyed } from "./browser-snapshot-nodes.js";
@@ -158,7 +158,7 @@ async function captureResponseBody(response: Response, entry: BrowserNetworkEntr
  * occlusion filtering; this export keeps the evidence module its single
  * public entry point. */
 export async function snapshotBrowserPage(page: Page, maxNodes = 256): Promise<SnapshotNode[]> {
-  return snapshotBrowserPageNodes(page, maxNodes);
+  return (await captureBrowserSnapshot(page, maxNodes)).nodes;
 }
 
 /** Fingerprint the same bounded JPEG surface that the Browser Device paints. */

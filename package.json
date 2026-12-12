@@ -51,6 +51,7 @@
     "test:golden:unit": "node --test scripts/golden-device.test.mjs",
     "ensure:acceptance": "node scripts/prepare-product-acceptance-server.mjs",
     "test:browser": "pnpm run ensure:acceptance && node scripts/product-browser-smoke.mjs",
+    "test:recorded-browser": "node --import tsx scripts/recorded-browser-check.mjs",
     "test:visual": "node scripts/product-visual-regression.mjs",
     "test:visual:update": "node scripts/product-visual-regression.mjs --update",
     "test:electron": "pnpm run ensure:acceptance && node scripts/product-electron-smoke.mjs",

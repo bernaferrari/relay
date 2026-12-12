@@ -170,9 +170,27 @@ it("distinguishes a draft, running execution, queued execution and unconfirmed p
   const items = collectActiveWork({
     recordingId: "draft-1",
     recording: reviewedDraft,
-    runs: [run, { ...run, id: "queued", phase: "queued" }],
+    runs: [
+      run,
+      { ...run, id: "queued", phase: "queued" },
+      { ...run, id: "paused", phase: "paused" },
+      { ...run, id: "case", phase: "paused", batchId: "plan" },
+    ],
     runPointer: { runId: "unknown", workflowId: "workflow", testId: "test" },
   });
-  expect(items.map((item) => item.activity)).toEqual(["draft", "running", "queued", "unknown"]);
+  expect(items.map((item) => item.activity)).toEqual([
+    "draft",
+    "running",
+    "queued",
+    "paused",
+    "paused",
+    "unknown",
+  ]);
   expect(items.filter((item) => item.activity === "running")).toHaveLength(1);
+  expect(items[3]).toMatchObject({ href: "/runs/paused", status: "Paused" });
+  expect(items[4]).toMatchObject({
+    href: "/batches/plan",
+    status: "Paused",
+    detail: "0 of 1 cases finished",
+  });
 });

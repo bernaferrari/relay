@@ -274,6 +274,20 @@ export function RecordingProblem({
   );
 }
 
+export function needsNewRecording(
+  problem: Pick<ProductRecovery, "sourceCode" | "code" | "detail"> | undefined,
+) {
+  if (!problem) return false;
+  const code = problem.sourceCode ?? problem.code;
+  return (
+    code === "raw-evidence-recapture-required" ||
+    code === "surface-recapture-required" ||
+    (problem.code === "compile-blocked" &&
+      !problem.sourceCode &&
+      /raw accessibility|immutable raw|offline geometry|raw-evidence/iu.test(problem.detail))
+  );
+}
+
 function recoveryCopy(
   recovery: ProductRecovery,
 ): Pick<ProductRecovery, "title" | "detail" | "recovery"> {
@@ -319,11 +333,11 @@ function recoveryCopy(
       recovery: "",
     };
   }
-  if (recovery.code === "raw-evidence-recapture-required") {
+  if (needsNewRecording(recovery)) {
     return {
-      title: "Relay needs a fresh capture of the starting screen",
-      detail: "This test cannot run until its starting screen is captured again.",
-      recovery: "Open the test, record the starting screen again, then save it.",
+      title: "This test needs a new recording",
+      detail: "The saved screen is missing information Relay needs to replay the steps.",
+      recovery: "Record the flow again as a new test. The original will stay in your library.",
     };
   }
   const combined = `${recovery.title} ${recovery.detail} ${recovery.recovery}`;

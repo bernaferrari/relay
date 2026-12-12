@@ -307,3 +307,14 @@ describe("engine internals", () => {
     expect(steps.map((step) => [step.title, step.actions.length])).toEqual([["Open the menu", 3]]);
   });
 });
+
+it("preserves the matching browser click title without renaming other taps", () => {
+  const groups = storyFromReport({
+    stepTitles: { run: "Click “Pay now”" },
+    timeline: [
+      { id: "a", index: 0, title: 'Tap label "Pay now"', state: "passed", evidenceCount: 0 },
+      { id: "b", index: 1, title: 'Tap label "OK"', state: "passed", evidenceCount: 0 },
+    ],
+  });
+  expect(groups[0]?.actions.map((action) => action.label)).toEqual(["Click “Pay now”", "Tap “OK”"]);
+});

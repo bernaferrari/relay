@@ -138,14 +138,17 @@ export async function startManagedBrowser(
   spaceId: string | undefined,
   browserUrl: string,
 ): Promise<string> {
-  const open =
-    typeof service.openSpace === "function" ? service.openSpace.bind(service) : undefined;
+  const id = spaceId ?? (await ensureWebsiteBrowser(service, browserUrl));
+  return typeof service.openSpace === "function" ? (await service.openSpace(id)).targetId : id;
+}
+
+/** Describing a Test needs a destination, but must not launch a live session. */
+export async function ensureWebsiteBrowser(
+  service: BrowserSpacesProductService,
+  browserUrl: string,
+): Promise<string> {
   const create =
     typeof service.createSpace === "function" ? service.createSpace.bind(service) : undefined;
-  if (spaceId) {
-    if (open) return (await open(spaceId)).targetId;
-    return spaceId;
-  }
   if (!create) throw new TypeError("Relay could not start a browser in this host.");
   const startUrl = normalizeWebsite(browserUrl);
   // Reuse the quick browser already made for this website; one per recording piled up.
@@ -155,16 +158,12 @@ export async function startManagedBrowser(
           (space) => space.profileRetention === "ephemeral" && space.startUrl === startUrl,
         )
       : undefined;
-  if (existing) {
-    if (open) return (await open(existing.id)).targetId;
-    return existing.id;
-  }
+  if (existing) return existing.id;
   const created = await create({
     name: websiteName(startUrl),
     startUrl,
     profileRetention: "ephemeral",
   });
-  if (open) return (await open(created.id)).targetId;
   return created.id;
 }
 

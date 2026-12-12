@@ -302,10 +302,16 @@ async function frameOffsetInMainViewport(
   }
 }
 
+type BrowserSnapshot = {
+  nodes: SnapshotNode[];
+  /** Same main-frame CSS coordinate system as the collected control rects. */
+  viewport?: { width: number; height: number };
+};
+
 async function collectBrowserSnapshotNodesImpl(
   page: Page,
   maxNodes: number,
-): Promise<SnapshotNode[]> {
+): Promise<BrowserSnapshot> {
   // A minimal Page-shaped harness (tests, embedded runners) may not implement
   // the frame tree at all; the honest scope then is the document it does have.
   const pageWithFrames = page as Page & {
@@ -391,7 +397,7 @@ async function collectBrowserSnapshotNodesImpl(
     emittedIndex.set(`${node.frameIndex}:${node.order}`, index);
   }
 
-  return bounded.map((node, index) => {
+  const nodes = bounded.map((node, index) => {
     const parentIndex =
       node.parentOrder !== undefined
         ? emittedIndex.get(`${node.frameIndex}:${node.parentOrder}`)
@@ -416,15 +422,13 @@ async function collectBrowserSnapshotNodesImpl(
       rect: { x: node.x, y: node.y, width: node.rect.width, height: node.rect.height },
     };
   });
+  return { nodes, viewport };
 }
 
 /** Bounded semantic snapshot of the page with navigation recovery retained
  * from the evidence collector: a tap that destroys the JS world retries once
  * on the next document. */
-export async function snapshotBrowserPageNodes(
-  page: Page,
-  maxNodes = 256,
-): Promise<SnapshotNode[]> {
+export async function captureBrowserSnapshot(page: Page, maxNodes = 256): Promise<BrowserSnapshot> {
   const capture = () => collectBrowserSnapshotNodesImpl(page, maxNodes);
   try {
     return await capture();

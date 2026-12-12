@@ -561,7 +561,8 @@ export function DevicesPage() {
                 const shown = (spaces.data ?? []).filter((space) => ids.has(space.id));
                 // Browsers Relay sees but didn't create here still belong in the grid.
                 const others = devicesInSection.filter((device) => !sites.has(device.id));
-                if (!shown.length && !others.length && deferredQuery) return null;
+                const browserCount = shown.length + others.length + localBrowsers.length;
+                if (!browserCount) return null;
                 return (
                   <section key={title} aria-labelledby="browser-list-title">
                     {/* Same heading rhythm as "Phones and tablets" above. */}
@@ -569,11 +570,11 @@ export function DevicesPage() {
                       <h2 id="browser-list-title" className="text-sm font-semibold">
                         Browsers{" "}
                         <span className="ml-1 font-normal text-muted-foreground tabular-nums">
-                          {shown.length + others.length}
+                          {browserCount}
                         </span>
                       </h2>
                       <p className="text-xs text-muted-foreground">
-                        Each one keeps its own sign-in, cookies, and settings.
+                        Each browser has separate cookies and settings.
                       </p>
                     </div>
                     <BrowserCards
@@ -592,6 +593,18 @@ export function DevicesPage() {
                         />
                       ))}
                     </BrowserCards>
+                    {localBrowsers.length > 0 ? (
+                      <div className={devicesInSection.length ? "mt-3" : undefined}>
+                        <AvailableSection
+                          title="Local browsers"
+                          devices={localBrowsers}
+                          returnTo={continuation ? search.returnTo : undefined}
+                          searchActive={Boolean(deferredQuery)}
+                          stale={spaces.isError}
+                          groupBrowsers
+                        />
+                      </div>
+                    ) : null}
                     {spaces.data?.length && !deferredQuery ? (
                       <div className="mt-3">
                         <SideBySide
@@ -632,19 +645,11 @@ export function DevicesPage() {
                   title: "Not running",
                   devices: notRunning,
                   stale: devices.isError,
-                  browsers: false,
-                },
-                {
-                  title: "Local browsers",
-                  devices: localBrowsers,
-                  stale: spaces.isError,
-                  browsers: true,
                 },
                 {
                   title: "Created by agents",
                   devices: scratch,
                   stale: spaces.isError,
-                  browsers: false,
                 },
               ].filter((group) => group.devices.length);
               if (!groups.length) return null;
@@ -659,7 +664,6 @@ export function DevicesPage() {
                       returnTo={continuation ? search.returnTo : undefined}
                       searchActive={Boolean(deferredQuery)}
                       stale={group.stale}
-                      groupBrowsers={group.browsers}
                     />
                   ))}
                 </section>

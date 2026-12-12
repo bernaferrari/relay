@@ -13,6 +13,7 @@ export function testStartRequests(input: {
   appMapId: string;
   documentRevision?: number;
   targetId: string;
+  targetKind?: ProductRunStartInput["targetKind"];
   targetProfileId?: string;
   sourceRevision?: ProductRunStartInput["sourceRevision"];
   startup?: ProductRunStartInput["startup"];
@@ -43,6 +44,7 @@ export function testStartRequests(input: {
       appMapId: input.appMapId,
       ...(input.documentRevision !== undefined ? { documentRevision: input.documentRevision } : {}),
       targetId: input.targetId,
+      ...(input.targetKind ? { targetKind: input.targetKind } : {}),
       ...(input.targetProfileId ? { targetProfileId: input.targetProfileId } : {}),
       ...(input.sourceRevision ? { sourceRevision: input.sourceRevision } : {}),
       ...(input.startup ? { startup: input.startup } : {}),
@@ -321,7 +323,30 @@ async function adoptStartedChild(input: {
   return durable;
 }
 
+/** Only an unstarted, individually reviewed run can be confirmed. */
+export function reviewableTestStart(result: OwnedTestRunResult | undefined) {
+  const child = result?.children[0];
+  if (
+    !result?.riskReview ||
+    result.status !== "blocked" ||
+    result.batchId ||
+    result.run ||
+    result.workflow ||
+    result.recovery?.code !== "risk-confirmation-required" ||
+    !result.recovery.retryable ||
+    result.children.length !== 1 ||
+    child?.status !== "blocked" ||
+    child.request.confirmRisk ||
+    !child.request.targetId ||
+    !child.request.appMapId ||
+    child.request.documentRevision === undefined
+  )
+    return undefined;
+  return { request: child.request, review: result.riskReview };
+}
+
 export async function startOwnedTestRun(input: {
+  confirmedReview?: OwnedTestRunResult;
   requests: readonly ProductRunStartInput[];
   start: (request: ProductRunStartInput) => Promise<ProductRunState>;
   inspect: (workflowId: string) => Promise<ProductRunState>;
@@ -329,6 +354,28 @@ export async function startOwnedTestRun(input: {
   startBatch?: (requests: readonly ProductRunStartInput[]) => Promise<OwnedTestRunResult>;
 }): Promise<OwnedTestRunResult> {
   const requests = input.requests;
+  if (requests.some((request) => request.confirmRisk))
+    throw new TypeError("Run confirmation requires a new review.");
+  if (input.confirmedReview) {
+    const reviewed = reviewableTestStart(input.confirmedReview);
+    if (
+      !reviewed ||
+      requests.length !== 1 ||
+      canonicalJson(reviewed.request) !== canonicalJson(requests[0])
+    ) {
+      return {
+        status: "blocked",
+        children: [],
+        recovery: {
+          code: "revision-changed",
+          title: "Run setup changed",
+          detail: "The test or its settings changed after review. No run started.",
+          recovery: "Review the new setup before running again.",
+          retryable: false,
+        },
+      };
+    }
+  }
   if (!requests.length) throw new TypeError("Save at least one Browser and Account pair.");
   if (requests.length > 1) {
     if (!input.startBatch) {
@@ -336,9 +383,11 @@ export async function startOwnedTestRun(input: {
     }
     return input.startBatch(requests);
   }
-  const started = await input.start(requests[0]!);
+  const request = structuredClone(requests[0]!);
+  if (input.confirmedReview) request.confirmRisk = true;
+  const started = await input.start(request);
   if (started.recovery) {
-    return { ...started, children: [{ request: requests[0]!, status: "blocked", state: started }] };
+    return { ...started, children: [{ request, status: "blocked", state: started }] };
   }
   const durable = await adoptStartedChild({
     started,
@@ -346,7 +395,7 @@ export async function startOwnedTestRun(input: {
     remember: input.remember,
   });
   if (durable.recovery) {
-    return { ...durable, children: [{ request: requests[0]!, status: "blocked", state: durable }] };
+    return { ...durable, children: [{ request, status: "blocked", state: durable }] };
   }
-  return { ...durable, children: [{ request: requests[0]!, status: "started", state: durable }] };
+  return { ...durable, children: [{ request, status: "started", state: durable }] };
 }

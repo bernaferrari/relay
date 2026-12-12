@@ -164,6 +164,25 @@ export async function finishAuthoringRecording<Captured>(
   return session;
 }
 
+function interactionLabel(
+  interaction: AuthoringInteraction,
+  targetKind: AuthoringSession["target"]["kind"],
+  targetName?: string,
+): string | undefined {
+  if (interaction.kind === "tap" && targetKind === "browser") {
+    const name = targetName ?? interaction.target.label?.trim() ?? interaction.target.text?.trim();
+    return name ? `Click “${name}”` : "Click the page";
+  }
+  if (targetName) return `Tap “${targetName}”`;
+  if (
+    interaction.kind === "observe" ||
+    interaction.kind === "screenshot" ||
+    interaction.kind === "steps"
+  )
+    return interaction.label;
+  return undefined;
+}
+
 /**
  * Persist one raw intent before device input, then append exactly one terminal
  * outcome after its exit evidence has been captured. A crash at either write
@@ -183,8 +202,7 @@ export async function recordAuthoringInteraction<Captured>(
   let entranceEvidence: AuthoringEvidence[] = [];
   let executable = interaction;
   let targetName: string | undefined;
-  // Name what was clicked (devices and browsers alike) so the step reads
-  // "Tap “Business”" and replays by that control, not by a pixel.
+  // Keep the control name for review and replay a unique selector when available.
   if (
     (interaction.kind === "tap" &&
       !interaction.applied &&
@@ -339,6 +357,7 @@ export async function recordAuthoringInteraction<Captured>(
   const finishedAt = now();
   const actionId = `action-${randomUUID()}`;
   const steps = stepsForInteraction(executable, actionId, session.group);
+  const label = fullPage?.label ?? interactionLabel(interaction, session.target.kind, targetName);
   const action: AuthoringAction = {
     id: actionId,
     source: actionSource(interaction),
@@ -362,15 +381,7 @@ export async function recordAuthoringInteraction<Captured>(
           proofStatus: authoringTransitionProofStatus(entrance, captured.observation),
         }
       : {}),
-    ...(fullPage
-      ? { label: fullPage.label }
-      : targetName
-        ? { label: `Tap “${targetName}”` }
-        : (interaction.kind === "observe" || interaction.kind === "screenshot") && interaction.label
-          ? { label: interaction.label }
-          : interaction.kind === "steps" && interaction.label
-            ? { label: interaction.label }
-            : {}),
+    ...(label ? { label } : {}),
     ...(fullPage?.fullPage ? { fullPage: fullPage.fullPage } : {}),
     ...(interaction.kind === "tap" && interaction.browserResolution
       ? { browserResolution: interaction.browserResolution }

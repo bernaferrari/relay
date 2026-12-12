@@ -359,6 +359,60 @@ for (const changed of ["mismatched", "ambiguous"] as const) {
   });
 }
 
+test("browser recording names a point from its entrance control and keeps the original click in evidence", async () => {
+  let tick = 100;
+  const session = recordingSession();
+  session.target = { kind: "browser", platform: "browser", targetId: "browser-1" };
+  const entrance = observation("entrance", 110);
+  entrance.bounds = { width: 1280, height: 800 };
+  entrance.proof!.semantics = { status: "current", capturedAt: 110, fingerprint: "entrance" };
+  entrance.nodes = [
+    {
+      role: "button",
+      label: "Pay now",
+      content: "Pay now",
+      hittable: true,
+      rect: { x: 8, y: 8, width: 67, height: 21 },
+    },
+  ];
+  const exit = observation("exit", 120);
+  exit.nodes = [{ ...entrance.nodes[0], label: "Done" }];
+  const point = { x: 42, y: 19, referenceBounds: entrance.bounds };
+  let dispatched = false;
+  const recorded = await recordAuthoringInteraction(
+    session,
+    { kind: "tap", target: { point } },
+    {
+      async observe() {
+        return dispatched ? "exit" : "entrance";
+      },
+      async execute(_session, interaction) {
+        assert.deepEqual(interaction, { kind: "tap", target: { label: "Pay now" } });
+        dispatched = true;
+      },
+    },
+    dependencies({
+      now: () => ++tick,
+      async persistObservation(key) {
+        return { observation: key === "entrance" ? entrance : exit, evidence: [] };
+      },
+      async persistEvidence() {
+        throw new Error("No video expected");
+      },
+      async writeSession() {},
+    }),
+  );
+  const action = recorded.take!.revisions.at(-1)!.actions[0]!;
+  assert.equal(action.label, "Click “Pay now”");
+  const step = action.steps[0]!;
+  assert.equal(step.kind, "tap");
+  assert.deepEqual(step.target, { label: "Pay now" });
+  const raw = recorded.take!.rawEvents![1]!;
+  assert.equal(raw.kind, "interaction-intent");
+  assert.equal(raw.interaction.kind, "tap");
+  assert.deepEqual(raw.interaction.target?.point, point);
+});
+
 test("interaction lifecycle writes the raw intent before dispatch and links its terminal outcome", async () => {
   let tick = 100;
   const writes: string[][] = [];

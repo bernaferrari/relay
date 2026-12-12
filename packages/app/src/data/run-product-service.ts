@@ -104,6 +104,7 @@ export type RunProductService = {
   loadFrame?(runId: string, framePath: string): Promise<Blob>;
   /** The running job as it is now: title, status, steps, and frames so far. */
   liveJob?(jobId: string): Promise<Record<string, unknown> | undefined>;
+  resumeJob?(jobId: string): Promise<void>;
   /** A frame of a job that is still running (its report is not saved yet). */
   loadLiveFrame?(jobId: string, framePath: string): Promise<Blob>;
   getRawEvidence(runId: string): Promise<unknown>;
@@ -359,6 +360,9 @@ export function createRunProductService(platform: Platform): RunProductService {
       const result = await (await runtime()).client.invoke("run.trace-pack.get", { runId });
       return runEvidenceExportDocument(runId, result);
     },
+    async resumeJob(jobId) {
+      await (await relayClient()).invoke("job.resume", { jobId });
+    },
     async liveJob(jobId) {
       try {
         const { job } = await (await relayClient()).invoke("job.get", { jobId });
@@ -485,13 +489,15 @@ export function projectWorkflowlessExecution(job: OperationRecord, runId: string
   const value = workflowRecord(job) ?? {};
   const status = workflowText(value.status)?.toLowerCase() ?? "unknown";
   const phase =
-    status === "cancelled" || status === "canceled"
-      ? "cancelled"
-      : ["ok", "healed", "succeeded", "completed"].includes(status)
-        ? "succeeded"
-        : ["error", "failed"].includes(status)
-          ? "failed"
-          : "running";
+    status === "paused"
+      ? "paused"
+      : status === "cancelled" || status === "canceled"
+        ? "cancelled"
+        : ["ok", "healed", "succeeded", "completed"].includes(status)
+          ? "succeeded"
+          : ["error", "failed"].includes(status)
+            ? "failed"
+            : "running";
   const progress = workflowRecord(value.progress);
   return {
     status: phase,
@@ -503,7 +509,10 @@ export function projectWorkflowlessExecution(job: OperationRecord, runId: string
       phase,
       version: `${runId}:${status}`,
       progress: {
-        label: workflowText(progress?.label) ?? (phase === "running" ? "Running" : status),
+        label:
+          phase === "paused"
+            ? "Run paused"
+            : (workflowText(progress?.label) ?? (phase === "running" ? "Running" : status)),
         ...(workflowNumber(progress?.completed) === undefined
           ? {}
           : { completed: workflowNumber(progress?.completed) }),
@@ -511,7 +520,8 @@ export function projectWorkflowlessExecution(job: OperationRecord, runId: string
           ? {}
           : { total: workflowNumber(progress?.total) }),
       },
-      allowedNextActions: phase === "running" ? ["inspect", "cancel"] : ["inspect"],
+      allowedNextActions:
+        phase === "running" || phase === "paused" ? ["inspect", "cancel"] : ["inspect"],
       problems: [],
       evidenceRefs: [],
     },

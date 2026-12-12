@@ -149,6 +149,16 @@ async function fillSearch(value: string) {
 }
 
 describe("Devices catalog", () => {
+  it("counts local browsers inside the browser section even when there are no remote sites", async () => {
+    await render("/devices", {
+      listDevices: async () => [],
+      listSpaces: async () => spaces.slice(0, 4),
+    });
+    const heading = document.querySelector("#browser-list-title");
+    expect(heading?.textContent).toMatch(/Browsers\s*4/u);
+    expect(heading?.closest("section")?.textContent).toContain("Local browsers");
+  });
+
   it("shows canonical browser choices while connected-device discovery is blocked", async () => {
     await render("/devices?q=grok", { listDevices: () => new Promise(() => {}) });
 

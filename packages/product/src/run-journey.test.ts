@@ -536,6 +536,7 @@ test("start forwards the exact account binding instead of dropping it", async ()
     testId: "checkout",
     appMapId: "app-1",
     targetId: "browser-1",
+    targetKind: "browser",
     engine: "chromium",
     account: { kind: "fixture", accountId: "acct-member", accountRevision: "7" },
   });
@@ -543,14 +544,63 @@ test("start forwards the exact account binding instead of dropping it", async ()
     account?: unknown;
     engine?: unknown;
     targetId?: unknown;
+    targetKind?: unknown;
     testId?: unknown;
   };
   assert.equal(intent.testId, "checkout");
   assert.equal(intent.targetId, "browser-1");
+  assert.equal(intent.targetKind, "browser");
   assert.equal(intent.engine, "chromium");
   assert.deepEqual(intent.account, {
     kind: "fixture",
     accountId: "acct-member",
     accountRevision: "7",
   });
+});
+
+test("only an exact unstarted once-per-run preview exposes human review information", async () => {
+  const input = { testId: "test-1", appMapId: "app-1", targetId: "pixel-9", documentRevision: 7 };
+  const guarded = {
+    schemaVersion: 1,
+    confirmation: "once-per-run",
+    level: "guarded",
+    externalEffects: ["permission-change"],
+    reasons: [{ code: "permission", explanation: "Change permissions on the device." }],
+    cleanupRequired: true,
+    expectedAppBoundaries: [],
+  };
+  async function review(risk: unknown, request = input) {
+    const started = snapshot("blocked", 1, {
+      workflow: undefined,
+      execution: undefined,
+      compiled: { plan: {}, preflight: { executionRisk: risk } } as RunTestSnapshot["compiled"],
+      problems: [
+        {
+          code: "risk-confirmation-required",
+          retryable: true,
+          title: "Review needed",
+          detail: "Review the effects.",
+          recovery: "Approve this run.",
+        },
+      ],
+    });
+    return (await createProductRunJourney({ jobs: jobsFor({ started }) }).start(request))
+      .riskReview;
+  }
+  assert.deepEqual(await review(guarded), {
+    reasons: ["Change permissions on the device."],
+    externalEffects: ["permission-change"],
+    cleanupRequired: true,
+  });
+  for (const invalid of [
+    undefined,
+    { ...guarded, level: "prohibited" },
+    { ...guarded, confirmation: "per-step" },
+    { ...guarded, confirmation: "human-only" },
+    { ...guarded, confirmation: "none" },
+    { ...guarded, externalEffects: ["unexpected"] },
+  ])
+    assert.equal(await review(invalid), undefined);
+  assert.equal(await review(guarded, { ...input, documentRevision: 8 }), undefined);
+  assert.equal(await review(guarded, { ...input, targetId: "another" }), undefined);
 });

@@ -61,6 +61,7 @@ function planResultListTitle(run: ProductRunSummary): string {
 function planResultPhase(siblings: readonly ProductRunSummary[]): ProductRunPhase {
   const grid = summarizePlanRuns(siblings);
   if (grid.cells.running) return "running";
+  if (siblings.some((run) => run.phase === "paused")) return "paused";
   if (grid.cells.pending) return "queued";
   if (grid.cells["check-failed"] || grid.cells["could-not-run"]) return "failed";
   if (grid.cells.cancelled) return "cancelled";
@@ -85,7 +86,8 @@ function summarizePlanRuns(siblings: readonly ProductRunSummary[]) {
 }
 
 function planResultCase(run: ProductRunSummary): PlanResultCase {
-  const status = run.outcome === "passed" ? "passed" : run.phase;
+  const status =
+    run.outcome === "passed" ? "passed" : run.phase === "paused" ? "pending" : run.phase;
   const reviewRequired = run.outcome === "uncertain" || run.review?.status === "pending";
   return {
     status,
@@ -100,6 +102,7 @@ export function planResultListCause(run: ProductRunSummary): string | undefined 
   if (run.outcome === "harness-failure") return "Could not run";
   if (run.review?.status === "pending" || run.outcome === "uncertain") return "Needs review";
   if (run.phase === "queued") return "Waiting to start";
+  if (run.phase === "paused") return "Paused";
   if (run.phase === "running") return "In progress";
   if (run.phase === "cancelled") return "Cancelled";
   if (run.phase === "failed") return "Could not complete";

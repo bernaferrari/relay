@@ -42,7 +42,7 @@ export type Device = {
   capture: {
     snapshot: (
       options?: Parameters<NativeDevice["capture"]["snapshot"]>[0],
-    ) => Promise<{ nodes?: SnapshotNode[] }>;
+    ) => Promise<{ nodes?: SnapshotNode[]; viewport?: { width: number; height: number } }>;
     screenshot: (
       options?: Parameters<NativeDevice["capture"]["screenshot"]>[0],
     ) => Promise<{ path?: string; base64?: string }>;

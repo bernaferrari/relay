@@ -427,3 +427,65 @@ test("nested source refusal remains the parent's primary failure and cannot invo
   assert.equal((cleanup?.data as { status?: string })?.status, "skipped");
   assert.equal(value.ctx.runtime?.navigationCursor?.status, "unknown");
 });
+
+test("a failed browser destination is a final product verdict, not a recovery prompt", async () => {
+  const compiled = compile();
+  const expected = observeScreenIdentity([{ role: "heading", label: "Order complete" }]);
+  const destination: RecipeStep = {
+    kind: "expect-screen",
+    screenId: "receipt",
+    screenTitle: "Place order",
+    fingerprint: expected.fingerprint,
+    observations: [expected],
+    evidenceSurface: "ordinary",
+    timeoutMs: 0,
+  };
+  compiled.graph.receipt = {
+    ...compiled.root,
+    id: "receipt",
+    steps: [
+      destination,
+      { kind: "expect", condition: "visible", target: { text: "Order complete" } },
+    ],
+  };
+  const { run, job, ctx } = execution(compiled);
+  job.artifacts.push({ kind: "app-map-test-plan", capturedAt: 1, data: compiled.plan });
+  ctx.observeVisualFingerprint = async () => "different-screen";
+  await assert.rejects(
+    run({ ...destination, check: compiled.checkMetadata }),
+    /Expected “Order complete”, but saw “Home”/u,
+  );
+  const result = job.artifacts.find((item) => item.kind === "campaign-check-result");
+  assert.ok(result);
+  assert.equal((result.data as { status: string }).status, "failed");
+  assert.ok(job.artifacts.some((item) => item.kind === "campaign-check-evidence"));
+  assert.ok(
+    !job.artifacts.some(
+      (item) =>
+        item.kind === "human-intervention-requested" || item.kind === "campaign-check-deferred",
+    ),
+  );
+  assert.equal(ctx.runtime?.navigationCursor?.status, "unknown");
+});
+
+test("an explicit browser visibility assertion is allowed to fail without automatic recovery", async () => {
+  const compiled = compile();
+  const { run, job } = execution(compiled);
+  job.artifacts.push({ kind: "app-map-test-plan", capturedAt: 1, data: compiled.plan });
+  await assert.rejects(
+    run({
+      kind: "expect",
+      condition: "visible",
+      target: { text: "Missing confirmation" },
+      timeoutMs: 0,
+      check: compiled.checkMetadata,
+    }),
+    /not visible/u,
+  );
+  assert.ok(
+    !job.artifacts.some(
+      (item) =>
+        item.kind === "human-intervention-requested" || item.kind === "campaign-check-deferred",
+    ),
+  );
+});

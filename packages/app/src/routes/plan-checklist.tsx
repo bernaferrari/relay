@@ -2,13 +2,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useRouteContext } from "@tanstack/react-router";
 import { Button } from "@relay/ui-react/components/button";
-import type { ProductRunSummary } from "@relay/product/catalog";
+import { isActiveRunPhase, type ProductRunSummary } from "@relay/product/catalog";
 import {
   CircleAlert,
   CircleCheck,
   CircleDashed,
   Eye,
   LoaderCircle,
+  PauseCircle,
   TriangleAlert,
 } from "lucide-react";
 import { catalogQueryKeys } from "../data/catalog-queries";
@@ -17,10 +18,18 @@ import { relativeTime } from "#lib/relative-time";
 
 type PlanTest = { id: string; name: string; status: string };
 
-export type CheckState = "passed" | "review" | "failed" | "blocked" | "running" | "not-run";
+export type CheckState =
+  | "passed"
+  | "review"
+  | "failed"
+  | "blocked"
+  | "running"
+  | "paused"
+  | "not-run";
 
 export function checkState(run: ProductRunSummary | undefined): CheckState {
   if (!run) return "not-run";
+  if (run.phase === "paused") return "paused";
   if (run.phase === "queued" || run.phase === "running") return "running";
   if (
     run.phase === "failed" ||
@@ -74,8 +83,8 @@ export function latestCycleRuns(
 export function aggregateCheckState(runs: readonly ProductRunSummary[]): CheckState {
   const states = runs.map(checkState);
   return (
-    (["failed", "blocked", "running", "review", "not-run", "passed"] as const).find((state) =>
-      states.includes(state),
+    (["failed", "blocked", "paused", "running", "review", "not-run", "passed"] as const).find(
+      (state) => states.includes(state),
     ) ?? "not-run"
   );
 }
@@ -93,6 +102,7 @@ const STATE_PRESENTATION: Record<
   review: { label: "To review", icon: Eye, className: "text-warning-foreground" },
   failed: { label: "Failed", icon: CircleAlert, className: "text-destructive" },
   blocked: { label: "Could not run", icon: TriangleAlert, className: "text-warning-foreground" },
+  paused: { label: "Paused", icon: PauseCircle, className: "text-warning-foreground" },
   running: { label: "Running", icon: LoaderCircle, className: "text-info-foreground" },
   "not-run": {
     label: "Not run yet",
@@ -150,9 +160,7 @@ export function PlanChecklist({
     queryFn: () => catalogService.listRuns({ appMapId: appId }),
     staleTime: 5_000,
     refetchInterval: (query) =>
-      query.state.data?.some((run) => run.phase === "queued" || run.phase === "running")
-        ? 3_000
-        : 30_000,
+      query.state.data?.some((run) => isActiveRunPhase(run.phase)) ? 3_000 : 30_000,
   });
   const latest = latestCycleRuns(
     runs.data ?? [],

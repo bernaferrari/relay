@@ -220,6 +220,7 @@ are welcome.
 vp check          # formatting and lint
 pnpm typecheck    # type checks
 pnpm test         # tests
+pnpm test:recorded-browser  # record, replay, break and repair a local checkout in Chrome
 pnpm dev:site     # the landing page and docs
 ```
 

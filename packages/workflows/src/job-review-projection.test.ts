@@ -67,6 +67,16 @@ test("a run without reviewable captures stays exactly as verifiable as before", 
   assert.equal(snapshot.problems.length, 0);
 });
 
+test("a paused job keeps its authored title and live controls", () => {
+  const snapshot = snapshotFromJob({
+    frozen,
+    job: { ...job({ status: "paused" }), title: "Checkout" },
+  });
+  assert.equal(snapshot.title, "Checkout");
+  assert.equal(snapshot.phase, "paused");
+  assert.deepEqual(snapshot.allowedNextActions, ["inspect", "cancel"]);
+});
+
 test("active runs never claim review incompleteness", () => {
   for (const status of ["queued", "running", "paused"]) {
     const snapshot = snapshotFromJob({

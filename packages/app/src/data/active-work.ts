@@ -1,4 +1,4 @@
-import type { ProductRunSummary } from "@relay/product/catalog";
+import { isActiveRunPhase, type ProductRunSummary } from "@relay/product/catalog";
 import type { ProductRecordingState } from "./recording-product-service";
 import type { RunPointer } from "./run-pointer";
 
@@ -11,7 +11,7 @@ export type ActiveWorkItem = {
   detail: string;
   status: string;
   /** Execution truth is separate from the fact that this work can be reopened. */
-  activity: "running" | "queued" | "draft" | "unknown";
+  activity: "running" | "queued" | "paused" | "draft" | "unknown";
   href: string;
 };
 
@@ -52,19 +52,25 @@ export function collectActiveWork(input: {
       batches.set(run.batchId, current);
       continue;
     }
-    if (run.phase === "queued" || run.phase === "running") items.push(runItem(run));
+    if (isActiveRunPhase(run.phase)) items.push(runItem(run));
   }
   for (const [batchId, batchRuns] of batches) {
-    if (!batchRuns.some((run) => run.phase === "queued" || run.phase === "running")) continue;
-    const completed = batchRuns.filter((run) => run.phase !== "queued" && run.phase !== "running");
+    if (!batchRuns.some((run) => isActiveRunPhase(run.phase))) continue;
+    const completed = batchRuns.filter((run) => !isActiveRunPhase(run.phase));
+    const activity = batchRuns.some((run) => run.phase === "running")
+      ? "running"
+      : batchRuns.some((run) => run.phase === "paused")
+        ? "paused"
+        : "queued";
     const total = Math.max(...batchRuns.map((run) => run.caseCount ?? 0), batchRuns.length);
     items.push({
       id: `batch:${batchId}`,
       kind: "batch",
       title: batchRuns[0]?.testName ?? batchRuns[0]?.title ?? "Run Across",
       detail: `${completed.length} of ${total} cases finished`,
-      status: batchRuns.some((run) => run.phase === "running") ? "Running across" : "Queued",
-      activity: batchRuns.some((run) => run.phase === "running") ? "running" : "queued",
+      status:
+        activity === "running" ? "Running across" : activity === "paused" ? "Paused" : "Queued",
+      activity,
       href: `/batches/${encodeURIComponent(batchId)}`,
     });
   }
@@ -90,8 +96,8 @@ function runItem(run: ProductRunSummary): ActiveWorkItem {
     kind: "run",
     title: run.testName ?? run.title,
     detail: run.targetName ?? (run.phase === "queued" ? "Waiting for a target" : "Live run"),
-    status: run.phase === "queued" ? "Queued" : "Running",
-    activity: run.phase === "queued" ? "queued" : "running",
+    status: run.phase === "queued" ? "Queued" : run.phase === "paused" ? "Paused" : "Running",
+    activity: isActiveRunPhase(run.phase) ? run.phase : "unknown",
     href: `/runs/${encodeURIComponent(run.id)}`,
   };
 }

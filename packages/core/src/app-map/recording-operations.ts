@@ -1,6 +1,6 @@
 import { recordedActions } from "./recording-actions.js";
 import { capturedScreenTitle, newDestinationTitle } from "./captured-screen-title.js";
-import { equivalentScreenCapture } from "./equivalent-screen-capture.js";
+import { equivalentScreenCapture, browserScreenForRecording } from "./equivalent-screen-capture.js";
 import { createHash } from "node:crypto";
 import type {
   AuthoringAction,
@@ -103,11 +103,15 @@ function entityScope(map: AppMap) {
   return { organizationId: map.organizationId, projectId: map.projectId, appMapId: map.id };
 }
 
-function findObservedScreen(map: AppMap, observation?: AuthoringObservation): Screen | undefined {
-  const semantic =
-    hasCurrentAuthoringSemantics(observation?.proof) && (observation?.nodes?.length ?? 0) >= 5
-      ? semanticObservation(observation)?.fingerprint
-      : undefined;
+function findObservedScreen(
+  map: AppMap,
+  observation?: AuthoringObservation,
+  browserProfileId?: string,
+): Screen | undefined {
+  const current = hasCurrentAuthoringSemantics(observation?.proof)
+    ? semanticObservation(observation)
+    : undefined;
+  const semantic = (observation?.nodes?.length ?? 0) >= 5 ? current?.fingerprint : undefined;
   const fingerprints = [observation?.screen.fingerprint, semantic].filter(
     (value): value is string => Boolean(value),
   );
@@ -119,6 +123,9 @@ function findObservedScreen(map: AppMap, observation?: AuthoringObservation): Sc
         screen.identity?.aliases?.includes(fingerprint),
     ),
   );
+  if (browserProfileId && current?.nodes.length && matches.length) {
+    return browserScreenForRecording(map, matches, browserProfileId, current);
+  }
   return matches.length === 1
     ? matches[0]
     : matches.length
@@ -744,10 +751,11 @@ function applyRecordedConnection(
   if (input.pendingConnectionId && !pending) {
     appMapFail("missing-reference", "Pending connection no longer exists");
   }
+  const browserProfileId = input.target.kind === "browser" ? input.targetProfile?.id : undefined;
   const requestedSourceId = input.sourceScreenId ?? pending?.fromScreenId;
   let source = requestedSourceId
     ? map.screens[requestedSourceId]
-    : findObservedScreen(map, input.before);
+    : findObservedScreen(map, input.before, browserProfileId);
   if (requestedSourceId && !source) {
     appMapFail("missing-reference", "Source screen no longer exists");
   }
@@ -783,7 +791,7 @@ function applyRecordedConnection(
       ? map.screens[requestedDestinationId]
       : forceNewScreen
         ? undefined
-        : findObservedScreen(map, input.after);
+        : findObservedScreen(map, input.after, browserProfileId);
     if (requestedDestinationId && !screen) {
       appMapFail("missing-reference", "Destination screen no longer exists");
     }

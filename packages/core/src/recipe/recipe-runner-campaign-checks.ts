@@ -27,6 +27,7 @@ import {
   retainFailedCampaignPrerequisite,
 } from "./recipe-runner-campaign-support.js";
 import { isCancel } from "./recipe-runner-support.js";
+import { RecipeAssertionError } from "./recipe-wait-policy.js";
 import { isTargetUnavailableError } from "../target/target-unavailable.js";
 import {
   coverageOutcomesFromArtifacts,
@@ -696,9 +697,17 @@ export async function runCampaignCheck(
   if (cleanupError) {
     await captureCampaignFailureEvidence(device, step.check, ctx, startedAt, message, "cleanup");
   }
+  // A failed browser assertion is the verdict for this Test. Deferring it
+  // would run a subsequent step from an unproven screen and turn a product
+  // failure into an unrelated request for manual recovery.
+  const failedBrowserAssertion =
+    primaryError instanceof RecipeAssertionError &&
+    !cleanupError &&
+    ctx.job?.targetContext?.kind === "browser" &&
+    ctx.job.artifacts.some((item) => item.kind === "app-map-test-plan");
   const failedConfirmationTransitionId =
     useCanonicalRecovery && recovery?.transitionId ? recovery.transitionId : undefined;
-  if (failedConfirmationTransitionId) {
+  if (failedConfirmationTransitionId && !failedBrowserAssertion) {
     await captureCampaignRecoveryIntervention(
       device,
       step.check,
@@ -729,7 +738,12 @@ export async function runCampaignCheck(
       `transition circuit opened: ${failedConfirmationTransitionId} — canonical confirmation failed`,
     );
   }
-  if (recovery && options.allowDefer !== false && !failedConfirmationTransitionId) {
+  if (
+    recovery &&
+    options.allowDefer !== false &&
+    !failedConfirmationTransitionId &&
+    !failedBrowserAssertion
+  ) {
     if (leafTransitionId) {
       const currentProof = transitionProofs[leafTransitionId];
       if (currentProof?.status !== "verified") {
@@ -796,6 +810,7 @@ export async function runCampaignCheck(
     `check failed: ${step.check.title} — ${message}${coverage.coverageNote ? ` — ${coverage.coverageNote}` : ""}`,
   );
   disarmCompensatingCleanup(cancellationCleanupJobId);
+  if (failedBrowserAssertion) throw primaryError;
 }
 
 /** Finish the coverage pass without moving the device again. The original

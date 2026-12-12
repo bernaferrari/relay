@@ -7,6 +7,7 @@ const SEGMENTS: readonly { state: RunState; className: string; label: string }[]
   { state: "review", className: "bg-warning", label: "to review" },
   { state: "failed", className: "bg-destructive", label: "failed" },
   { state: "blocked", className: "bg-warning-foreground", label: "could not run" },
+  { state: "paused", className: "bg-warning", label: "paused" },
   { state: "running", className: "bg-brand", label: "running" },
   { state: "not-run", className: "bg-muted-foreground/25", label: "not run" },
 ];

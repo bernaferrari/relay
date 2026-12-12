@@ -156,6 +156,10 @@ function ancestorChainIncludes(
 function isUsableTapTarget(node: SnapshotNode): boolean {
   const rect = node.rect;
   if (!rect) return false;
+  // Browser snapshots carry rendered content and DOM hit testing. A small
+  // button near (0, 0) is in the page, outside any native status bar.
+  if (node.content !== undefined)
+    return node.hittable === true && rect.width > 0 && rect.height > 0;
   if (rect.width * rect.height < 40 * 24) return false;
   if (rect.y + rect.height <= 36 && rect.x + rect.width <= 80) return false;
   return true;

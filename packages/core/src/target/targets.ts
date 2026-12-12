@@ -238,7 +238,7 @@ export function preflightTargetCached(
   if (!options.fresh && cached && cached.key === key && cached.expiresAt > now) {
     return cached.result;
   }
-  const result = preflightTarget(target);
+  const result = preflightTarget(target, { backgroundCleanup: true });
   const entry = { key, expiresAt: now + PREFLIGHT_FAIL_TTL_MS, result };
   preflightCache.set(target.id, entry);
   result.then(
@@ -253,7 +253,10 @@ export function preflightTargetCached(
   return result;
 }
 
-export async function preflightTarget(target: TargetDefinition): Promise<TargetPreflight> {
+export async function preflightTarget(
+  target: TargetDefinition,
+  options: { backgroundCleanup?: boolean } = {},
+): Promise<TargetPreflight> {
   if (target.kind !== "browser" || !target.browser)
     throw new Error("only managed browser targets use this preflight");
   const environment = compileBrowserEnvironment(target.browser.environment ?? {});
@@ -369,7 +372,10 @@ export async function preflightTarget(target: TargetDefinition): Promise<TargetP
         message: error instanceof Error ? error.message : String(error),
       });
     } finally {
-      await browser?.close().catch(() => undefined);
+      // Navigation is final and this disposable browser shares no context with
+      // the proof. Long-lived hosts can start the next operation during cleanup.
+      const closing = browser?.close().catch(() => undefined);
+      if (!options.backgroundCleanup) await closing;
     }
   }
   return {

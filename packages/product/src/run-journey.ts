@@ -1,4 +1,5 @@
 import { createRelayRunOutcomeJobs } from "@relay/workflows/run-outcomes";
+import { executionRiskSchema, type ExecutionExternalEffect } from "@relay/protocol";
 import type {
   AppMapTestStartup,
   AuthoringTarget,
@@ -68,7 +69,15 @@ export type ProductRunReport = {
   };
 };
 
+/** Public effects of an unstarted, single-run review. No plans or provider data. */
+export type ProductRunRiskReview = {
+  reasons: readonly string[];
+  externalEffects: readonly ExecutionExternalEffect[];
+  cleanupRequired: boolean;
+};
+
 export type ProductRunState = {
+  readonly riskReview?: ProductRunRiskReview;
   readonly status: ProductRunStatus;
   /** Durable continuation identity suitable for persistence across routes. */
   readonly workflow?: DurableWorkflowHandle;
@@ -94,6 +103,7 @@ export type ProductRunStartInput = {
   documentRevision?: number;
   /** A selected ready target. Relay rejects targets that are not runnable. */
   targetId?: string;
+  targetKind?: AuthoringTarget["kind"];
   /** Optional saved evidence profile; distinct from the runtime target id. */
   targetProfileId?: string;
   sourceRevision?: SourceRevision;
@@ -250,6 +260,45 @@ function copySnapshot(snapshot: RunTestSnapshot): ProductRunSnapshot {
       kind: "run" as const,
       id: boundedString(ref.id),
     })),
+  };
+}
+
+/** A retryable problem by itself is never permission to offer a one-click run. */
+function startRiskReview(
+  input: ProductRunStartInput,
+  snapshot: RunTestSnapshot,
+): ProductRunRiskReview | undefined {
+  const frozen = snapshot.frozen;
+  const [problem] = snapshot.problems;
+  if (
+    input.confirmRisk ||
+    snapshot.phase !== "blocked" ||
+    snapshot.workflow ||
+    snapshot.execution ||
+    snapshot.problems.length !== 1 ||
+    problem?.code !== "risk-confirmation-required" ||
+    problem.retryable !== true ||
+    !frozen ||
+    frozen.testId !== input.testId ||
+    frozen.appMapId !== input.appMapId ||
+    frozen.appMapRevision !== input.documentRevision ||
+    frozen.target.targetId !== input.targetId ||
+    (input.targetKind && frozen.target.kind !== input.targetKind) ||
+    (input.targetProfileId && input.targetProfileId !== frozen.targetProfileId)
+  )
+    return undefined;
+  const parsed = executionRiskSchema.safeParse(snapshot.compiled?.preflight.executionRisk);
+  if (
+    !parsed.success ||
+    parsed.data.confirmation !== "once-per-run" ||
+    parsed.data.level === "prohibited"
+  )
+    return undefined;
+  const risk = parsed.data;
+  return {
+    reasons: [...new Set(risk.reasons.map((reason) => reason.explanation))],
+    externalEffects: [...new Set(risk.externalEffects)],
+    cleanupRequired: risk.cleanupRequired,
   };
 }
 
@@ -438,6 +487,7 @@ export function createProductRunJourney(input: { jobs: RunJobs }): ProductRunJou
           ? { revision: { exact: input.documentRevision } }
           : {}),
         ...(input.targetId ? { targetId: input.targetId } : {}),
+        ...(input.targetKind ? { targetKind: input.targetKind } : {}),
         ...(input.targetProfileId ? { targetProfileId: input.targetProfileId } : {}),
         ...(input.sourceRevision ? { sourceRevision: structuredClone(input.sourceRevision) } : {}),
         ...(input.startup ? { startup: structuredClone(input.startup) } : {}),
@@ -446,7 +496,9 @@ export function createProductRunJourney(input: { jobs: RunJobs }): ProductRunJou
         ...(input.account ? { account: structuredClone(input.account) } : {}),
         ...(input.confirmRisk ? { confirmRisk: true } : {}),
       });
-      return publish(snapshot, "start", { select: true });
+      const state = publish(snapshot, "start", { select: true });
+      const riskReview = startRiskReview(input, snapshot);
+      return riskReview ? { ...state, riskReview } : state;
     } catch (error) {
       return publishIdleRecovery(error, "start");
     }

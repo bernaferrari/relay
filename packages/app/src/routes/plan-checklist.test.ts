@@ -31,6 +31,7 @@ const summary = (patch: Record<string, number>) => ({
 describe("plan checklist", () => {
   it("turns a run into the one state a person acts on", () => {
     expect(checkState(undefined)).toBe("not-run");
+    expect(checkState(run({ phase: "paused" }))).toBe("paused");
     expect(checkState(run({ phase: "running" }))).toBe("running");
     expect(checkState(run({ outcome: "passed" }))).toBe("passed");
     expect(checkState(run({ captureSummary: summary({ pending: 2, changed: 1 }) }))).toBe("review");

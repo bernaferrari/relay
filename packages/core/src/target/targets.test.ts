@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
 import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
@@ -33,6 +34,7 @@ import {
   deleteTarget,
   listTargets,
   preflightTarget,
+  preflightTargetCached,
   saveBrowserTarget,
 } from "./targets.js";
 
@@ -637,3 +639,43 @@ test("managed browser adapter supports canonical snapshots, clicks, video, and s
     supervisor.close();
   }
 });
+
+test(
+  "picker readiness awaits navigation but not delayed browser shutdown",
+  { timeout: 5000 },
+  async (t) => {
+    const target = await saveBrowserTarget({
+      name: "Picker readiness",
+      startUrl,
+      environment: { channel: "chrome" },
+    });
+    let complete!: () => void;
+    const shutdown = new Promise<void>((resolve) => {
+      complete = resolve;
+    });
+    const close = t.mock.fn(() => shutdown);
+    const goto = t.mock.fn(async () => undefined);
+    const launch = t.mock.method(chromium, "launch", async () => ({
+      newContext: async () => ({
+        newPage: async () => ({
+          goto,
+          url: () => startUrl,
+        }),
+      }),
+      close,
+    }));
+    try {
+      const ready = preflightTargetCached(target);
+      assert.equal(ready, preflightTargetCached(target));
+
+      const result = await ready;
+      assert.equal(result.ok, true);
+      assert.equal(goto.mock.callCount(), 1);
+      assert.equal(close.mock.callCount(), 1);
+      assert.equal(launch.mock.callCount(), 1);
+    } finally {
+      complete();
+      await deleteTarget(target.id);
+    }
+  },
+);

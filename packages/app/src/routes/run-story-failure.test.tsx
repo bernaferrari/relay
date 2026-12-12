@@ -198,3 +198,15 @@ it("puts a URL in a failure reason on its own line, without the sentence's perio
   expect(host.querySelector("code")?.textContent).toBe("http://127.0.0.1:4173/checkout");
   expect(host.textContent).toBe("Nothing answered athttp://127.0.0.1:4173/checkout");
 });
+
+it("describes an unexpected destination without treating the screen name as a verb", () => {
+  const panel = render({
+    id: "destination",
+    kind: "verify",
+    state: "failed",
+    label: "On Pay now",
+    detail: "Expected “Done”, but saw “Declined”.",
+  });
+  expect(panel.querySelector("p")?.textContent).toBe("Screen check failed");
+  expect(panel.textContent).toContain("Expected “Done”, but saw “Declined”.");
+});

@@ -595,3 +595,59 @@ describe("start owned test runs", () => {
     ).toBe(false);
   });
 });
+
+it("never carries consent across request changes, including target kind, inputs, or a batch", async () => {
+  const original = {
+    testId: "shop",
+    appMapId: "checkout",
+    documentRevision: 3,
+    targetId: "chrome",
+    targetKind: "browser" as const,
+    variables: { note: "original" },
+  };
+  let starts = 0;
+  const services = {
+    start: async () => {
+      starts++;
+      return {
+        status: "blocked" as const,
+        recovery: {
+          code: "risk-confirmation-required" as const,
+          retryable: true,
+          title: "Review",
+          detail: "Test uses AI actions.",
+          recovery: "Review this run.",
+        },
+        riskReview: {
+          reasons: ["Test uses AI actions."],
+          externalEffects: [],
+          cleanupRequired: false,
+        },
+      };
+    },
+    inspect: async () => {
+      throw new Error("No inspection for blocked starts");
+    },
+    remember: async () => {
+      throw new Error("No run to remember");
+    },
+    startBatch: async () => {
+      throw new Error("No batch allowed");
+    },
+  };
+  const confirmedReview = await startOwnedTestRun({ ...services, requests: [original] });
+  for (const requests of [
+    [{ ...original, documentRevision: 4 }],
+    [{ ...original, targetKind: "device" as const }],
+    [{ ...original, targetProfileId: "admin" }],
+    [{ ...original, targetId: "other" }],
+    [{ ...original, sourceRevision: { vcs: "git" as const, sha: "abcdef12345" } }],
+    [{ ...original, startup: { mode: "cold" as const } }],
+    [{ ...original, variables: { note: "changed" } }],
+    [original, original],
+  ]) {
+    const result = await startOwnedTestRun({ ...services, requests, confirmedReview });
+    expect(result.recovery?.code).toBe("revision-changed");
+  }
+  expect(starts).toBe(1);
+});

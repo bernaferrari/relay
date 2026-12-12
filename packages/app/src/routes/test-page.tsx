@@ -27,7 +27,7 @@ import {
   summarizeProductStability,
 } from "../data/stability-product-service";
 import { useLatestTestReport } from "../hooks/use-latest-test-report";
-import { PageLoading, RecordingProblem } from "./recording-shared";
+import { PageLoading, RecordingProblem, needsNewRecording } from "./recording-shared";
 import {
   WORKSPACE_DESTINATION_KEY,
   parseWorkspaceDestination,
@@ -36,7 +36,13 @@ import {
   workspaceDestinationQueryKey,
 } from "../layout/destination-summary";
 import { usePairedConfigurationWorkspace } from "../data/use-paired-configuration-workspace";
-import { startOwnedTestRun, testStartRequests } from "../data/start-owned-test-run";
+import { RunRiskDialog } from "./run-risk-dialog";
+import {
+  reviewableTestStart,
+  type OwnedTestRunResult,
+  startOwnedTestRun,
+  testStartRequests,
+} from "../data/start-owned-test-run";
 import { useTestDocumentReview } from "../data/test-document-surface";
 import { ReviewRecordingPage } from "./review-recording-page";
 import { TestRunSettings } from "./test-run-settings";
@@ -204,7 +210,8 @@ export function TestPage() {
     !(usePairs && Object.keys(textInputs.variables).length) &&
     editorState === "saved";
   const start = useMutation({
-    mutationFn: async () => {
+    retry: false,
+    mutationFn: async (confirmedReview: OwnedTestRunResult | void) => {
       if (!test.data || !canStart) {
         throw new TypeError(
           admission.blockers[0]?.detail ?? "Choose a ready device or browser for this run.",
@@ -220,6 +227,7 @@ export function TestPage() {
         throw new TypeError(staleTestMessage);
       }
       return startOwnedTestRun({
+        ...(confirmedReview ? { confirmedReview } : {}),
         requests: testStartRequests({
           usePairedWorkspace: usePairs,
           workspace: paired.workspace,
@@ -227,6 +235,7 @@ export function TestPage() {
           appMapId: test.data.appMapId,
           documentRevision: acknowledged.revision,
           targetId,
+          targetKind: selectedTarget?.kind,
           targetProfileId: admission.start.targetProfileId,
           profiles: profiles.data,
           variables: textInputs.variables,
@@ -256,6 +265,7 @@ export function TestPage() {
     },
     onSuccess: (state) => {
       setStartingRun(undefined);
+      if (state.riskReview) setSettingsOpen(false);
       if (state.batchId) {
         startedForTestId.current = testId;
         void navigate({
@@ -411,6 +421,17 @@ export function TestPage() {
       })
     : undefined;
 
+  const pendingReview = reviewableTestStart(start.data);
+  const riskReview =
+    pendingReview &&
+    pendingReview.request.testId === testId &&
+    pendingReview.request.appMapId === test.data?.appMapId &&
+    pendingReview.request.targetId === targetId &&
+    !usePairs &&
+    !activeRun &&
+    pendingReview.request.documentRevision === editorDocument.data?.revision
+      ? pendingReview.review
+      : undefined;
   const runSettings = (
     <TestRunSettings
       testId={testId}
@@ -497,6 +518,16 @@ export function TestPage() {
         onHistoryOpen={() => setHistoryOpen(true)}
       />
 
+      {riskReview ? (
+        <RunRiskDialog
+          review={riskReview}
+          testName={editorDocument.data?.test.name ?? test.data?.name ?? "Test"}
+          setup={configurationLabel}
+          disabled={!canStart || start.isPending}
+          onCancel={() => start.reset()}
+          onConfirm={() => start.mutate(start.data)}
+        />
+      ) : null}
       {loading ? <PageLoading label="Loading the test and available devices…" /> : null}
       {test.error instanceof AmbiguousTestError ? (
         <ChooseTestApp testId={testId} owners={test.error.owners} />
@@ -534,7 +565,9 @@ export function TestPage() {
                 recovery: "Reload to review its latest steps.",
                 retryable: false,
               }
-            : start.data?.recovery
+            : riskReview
+              ? undefined
+              : start.data?.recovery
         }
         action={
           start.error instanceof TypeError && start.error.message === staleTestMessage ? (
@@ -550,6 +583,29 @@ export function TestPage() {
               }}
             >
               Reload test
+            </Button>
+          ) : needsNewRecording(start.data?.recovery) ? (
+            <Button
+              nativeButton={false}
+              variant="outline"
+              size="sm"
+              render={
+                <Link
+                  to="/tests/new"
+                  search={{
+                    app: test.data?.appMapId,
+                    ...(deviceTest
+                      ? { targetKind: "device" }
+                      : {
+                          site:
+                            editorDocument.data?.test.startUrl ??
+                            editorDocument.data?.test.originApplication,
+                        }),
+                  }}
+                />
+              }
+            >
+              Record new test
             </Button>
           ) : start.data?.recovery?.sourceCode === "raw-evidence-variant-recapture-required" ? (
             <Button
@@ -645,7 +701,9 @@ export function TestPage() {
                         editorDocument.data
                           ? {
                               appMapId: editorDocument.data.appMapId,
-                              startUrl: editorDocument.data.test.originApplication,
+                              startUrl:
+                                editorDocument.data.test.startUrl ??
+                                editorDocument.data.test.originApplication,
                               browserTargetIds: editorDocument.data.browserTargetIds,
                               recentAccountIds: recentAccountIds(recentRuns.data),
                               onPreparedBrowserChange: setPreparedBrowser,

@@ -121,7 +121,7 @@ it("keeps the panel steady while devices are polled after the first search", asy
   } satisfies ComponentProps<typeof TestRunSettings>;
   await act(async () => root!.render(<TestRunSettings {...props} />));
   const steady = host.textContent;
-  expect(steady).toContain("Looking for Android devices");
+  expect(steady).toContain("Connect an Android device");
   expect(steady).toContain("Plug in and unlock your phone");
   // A background poll with the same empty answer must not change a single word.
   await act(async () =>

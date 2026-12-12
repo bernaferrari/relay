@@ -5,6 +5,7 @@ import { runStateDot, runStateLabel, type RunState } from "../components/run-sta
 const SUMMARY_ORDER: readonly RunState[] = [
   "failed",
   "review",
+  "paused",
   "running",
   "passed",
   "cancelled",

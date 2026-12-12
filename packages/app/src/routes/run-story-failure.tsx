@@ -78,9 +78,9 @@ export function RunStoryFailure({
             <>
               {/* Name the action that failed; the step it belongs to is context. */}
               <p className="font-semibold">
-                {action && action.label !== step.title
-                  ? `${action.label} failed`
-                  : `${step.title} failed`}
+                {action?.kind === "verify" && action.label.startsWith("On ")
+                  ? "Screen check failed"
+                  : `${action?.label ?? step.title} failed`}
               </p>
               {numbered ? (
                 <p className="text-xs text-muted-foreground">

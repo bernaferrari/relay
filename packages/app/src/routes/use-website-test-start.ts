@@ -2,6 +2,7 @@ import { useNavigate, useRouteContext } from "@tanstack/react-router";
 import type { ProductAppOption } from "../data/recording-product-service";
 import { recordingQueryKeys } from "../data/recording-queries";
 import { catalogQueryKeys } from "../data/catalog-queries";
+import { ensureWebsiteBrowser } from "./new-test-browser-setup";
 import { websiteHost, type WebsiteAccount } from "./new-test-quick-start";
 
 /**
@@ -54,7 +55,9 @@ export function useDescribeWebsiteTest({
   setProgress(value: string | undefined): void;
   setError(value: string | undefined): void;
 }) {
-  const { testEditorService, queryClient, platform } = useRouteContext({ from: "__root__" });
+  const { testEditorService, browserSpacesService, queryClient, platform } = useRouteContext({
+    from: "__root__",
+  });
   const navigate = useNavigate();
   return async function describeWebsiteTest(goal: string, url: string, account?: WebsiteAccount) {
     const host = websiteHost(url);
@@ -80,6 +83,9 @@ export function useDescribeWebsiteTest({
       );
       const drafted = await testEditorService.draftSteps({ appMapId, goal, startUrl: url });
       if (!drafted.steps.length) throw new Error("Describe at least one thing to do or check.");
+      setProgress("Preparing browser…");
+      const target = account?.targetId ?? (await ensureWebsiteBrowser(browserSpacesService, url));
+      void queryClient.invalidateQueries({ queryKey: ["browser-spaces"] });
       setProgress("Saving test…");
       const document = await testEditorService.createDraft({
         appMapId,
@@ -90,7 +96,11 @@ export function useDescribeWebsiteTest({
       });
       await queryClient.invalidateQueries({ queryKey: catalogQueryKeys.tests });
       await queryClient.invalidateQueries({ queryKey: recordingQueryKeys.apps });
-      await navigate({ to: "/tests/$testId", params: { testId: document.test.id } });
+      await navigate({
+        to: "/tests/$testId",
+        params: { testId: document.test.id },
+        search: { target },
+      });
     } catch (error) {
       setError(
         error instanceof Error && error.message

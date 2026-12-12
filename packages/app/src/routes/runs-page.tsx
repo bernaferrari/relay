@@ -4,7 +4,7 @@ import { RunThumb } from "../components/run-thumb";
 import { RunHistoryDots, runHistoryByRun } from "../components/run-history-dots";
 import { StatusPill, runStateOf, type RunState } from "../components/run-status";
 import { formatDuration } from "../components/run-report-formatters";
-import type { ProductRunSummary } from "@relay/product/catalog";
+import { isActiveRunPhase, type ProductRunSummary } from "@relay/product/catalog";
 import { Tabs, TabsList, TabsTrigger } from "@relay/ui-react/components/tabs";
 import { Button } from "@relay/ui-react/components/button";
 
@@ -75,9 +75,7 @@ export function RunsPage() {
         : catalogService.listRuns({ appMapId: app || undefined, testId: testId || undefined }),
     staleTime: 10_000,
     refetchInterval: (queryState) =>
-      queryState.state.data?.some((run) => run.phase === "queued" || run.phase === "running")
-        ? 3_000
-        : false,
+      queryState.state.data?.some((run) => isActiveRunPhase(run.phase)) ? 3_000 : false,
   });
   const visibleRuns = useMemo(() => {
     const searched = (runs.data ?? []).filter(
@@ -400,12 +398,17 @@ function RunRow({
 
 /** Running work first, then one group per day, newest first. */
 function runsByDay(runs: readonly ProductRunSummary[]) {
-  const live = runs.filter((run) => run.phase === "queued" || run.phase === "running");
+  const live = runs.filter((run) => isActiveRunPhase(run.phase));
   const done = runs
     .filter((run) => !live.includes(run))
     .sort((left, right) => runTime(right) - runTime(left));
   const groups: { label: string; runs: ProductRunSummary[]; live?: boolean }[] = [];
-  if (live.length) groups.push({ label: "Running now", runs: live, live: true });
+  if (live.length)
+    groups.push({
+      label: live.some((run) => run.phase === "paused") ? "Active runs" : "Running now",
+      runs: live,
+      live: true,
+    });
   for (const run of done) {
     const label = dayLabel(runTime(run));
     const group = groups.at(-1);
@@ -449,6 +452,7 @@ function emptyRunTitle(view: RunView) {
 
 function phaseDetail(run: ProductRunSummary) {
   if (run.phase === "queued") return "Waiting to start";
+  if (run.phase === "paused") return "Open to resume";
   if (run.phase === "running") return "In progress";
   if (run.phase === "failed") return "Could not complete";
   if (run.phase === "cancelled") return "Cancelled";

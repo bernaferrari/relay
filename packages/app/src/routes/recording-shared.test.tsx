@@ -363,3 +363,25 @@ it("keeps uncertain review actions neutral unless replay is attributable", async
   expect(replay.textContent).toContain("Could not refresh the recording status");
   expect(replay.textContent).toContain("Operation: Check recording status");
 });
+
+it.each(["raw-evidence-recapture-required", "surface-recapture-required"])(
+  "explains that %s requires new evidence without promising to repair the original",
+  async (sourceCode) => {
+    const host = await render(
+      <RecordingProblem
+        operation="run"
+        recovery={{
+          code: "compile-blocked",
+          sourceCode,
+          title: "Workflow blocked",
+          detail: "Raw accessibility missing",
+          recovery: "Repair the reviewed Test evidence or selector",
+          retryable: false,
+        }}
+      />,
+    );
+    expect(host.textContent).toContain("This test needs a new recording");
+    expect(host.textContent).toContain("The original will stay in your library");
+    expect(host.textContent).not.toContain("selector");
+  },
+);

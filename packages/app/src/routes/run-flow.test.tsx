@@ -519,8 +519,8 @@ describe("recorded test destinations", () => {
       editor,
     );
     await openRunSettings();
-    // The device field stays in place and keeps looking; no browser is offered.
-    expect(document.body.textContent).toContain("Looking for Android devices");
+    // Discovery has finished. Give actionable device guidance without offering a browser.
+    expect(document.body.textContent).toContain("Connect an Android device");
     expect(document.body.textContent).toContain("Plug in and unlock your phone");
     expect(document.querySelector('button[aria-label="Sign in as"]')).toBeNull();
     const field = document.querySelector<HTMLButtonElement>('button[aria-label="Android device"]');
@@ -827,6 +827,100 @@ describe("Run and report", () => {
     expect(
       document.querySelector('#test-run-setup section[aria-label="Run configuration"]'),
     ).not.toBeNull();
+  });
+
+  function riskBlocked(): ProductRunState {
+    return {
+      status: "blocked",
+      recovery: {
+        code: "risk-confirmation-required",
+        action: "start",
+        title: "Approval needed",
+        detail: "This test may change settings.",
+        recovery: "Review this test.",
+        retryable: true,
+      },
+      riskReview: {
+        reasons: ["This test may change settings."],
+        externalEffects: ["permission-change"],
+        cleanupRequired: true,
+      },
+    };
+  }
+
+  it("requires a fresh explicit decision for the exact requested setup and never reuses it", async () => {
+    const fake = fakeRunService();
+    const start = vi.fn<RunProductService["start"]>().mockResolvedValue(riskBlocked());
+    fake.service.start = start;
+    await renderRun(
+      "/tests/test-1?target=emulator-5554",
+      fake.service,
+      platformWithStorage().platform,
+    );
+    await click(button("Run"));
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog?.textContent).toContain("This test may change settings.");
+    expect(dialog?.textContent).toContain("Change permissions");
+    expect(dialog?.textContent).toContain("Pixel 9 Pro");
+    expect(dialog?.textContent).toContain("restore any changes");
+    await click(button("Cancel"));
+    expect(start).toHaveBeenCalledTimes(1);
+    await click(button("Run"));
+    expect(start).toHaveBeenCalledTimes(2);
+    expect(start.mock.calls[1]![0]).not.toHaveProperty("confirmRisk");
+    const confirm = button("Allow and run once");
+    await act(async () => {
+      confirm.click();
+      confirm.click();
+    });
+    await settle();
+    expect(start).toHaveBeenCalledTimes(3);
+    expect(start.mock.calls[2]![0]).toEqual({ ...start.mock.calls[1]![0], confirmRisk: true });
+    expect(start.mock.calls[2]![0]).toMatchObject({
+      documentRevision: 1,
+      targetId: "emulator-5554",
+      targetKind: "device",
+    });
+    expect(document.body.textContent).not.toContain("Allow and run once");
+    await click(button("Run"));
+    expect(start.mock.calls[3]![0]).not.toHaveProperty("confirmRisk");
+  });
+
+  it("does not dispatch a confirmed run when the saved revision changed during review", async () => {
+    const fake = fakeRunService();
+    const editor = fakeEditorService();
+    const get = editor.get;
+    const start = vi.fn<RunProductService["start"]>().mockResolvedValue(riskBlocked());
+    fake.service.start = start;
+    await renderRun(
+      "/tests/test-1?target=emulator-5554",
+      fake.service,
+      platformWithStorage().platform,
+      undefined,
+      editor,
+    );
+    await click(button("Run"));
+    editor.get = async (...args) => ({ ...(await get(...args))!, revision: 2 });
+    await click(button("Allow and run once"));
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).toContain("Reload test");
+  });
+
+  it("never offers one-click confirmation for a stronger policy", async () => {
+    const fake = fakeRunService();
+    const blocked = riskBlocked();
+    fake.service.start = async () => ({
+      status: "blocked",
+      recovery: { ...blocked.recovery!, retryable: false, title: "Stronger review required" },
+    });
+    await renderRun(
+      "/tests/test-1?target=emulator-5554",
+      fake.service,
+      platformWithStorage().platform,
+    );
+    await click(button("Run"));
+    expect(document.body.textContent).toContain("Stronger review required");
+    expect(document.body.textContent).not.toContain("Allow and run once");
   });
 
   it("directs unknown start outcomes to status without repeating the start", async () => {
@@ -1560,6 +1654,80 @@ describe("Run and report", () => {
     expect(fake.calls).toContain("inspect:workflow-run-1");
     expect(document.body.textContent).toContain("Checking Language");
     expect(document.body.textContent).not.toContain("emulator-5554");
+  });
+
+  it("shows a human checkpoint and only resumes the paused job after an explicit click", async () => {
+    const initial = runState("running");
+    const fake = fakeRunService({
+      ...initial,
+      snapshot: {
+        ...initial.snapshot!,
+        title: "Run test-authoring-8e2524e7-9f6b-4f2c-9e9f-2549f2cdc8bf",
+      },
+    });
+    const since = Date.now();
+    let paused = true;
+    fake.service.liveJob = async () => ({
+      title: "Checkout",
+      status: paused ? "paused" : "running",
+      waitingFor: {
+        kind: "human",
+        since,
+        timeoutMs: 60_000,
+        message: "Confirm the purchase on your phone.",
+        resumeLabel: "Continue test",
+      },
+      steps: [{ id: "click", title: 'Tap label "Pay now"', status: "running" }],
+    });
+    const resume = vi.fn(async (jobId: string) => {
+      expect(jobId).toBe("job-1");
+      paused = false;
+    });
+    fake.service.resumeJob = resume;
+    const storage = platformWithStorage({
+      activeRunWorkflow: JSON.stringify({
+        workflowId: "workflow-run-1",
+        runId: "run-1",
+        testId: "test-1",
+      }),
+    });
+    await renderRun("/runs/run-1", fake.service, storage.platform);
+    const execution = document.querySelector('[aria-label="Run"]')!;
+    expect(execution.querySelector("h1")?.textContent).toBe("Checkout");
+    expect(execution.querySelector('[data-state="paused"]')).not.toBeNull();
+    expect(execution.textContent).toContain("Waiting for you");
+    expect(execution.textContent).toContain("Confirm the purchase on your phone.");
+    expect(execution.textContent).toMatch(/\d+s to resume/u);
+    expect(execution.textContent).not.toContain("Running");
+    expect(execution.querySelector('[aria-label="Running"]')).toBeNull();
+    expect(button("Stop").disabled).toBe(false);
+    expect(resume).not.toHaveBeenCalled();
+    await click(button("Continue test"));
+    expect(resume).toHaveBeenCalledExactlyOnceWith("job-1");
+    expect(execution.querySelector('[data-state="running"]')).not.toBeNull();
+    expect(execution.textContent).not.toContain("Waiting for you");
+  });
+
+  it("keeps a rejected resume paused and offers Stop without printing the raw error", async () => {
+    const fake = fakeRunService();
+    fake.service.liveJob = async () => ({ status: "paused", title: "Checkout" });
+    const resume = vi.fn(async () => {
+      throw new Error("Internal details");
+    });
+    fake.service.resumeJob = resume;
+    const storage = platformWithStorage({
+      activeRunWorkflow: JSON.stringify({
+        workflowId: "workflow-run-1",
+        runId: "run-1",
+        testId: "test-1",
+      }),
+    });
+    await renderRun("/runs/run-1", fake.service, storage.platform);
+    await click(button("Resume"));
+    expect(resume).toHaveBeenCalledOnce();
+    expect(document.body.textContent).toContain("Couldn’t confirm resume");
+    expect(document.body.textContent).not.toContain("Internal details");
+    expect(button("Stop").disabled).toBe(false);
   });
 
   it("shows live authored steps and a passive device beside an attached running test", async () => {

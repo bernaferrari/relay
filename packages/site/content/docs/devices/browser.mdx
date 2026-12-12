@@ -15,7 +15,10 @@ If your browser is installed in an unusual location, set `RELAY_BROWSER_EXECUTAB
 
 ## Use your own website
 
-Open **Tests → New test**, choose the website target, and enter its address. Describe one outcome, or leave the description empty to record manually.
+Open **Tests → New test → Website** and enter the address. Relay prepares a browser for the site.
+
+- Choose **Record actions** to perform the flow yourself. Select **Start recording** and interact with the live preview. Recorded steps can replay without a model key.
+- Choose **Describe steps** to write a goal or one step per line. Select **Create test** to review the saved steps, then **Run**. AI actions need a model key. If Relay asks for permission, review the proposed effects before choosing **Allow and run once**.
 
 For journeys behind sign-in, open the browser from **Devices**, sign in once, and save the sign-in on that browser’s page. Each browser keeps one account. A personal browser session is not automatically Relay’s controlled context.
 

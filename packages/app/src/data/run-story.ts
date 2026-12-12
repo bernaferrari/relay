@@ -210,7 +210,12 @@ export function storyFromReport(input: {
     group.actions.push({
       id: item.id,
       kind: described.kind,
-      label: described.label,
+      label:
+        described.kind === "tap" &&
+        group.title.startsWith("Click “") &&
+        described.label === group.title.replace(/^Click /u, "Tap ")
+          ? group.title
+          : described.label,
       state: stateOf(item.state),
       ...(item.durationMs !== undefined ? { durationMs: item.durationMs } : {}),
       ...(framePath ? { framePath } : {}),

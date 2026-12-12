@@ -9,6 +9,7 @@ import type { WorkflowRef } from "./types.js";
 export type CanonicalJob = {
   id: string;
   action: string;
+  title?: string;
   status: string;
   queuedAt: number;
   startedAt?: number;
@@ -242,7 +243,8 @@ export function snapshotFromJob(input: {
   return {
     schemaVersion: 1,
     kind: "run-test",
-    title: `Run ${frozen.testId}`,
+    title:
+      typeof job.title === "string" && job.title.trim() ? job.title.trim() : `Run ${frozen.testId}`,
     phase,
     version: input.workflow
       ? `workflow-v${input.workflow.expectedVersion}`

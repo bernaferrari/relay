@@ -17,6 +17,7 @@ import {
   CircleHelp,
   ListChecks,
   Minus,
+  PauseCircle,
   CircleAlert,
   X,
   type LucideIcon,
@@ -261,6 +262,8 @@ function outcomePresentation(outcome: OutcomeValue): {
       return { label: "Cancelled", icon: Minus, tone: "quiet" };
     case "queued":
       return { label: "Waiting to start", icon: CircleDashed, tone: "quiet" };
+    case "paused":
+      return { label: "Paused", icon: PauseCircle, tone: "notice" };
     case "running":
       return { label: "Running", icon: CircleDashed, tone: "quiet" };
     case "unknown":

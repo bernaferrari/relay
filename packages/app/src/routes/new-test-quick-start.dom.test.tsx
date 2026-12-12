@@ -149,7 +149,7 @@ describe("New test as this account", () => {
   });
 });
 
-describe("What should work?", () => {
+describe("Website authoring method", () => {
   async function renderDescribe() {
     const onStart = vi.fn();
     const onDescribe = vi.fn();
@@ -166,42 +166,63 @@ describe("What should work?", () => {
         />,
       ),
     );
-    const goal = host.querySelector<HTMLTextAreaElement>("#new-test-goal")!;
+    async function choose(label: "Record actions" | "Describe steps") {
+      await act(async () =>
+        host.querySelector<HTMLElement>(`[role=radio][aria-label="${label}"]`)!.click(),
+      );
+    }
     const submit = () => host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
     async function type(value: string) {
+      const goal = host.querySelector<HTMLTextAreaElement>("#new-test-goal")!;
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
       await act(async () => {
         setter.call(goal, value);
         goal.dispatchEvent(new Event("input", { bubbles: true }));
       });
     }
-    return { host, goal, submit, type, onStart, onDescribe };
+    return { host, choose, submit, type, onStart, onDescribe };
   }
 
-  it("creates a test from a description with one primary action", async () => {
-    const { host, submit, type, onStart, onDescribe } = await renderDescribe();
-    expect(host.querySelector("h2")?.textContent).toBe("What should work?");
+  it("uses recording by default and explains the model requirement before submitting", async () => {
+    const { host, onStart, onDescribe, submit } = await renderDescribe();
+    expect(host.textContent).toContain("No model key needed");
+    expect(host.textContent).toContain("AI runs need a model key");
+    expect(host.querySelector("#new-test-goal")).toBeNull();
     expect(submit().textContent).toContain("Start recording");
-    await type("Creating an API key shows it in the list");
+    await act(async () => submit().click());
+    expect(onStart).toHaveBeenCalledWith("https://shop.example/", undefined);
+    expect(onDescribe).not.toHaveBeenCalled();
+  });
+
+  it("requires an explicit description and never starts recording an empty draft", async () => {
+    const { host, choose, submit, type, onStart, onDescribe } = await renderDescribe();
+    await choose("Describe steps");
     expect(submit().textContent).toContain("Create test");
-    await act(async () =>
-      host.querySelector<HTMLFormElement>('form[aria-label="Start a test"]')!.requestSubmit(),
-    );
+    expect(submit().disabled).toBe(true);
+    await type("   ");
+    await act(async () => host.querySelector("form")!.requestSubmit());
+    expect(onStart).not.toHaveBeenCalled();
+    expect(onDescribe).not.toHaveBeenCalled();
+    await type("  Add an item\nCheck the cart  ");
+    expect(submit().disabled).toBe(false);
+    await act(async () => submit().click());
     expect(onDescribe).toHaveBeenCalledWith(
-      "Creating an API key shows it in the list",
+      "Add an item\nCheck the cart",
       "https://shop.example/",
       undefined,
     );
     expect(onStart).not.toHaveBeenCalled();
-    expect(host.textContent).not.toContain("Record it instead");
   });
 
-  it("records when the description is empty", async () => {
-    const { host, onStart, onDescribe } = await renderDescribe();
-    await act(async () =>
-      host.querySelector<HTMLFormElement>('form[aria-label="Start a test"]')!.requestSubmit(),
-    );
+  it("retains typed steps across method changes without letting them submit in record mode", async () => {
+    const { host, choose, submit, type, onStart, onDescribe } = await renderDescribe();
+    await choose("Describe steps");
+    await type("Add an item");
+    await choose("Record actions");
+    await act(async () => submit().click());
     expect(onStart).toHaveBeenCalledWith("https://shop.example/", undefined);
     expect(onDescribe).not.toHaveBeenCalled();
+    await choose("Describe steps");
+    expect(host.querySelector<HTMLTextAreaElement>("#new-test-goal")?.value).toBe("Add an item");
   });
 });

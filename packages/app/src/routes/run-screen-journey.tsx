@@ -2,7 +2,7 @@ import { Circle, CircleCheck, Dot, GitBranch } from "lucide-react";
 import type { RunScreenJourney as Journey } from "../data/run-screen-journey";
 
 /** Execution follows the saved path; only proven observations can draw a branch. */
-export function RunScreenJourney({ journey }: { journey: Journey }) {
+export function RunScreenJourney({ journey, paused }: { journey: Journey; paused?: boolean }) {
   if (!journey.planned.length && !journey.observed.length && !journey.current) return null;
   const branches = journey.observed.filter((visit) => visit.branch);
   const currentScreenId =
@@ -95,7 +95,7 @@ export function RunScreenJourney({ journey }: { journey: Journey }) {
         ))}
       {journey.current?.status === "unknown" ? (
         <p className="mt-2 text-xs text-muted-foreground" role="status">
-          Current screen is being checked.
+          {paused ? "Current screen unconfirmed." : "Current screen is being checked."}
         </p>
       ) : journey.current?.status === "external-handoff" ? (
         <p className="mt-2 text-xs text-muted-foreground" role="status">

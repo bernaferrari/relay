@@ -1,0 +1,156 @@
+#!/usr/bin/env node
+/** Real Chrome regression test. The test app, Relay state and Vite port are isolated. */
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { resolve } from "node:path";
+import { createServer as createVite } from "vite";
+
+const root = resolve(import.meta.dirname, "..");
+const { chromium } = createRequire(resolve(root, "packages/core/package.json"))("playwright-core");
+const workspace = await mkdtemp(resolve(tmpdir(), "relay-recorded-check-"));
+Object.assign(process.env, {
+  RELAY_WORKSPACE_ROOT: workspace,
+  RELAY_STATE_DIR: resolve(workspace, ".relay"),
+  RELAY_RUNS_DIR: resolve(workspace, "runs"),
+  RELAY_SKIP_BROWSER_WARMUP: "1",
+  RELAY_SKIP_MAP_BACKFILL: "1",
+});
+let result = "Done";
+const fixture = createServer((_request, response) => {
+  response.writeHead(200, {
+    "Content-Type": "text/html",
+    "Cache-Control": "no-store",
+    Connection: "close",
+  });
+  // A small change near the top left should still produce distinct saved screens.
+  response.end(`<button onclick="this.textContent='${result}'">Pay now</button>`);
+});
+let service, renderer, browser, page;
+try {
+  await new Promise((ready) => fixture.listen(0, "127.0.0.1", ready));
+  service = spawn(
+    process.execPath,
+    ["--import", "tsx", "packages/server/src/index.ts", "--port", "0"],
+    {
+      cwd: root,
+      stdio: ["ignore", "pipe", "inherit"],
+    },
+  );
+  const [ready] = await once(service.stdout, "data", { signal: AbortSignal.timeout(45_000) });
+  process.env.RELAY_URL = ready.toString().match(/http:\/\/127\.0\.0\.1:\d+/u)?.[0];
+  assert.match(process.env.RELAY_URL, /^http:/u, ready.toString());
+  renderer = await createVite({
+    configFile: resolve(root, "packages/app/vite.config.ts"),
+    server: { host: "127.0.0.1", port: 0, strictPort: false, hmr: false },
+    logLevel: "error",
+  });
+  await renderer.listen();
+  browser = await chromium.launch(
+    process.env.RELAY_BROWSER_EXECUTABLE
+      ? { executablePath: process.env.RELAY_BROWSER_EXECUTABLE }
+      : { channel: "chrome" },
+  );
+  page = await browser.newPage({ viewport: { width: 1366, height: 820 } });
+  page.setDefaultTimeout(40_000);
+  page.on("response", async (response) => {
+    if (response.url().endsWith("/preflight")) {
+      const body = await response.json().catch(() => undefined);
+      if (!body?.preflight?.ok)
+        console.error("Browser check", response.status(), body?.preflight?.checks);
+    }
+  });
+  page.on("pageerror", (error) => console.error(error.message));
+  const text = (name) => page.getByText(name, { exact: true }).first();
+  const click = (name) => text(name).click();
+  await page.goto(`http://127.0.0.1:${renderer.httpServer.address().port}/#/tests/new`);
+  await page.locator("#new-test-website").fill(`http://127.0.0.1:${fixture.address().port}`);
+  console.log("Recording checkout");
+  await click("Start recording");
+  await text("Stop and review").waitFor();
+  const canvas = page.locator('[data-slot="capture-live-target"]');
+  // A canvas initially has the HTML default 300 × 150 buffer. The first
+  // decoded browser frame sets both attributes and enables interaction.
+  await page
+    .locator('[data-slot="capture-live-target"][width][height][aria-disabled="false"]')
+    .waitFor();
+  // Use the rendered viewport scale, independent of the machine's pixel ratio.
+  const point = await canvas.evaluate((node) => {
+    const rect = node.getBoundingClientRect();
+    const scale = Math.min(rect.width / node.width, rect.height / node.height);
+    return {
+      x: (rect.width - node.width * scale) / 2 + 36 * scale,
+      y: (rect.height - node.height * scale) / 2 + 18 * scale,
+    };
+  });
+  console.log("Capturing steps");
+  await canvas.click({ position: point });
+  await text("Click “Pay now”").waitFor();
+  await click("Wait or check");
+  await click("Check it is on screen");
+  await click("Done");
+  await click("Add step");
+  await text("Add step").waitFor({ state: "hidden" });
+  await click("Stop and review");
+  await text("Recording verified").waitFor();
+  await page.locator("#review-test-name").fill("Checkout confirmation");
+  await page.locator("#review-test-name").blur();
+  console.log("Saving test");
+  await click("Save test");
+  await page.waitForURL(/#\/tests\/test-/u);
+  await text("Click “Pay now”").waitFor();
+  await text("Check “Done” is on screen").waitFor();
+  const reports = new Set();
+  let failedReport;
+  for (const [value, verdict] of [
+    ["Done", "Passed"],
+    ["Declined", "Failed"],
+    ["Done", "Passed"],
+  ]) {
+    result = value;
+    await text("Run on").waitFor();
+    await click("Run");
+    const report = page.getByRole("link", { name: /Open report/u }).filter({ hasText: verdict });
+    await report.waitFor({ timeout: 100_000 });
+    const href = await report.getAttribute("href");
+    assert.ok(href && !reports.has(href), "Expected a fresh run report");
+    reports.add(href);
+    if (verdict === "Failed") failedReport = new URL(href, page.url()).href;
+    console.log(`${value} → ${verdict}`);
+  }
+  assert.ok(failedReport);
+  await page.goto(failedReport);
+  const explanation = page.getByText(/Expected “Done”, but saw “Declined”/u).first();
+  await explanation.waitFor();
+  console.log("Failure report shows the expected and observed labels");
+  if (process.env.RELAY_CHECK_SCREENSHOT) {
+    await text("Loading app").waitFor({ state: "hidden" });
+    await page.screenshot({ path: process.env.RELAY_CHECK_SCREENSHOT });
+  }
+} catch (error) {
+  if (page)
+    console.error(
+      await page
+        .locator("body")
+        .innerText({ timeout: 2000 })
+        .catch(() => ""),
+    );
+  throw error;
+} finally {
+  await page?.close().catch(() => undefined);
+  const closing = browser?.close();
+  if (service && service.exitCode === null && !service.signalCode) {
+    service.kill("SIGINT");
+    await once(service, "exit", { signal: AbortSignal.timeout(8000) }).catch(() =>
+      service.kill("SIGKILL"),
+    );
+  }
+  renderer?.httpServer?.closeAllConnections();
+  await Promise.all([renderer?.close(), closing]);
+  fixture.close();
+  await rm(workspace, { recursive: true, force: true, maxRetries: 3 });
+}

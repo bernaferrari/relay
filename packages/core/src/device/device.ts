@@ -119,6 +119,13 @@ export async function snapshot(
   device: Device,
   opts?: DeviceSnapshotOptions,
 ): Promise<SnapshotNode[]> {
+  return (await snapshotWithViewport(device, opts)).nodes;
+}
+
+export async function snapshotWithViewport(
+  device: Device,
+  opts?: DeviceSnapshotOptions,
+): Promise<{ nodes: SnapshotNode[]; viewport?: { width: number; height: number } }> {
   const run = () =>
     device.capture.snapshot({
       ...base(),
@@ -142,14 +149,15 @@ export async function snapshot(
     const adopted = isPhysicalRunnerRoute(appleRoute)
       ? await snapshotFromLiveIosRunnerListenerIfReady(context, opts)
       : undefined;
-    if (adopted !== undefined) return adopted;
+    if (adopted !== undefined) return { nodes: adopted };
     try {
-      return await captureIosSnapshot(
+      const nodes = await captureIosSnapshot(
         context,
         opts?.interactiveOnly ?? false,
         run,
         opts?.timeoutMs,
       );
+      return { nodes };
     } catch (error) {
       if (!isIosSessionMissingSnapshotError(error)) throw error;
       throw new Error("iOS snapshot needs an active XCTest session");
@@ -159,7 +167,7 @@ export async function snapshot(
     run,
     opts?.retryAttempts !== undefined ? { attempts: opts.retryAttempts } : {},
   );
-  return (result.nodes ?? []) as SnapshotNode[];
+  return { nodes: result.nodes ?? [], viewport: result.viewport };
 }
 
 export {

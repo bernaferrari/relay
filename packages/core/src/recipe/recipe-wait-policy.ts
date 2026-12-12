@@ -4,6 +4,9 @@ export const RECIPE_WAIT_DEFAULT_MS = 8_000;
 export const RECIPE_WAIT_SLICE_MS = 800;
 export const RECIPE_TRANSIENT_PRESENCE_DRAIN_MS = 45_000;
 export const RECIPE_TRANSIENT_PRESENCE_SLEEP_MS = 2_000;
+/** A completed assertion with a trustworthy observation. Transport failures
+ * and missing setup never become assertion failures. */
+export class RecipeAssertionError extends Error {}
 export const STILL_SCREEN_NEXT_HINT =
   "Unchanged pixels are diagnostic, not a reason to stop waiting. Inspect the last screenshot after the authored timeout; raise timeoutMs only if the condition is still expected.";
 

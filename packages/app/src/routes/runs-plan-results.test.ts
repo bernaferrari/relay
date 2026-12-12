@@ -78,6 +78,23 @@ describe("Plan Result rows", () => {
     expect(planResultListCause(rows[0]!)).toBe("In progress");
   });
 
+  it("keeps a paused case visible ahead of queued work", () => {
+    const rows = collapsePlanResultRows(
+      (["paused", "queued"] as const).map((phase, index) =>
+        run({
+          id: String(index),
+          title: "Checkout",
+          phase,
+          queuedAt: index,
+          batchId: "plan",
+        }),
+      ),
+    );
+    expect(rows[0]?.phase).toBe("paused");
+    expect(rows[0]?.outcome).toBeUndefined();
+    expect(planResultListCause(rows[0]!)).toBe("Paused");
+  });
+
   it("collapses run Across cells onto one plan Result that opens the grid", () => {
     const upload = run({
       id: "run-upload",

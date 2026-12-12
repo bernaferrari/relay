@@ -28,7 +28,9 @@ export function RecordingReviewStatus({
         : pendingAction === "approve"
           ? "Saving test…"
           : canApprove && !runsBeforeSave
-            ? "Verified"
+            ? verificationSource === "recording"
+              ? "Recording verified"
+              : "Replay passed"
             : replayOutcome === "failed"
               ? "Run failed"
               : replayOutcome === "cancelled"

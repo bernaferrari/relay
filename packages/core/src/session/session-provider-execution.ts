@@ -257,7 +257,7 @@ export async function acquirePreparedSessionDevice(
     if (!job.browserCaseProfile) {
       throw new Error("Browser proof is missing its frozen browser case profile");
     }
-    const preflight = await preflightTarget(target.browserTarget);
+    const preflight = await preflightTarget(target.browserTarget, { backgroundCleanup: true });
     job.artifacts.push({ kind: "target-preflight", capturedAt: now(), data: preflight });
     if (!preflight.ok) {
       const failures = preflight.checks

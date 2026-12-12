@@ -12,7 +12,7 @@ import {
   type DevicePlatform,
   base,
   rememberedTargetApplication,
-  snapshot,
+  snapshotWithViewport,
   type Device,
   type SnapshotNode,
 } from "../device/device.js";
@@ -107,7 +107,7 @@ export type SnapshotPayload = {
   nodes: SnapshotNode[];
   catalogNodes?: SnapshotNode[];
   interactive: SnapshotNode[];
-  /** rough screen bounds from max rect extents (for overlay scaling) */
+  /** Logical viewport when available, otherwise estimated from node extents. */
   bounds?: { width: number; height: number };
   /** A current native window receipt, independently observed without an AX tree. */
   boundsSource?: "current-window";
@@ -249,10 +249,10 @@ async function snapshotThroughSdk(
   interactiveOnly: boolean,
   operation: "preview" | "snapshot",
   selectors?: SelectorCaptureOptions,
-): Promise<SnapshotNode[]> {
-  return await withSession(
+) {
+  return withSession(
     device,
-    () => snapshot(device, { interactiveOnly, ...selectors }),
+    () => snapshotWithViewport(device, { interactiveOnly, ...selectors }),
     operation,
   );
 }
@@ -260,6 +260,7 @@ async function snapshotThroughSdk(
 type SnapshotCapture = Pick<
   SnapshotPayload,
   | "nodes"
+  | "bounds"
   | "inspectable"
   | "source"
   | "androidTreeBackend"
@@ -285,39 +286,43 @@ async function snapshotForTarget(
       target.context.kind === "device" && target.context.platform === "ios"
         ? target.context.serial
         : undefined;
-    let appleNodes: SnapshotNode[];
+    let nodes: SnapshotNode[];
+    let viewport: SnapshotPayload["bounds"];
     let iosSnapshotError: unknown;
-    if (iosSerial) {
-      try {
-        appleNodes = await snapshotThroughSdk(target.device, interactiveOnly, operation, selectors);
-      } catch (error) {
-        appleNodes = [];
-        iosSnapshotError = error;
-      }
-    } else {
-      appleNodes = await snapshotThroughSdk(target.device, interactiveOnly, operation, selectors);
+    try {
+      ({ nodes, viewport } = await snapshotThroughSdk(
+        target.device,
+        interactiveOnly,
+        operation,
+        selectors,
+      ));
+    } catch (error) {
+      if (!iosSerial) throw error;
+      nodes = [];
+      iosSnapshotError = error;
     }
     // A root/window-only XCTest response tells us that the runner answered,
     // not that Relay can name or safely activate a control. Keep this fact in
     // lockstep with the runtime-capability proof so callers never receive an
     // `inspectable: true` snapshot while semantic control is unavailable.
-    const inspectable = iosSerial
-      ? hasUsableSemanticAccessibility(appleNodes)
-      : appleNodes.length > 0;
+    const inspectable = iosSerial ? hasUsableSemanticAccessibility(nodes) : nodes.length > 0;
     const inspectionError = inspectable
       ? undefined
       : ((await iosInspectionErrorMessage(iosSnapshotError, iosSerial)) ??
-        (iosSerial && appleNodes.length > 0
+        (iosSerial && nodes.length > 0
           ? "Relay did not observe named accessibility controls."
           : undefined));
     const semanticProbeInFlight = isIosAccessibilityQueryInFlightError(iosSnapshotError);
     const rememberedApp = iosSerial ? await rememberedTargetApplication(target.context) : undefined;
     const treeApp =
       iosSerial && selectors?.separateRequestedSelectorEvidence
-        ? observedIosApplication(appleNodes)
+        ? observedIosApplication(nodes)
         : undefined;
     return {
-      nodes: appleNodes,
+      nodes,
+      // Sparse pages and offscreen controls make node extents unreliable for
+      // mapping a recorded click back into the browser viewport.
+      ...(target.context.kind === "browser" && viewport ? { bounds: viewport } : {}),
       inspectable,
       source: inspectable ? "sdk" : "pixels-only",
       ...(inspectable ? {} : { bindingState: "unavailable" as const }),
@@ -343,7 +348,7 @@ async function snapshotForTarget(
   }
 
   try {
-    let nodes = await snapshotThroughSdk(target.device, interactiveOnly, "snapshot");
+    let { nodes } = await snapshotThroughSdk(target.device, interactiveOnly, "snapshot");
     let treeApp = androidSnapshotApplication(nodes);
     if (nodes.length > 0 && androidSnapshotMatchesForeground(nodes, foregroundApp)) {
       return {
@@ -359,7 +364,7 @@ async function snapshotForTarget(
     }
     if (foregroundApp && treeApp && foregroundApp !== treeApp) {
       await bindAndroidAppSession(target.device, foregroundApp, target.context.serial);
-      nodes = await snapshotThroughSdk(target.device, interactiveOnly, "snapshot");
+      ({ nodes } = await snapshotThroughSdk(target.device, interactiveOnly, "snapshot"));
       treeApp = androidSnapshotApplication(nodes);
       if (nodes.length > 0 && treeApp === foregroundApp) {
         return {
@@ -470,7 +475,7 @@ export async function captureSnapshot(opts?: {
           throw error;
         }
       }
-    const { nodes: capturedNodes, semanticProbeInFlight, ...capture } = snapshot;
+    const { nodes: capturedNodes, bounds: viewport, semanticProbeInFlight, ...capture } = snapshot;
     const iosSessionLifecycle =
       !semanticBlocked && context.kind === "device" && context.platform === "ios"
         ? lastIosSessionOperationDiagnostic(context.serial)
@@ -533,10 +538,12 @@ export async function captureSnapshot(opts?: {
       }
     }
     const interactive = nodes.filter((n) => n.hittable || n.enabled !== false);
-    const bounds = inferSnapshotBounds(
-      nodes,
-      target.context.kind === "device" ? target.context.platform : undefined,
-    );
+    const bounds =
+      viewport ??
+      inferSnapshotBounds(
+        nodes,
+        target.context.kind === "device" ? target.context.platform : undefined,
+      );
     const serial = targetIdentity();
     publish({ type: "snapshot.captured", at: semanticCapturedAt, serial, nodeCount: nodes.length });
     const catalogNodes = opts?.separateRequestedSelectorEvidence

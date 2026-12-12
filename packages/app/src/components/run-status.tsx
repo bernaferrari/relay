@@ -7,6 +7,7 @@ import {
   CircleX,
   Eye,
   LoaderCircle,
+  PauseCircle,
 } from "lucide-react";
 
 /** The states a person acts on. Every surface speaks this vocabulary:
@@ -18,6 +19,7 @@ export type RunState =
   | "failed"
   | "blocked"
   | "running"
+  | "paused"
   | "not-run"
   | "cancelled";
 
@@ -29,6 +31,7 @@ type RunLike = {
 
 export function runStateOf(run: RunLike | undefined): RunState {
   if (!run) return "not-run";
+  if (run.phase === "paused") return "paused";
   if (run.phase === "queued" || run.phase === "running") return "running";
   if (run.outcome === "cancelled" || run.phase === "cancelled") return "cancelled";
   if (
@@ -72,6 +75,12 @@ const PRESENTATION: Record<
     icon: CircleAlert,
     pill: "bg-warning/15 text-warning-foreground",
     dot: "bg-warning-foreground",
+  },
+  paused: {
+    label: "Paused",
+    icon: PauseCircle,
+    pill: "bg-warning/15 text-warning-foreground",
+    dot: "bg-warning",
   },
   running: {
     label: "Running",

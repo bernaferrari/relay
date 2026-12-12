@@ -502,3 +502,59 @@ test("review shares a single tap's position only as screen fractions", () => {
     undefined,
   );
 });
+
+test("a browser click keeps its original marker after promotion to a named control", () => {
+  const recorded = structuredClone(session);
+  recorded.target = { kind: "browser", platform: "browser", targetId: "browser-1" };
+  const source = { kind: "authoring-runtime" as const, target: recorded.target };
+  const revision = recorded.take!.revisions[0]!;
+  const action = revision.actions[0]!;
+  action.entranceObservationId = "before";
+  action.steps = [{ kind: "tap", target: { label: "Pay now" } }];
+  action.label = "Click “Pay now”";
+  revision.before = {
+    id: "before",
+    capturedAt: 1,
+    evidenceIds: [],
+    screen: { id: "before", fingerprint: "before", capturedAt: 1, source: "recording" },
+  };
+  recorded.take!.rawCaptureVersion = 2;
+  recorded.take!.rawEvents = [
+    {
+      id: "intent",
+      sequence: 1,
+      source,
+      kind: "interaction-intent",
+      startedAt: 1,
+      recordedAt: 1,
+      links: { entranceObservationId: "before", evidenceIds: [] },
+      interaction: {
+        kind: "tap",
+        target: {
+          strategies: ["point"],
+          point: { x: 42, y: 19, referenceBounds: { width: 1280, height: 800 } },
+        },
+      },
+    },
+    {
+      id: "outcome",
+      sequence: 2,
+      source,
+      kind: "interaction-outcome",
+      intentEventId: "intent",
+      outcome: "succeeded",
+      finishedAt: 2,
+      recordedAt: 2,
+      links: { actionId: action.id, evidenceIds: [] },
+    },
+  ];
+  const project = () =>
+    snapshotFromAuthoringSession({ frozen, session: recorded }).review!.actions[0]!;
+  assert.equal(project().intent, "Click “Pay now”");
+  assert.deepEqual(project().tapPoint, { xRatio: 42 / 1280, yRatio: 19 / 800 });
+  action.source = "manual";
+  assert.equal(project().tapPoint, undefined);
+  action.source = "captured";
+  action.entranceObservationId = "different-frame";
+  assert.equal(project().tapPoint, undefined);
+});

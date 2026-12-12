@@ -13,6 +13,7 @@ import {
   getBrowserDevice,
   openBrowserAuthoringRuntime,
 } from "./browser-target.js";
+import { captureSnapshot } from "../workspace/workspace-capture.js";
 import { interact } from "../workspace/workspace-interact.js";
 import { snapshotBrowserPage } from "./browser-target-evidence.js";
 import { runRecipeStep } from "../recipe/recipe-runner.js";
@@ -267,7 +268,10 @@ test("browser QA fixture fails closed when response output is missing or stable 
           async () => {
             const device = await getBrowserDevice(target.id, { mode: "proof" });
             const owner = job();
-            const initial = await device.capture.snapshot();
+            // This page has only a short row of controls. Their bounding box
+            // cannot establish the viewport used to resolve recorded clicks.
+            const initial = await captureSnapshot({ device, serial: target.id });
+            assert.deepEqual(initial.bounds, { width: 390, height: 844 });
             const outputNode = (initial.nodes ?? []).find(
               (node) => node.identifier === "assistant-output",
             );

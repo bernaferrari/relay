@@ -509,6 +509,7 @@ export type RecordTestOutcomeIntent = OutcomeTargetSelection &
   };
 
 export type RunTestOutcomeIntent = OutcomeTargetSelection & {
+  targetKind?: AuthoringTarget["kind"];
   kind: "run-test";
   appMapId?: string;
   testId: string;

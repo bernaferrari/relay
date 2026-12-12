@@ -280,6 +280,7 @@ export function RunInspection({
       <LiveRunStory
         key={liveJobId}
         jobId={liveJobId}
+        paused={snapshot?.phase === "paused"}
         title={snapshot?.title ?? "Run"}
         embedded={embedded}
         {...(snapshot?.target

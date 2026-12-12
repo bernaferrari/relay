@@ -91,6 +91,7 @@ import {
 } from "../device/still-screen-wait.js";
 import {
   boundRecipeWaitMs,
+  RecipeAssertionError,
   RECIPE_TRANSIENT_PRESENCE_DRAIN_MS,
   RECIPE_TRANSIENT_PRESENCE_SLEEP_MS,
   TargetVisibleWaitTimeoutError,
@@ -267,7 +268,7 @@ async function runRequiredRecipeStep(
           // Transport/runner failures retain their original receipt. Only the
           // wait loop exhausting the authored condition budget is an assertion.
           if (!(err instanceof TargetVisibleWaitTimeoutError)) throw err;
-          throw new Error(`expect: "${label}" not visible after ${timeoutSec}s`);
+          throw new RecipeAssertionError(`expect: "${label}" not visible after ${timeoutSec}s`);
         }
       } else {
         // condition === "gone": poll until the target no longer resolves.
@@ -279,7 +280,7 @@ async function runRequiredRecipeStep(
             async () => !(await targetPresent(device, target, ctx.recordingIosAppBundleId)),
           ))
         ) {
-          throw new Error(`expect: "${label}" still visible after ${timeoutSec}s`);
+          throw new RecipeAssertionError(`expect: "${label}" still visible after ${timeoutSec}s`);
         }
       }
       break;

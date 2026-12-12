@@ -400,3 +400,40 @@ test("Shared Conversations does not request raw recapture for intentionally excl
   assert.equal(report.summary.blockers, 0);
   assert.deepEqual(report.findings, []);
 });
+
+test("visible checks and waits read browser text without treating it as an activation target", () => {
+  const target = { text: "Receipt" };
+  const compiled = plan({
+    screenId: "receipt",
+    screenTitle: "Receipt",
+    steps: [
+      { id: "check", kind: "expect", condition: "visible", target },
+      { id: "wait", kind: "wait-for", target },
+      { id: "tap", kind: "tap", target },
+    ],
+  });
+  const receipt = {
+    role: "heading",
+    content: "Receipt",
+    label: "Receipt",
+    visibleToUser: true,
+    enabled: false,
+    hittable: false,
+  };
+  const assess = (visibleToUser: boolean) =>
+    preflightCompiledAppMapTestOffline(compiled, {
+      rawSourcesByScreenId: {
+        receipt: [{ source: voiceSource, nodes: [{ ...receipt, visibleToUser }] }],
+      },
+    });
+  const report = assess(true);
+  assert.deepEqual(
+    report.selectors.map((selector) => selector.status),
+    ["resolved", "resolved", "absent"],
+  );
+  assert.deepEqual(
+    report.findings.map((finding) => finding.recipeStepId),
+    ["tap"],
+  );
+  assert.equal(assess(false).summary.blockers, 3);
+});

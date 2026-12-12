@@ -645,7 +645,9 @@ describe("record, review, replay, and save", () => {
       fakeService(recorded).service,
       platformWithStorage().platform,
     );
-    expect(document.querySelector('[aria-label="Recording status"]')?.textContent).toBe("Verified");
+    expect(document.querySelector('[aria-label="Recording status"]')?.textContent).toBe(
+      "Recording verified",
+    );
     expect(
       document.querySelector('[aria-label="Recording status"]')?.getAttribute("title"),
     ).toContain("Recording verified on Pixel 9 Pro");
@@ -2079,14 +2081,16 @@ describe("record, review, replay, and save", () => {
 
     expect(history.location.pathname).toBe("/recordings/workflow-1/review");
     expect(String(history.location.search)).toBe("");
-    expect(document.querySelector("#recording-actions-title")?.getAttribute("aria-label")).toBe(
-      "2 steps",
+    await vi.waitFor(() =>
+      expect(document.querySelector("#recording-actions-title")?.getAttribute("aria-label")).toBe(
+        "2 steps",
+      ),
     );
     expect(button("Run test").disabled).toBe(false);
     expect(document.body.textContent).not.toContain("Save test");
 
     await click(button("Run test"));
-    expect(document.body.textContent).toContain("Verified");
+    expect(document.body.textContent).toContain("Replay passed");
     expect(document.body.textContent).not.toContain(
       "Replay runs these steps on Pixel 9 Pro before saving.",
     );
@@ -2096,7 +2100,9 @@ describe("record, review, replay, and save", () => {
     expect(button("Save test").disabled).toBe(false);
 
     await fill(document.querySelector<HTMLInputElement>("#review-test-name")!, "Language tour");
-    expect(document.querySelector('[aria-label="Recording status"]')?.textContent).toBe("Verified");
+    expect(document.querySelector('[aria-label="Recording status"]')?.textContent).toBe(
+      "Replay passed",
+    );
     await click(button("Save test"));
     expect(history.location.pathname).toBe("/tests/test-1");
     expect(document.body.textContent).not.toContain("Open test");
@@ -2456,7 +2462,7 @@ describe("record, review, replay, and save", () => {
     expect(document.body.textContent).toContain("Screen capture");
     expect(document.body.textContent).toContain("Pause");
     expect(document.body.textContent).toContain("Language settings visible");
-    expect(document.body.textContent).toContain("Verified");
+    expect(document.body.textContent).toContain("Replay passed");
     expect(document.body.textContent).not.toContain("0 recorded steps");
     expect(document.body.textContent).not.toContain("Recorded pause");
     expect(document.body.textContent).not.toContain(

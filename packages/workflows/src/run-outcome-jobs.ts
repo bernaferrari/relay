@@ -56,7 +56,7 @@ export function createRelayRunOutcomeJobs(
       const appMapId = await selectAppMap(operations, intent.appMapId);
       // selectTarget performs the canonical target catalog lookup and, for
       // managed browsers, registration plus target.preflight verification.
-      const target = await selectTarget(operations, intent.targetId);
+      const target = await selectTarget(operations, intent.targetId, intent.targetKind);
       return workflows.start({
         kind: "run-test",
         appMapId,

@@ -23,6 +23,7 @@ import {
   ListChecks,
   LoaderCircle,
   MoveUpRight,
+  PauseCircle,
 } from "lucide-react";
 import {
   decidedByReference,
@@ -46,7 +47,7 @@ import {
 import type { ReportVideoMedia } from "../data/run-report-model";
 import { ScreenshotPlaceholder } from "../components/screenshot-placeholder";
 
-export type RunStoryStatus = "running" | "passed" | "review" | "failed" | "blocked" | "cancelled";
+export type RunStoryStatus = Exclude<RunState, "not-run">;
 
 // The same gesture vocabulary as recording and review (see recording-action-icon).
 const ACTION_ICON: Record<StoryActionKind, typeof CircleDot> = {
@@ -61,16 +62,17 @@ const ACTION_ICON: Record<StoryActionKind, typeof CircleDot> = {
   other: CircleDot,
 };
 
-const PILL: Record<RunStoryStatus, RunState> = {
-  running: "running",
-  passed: "passed",
-  review: "review",
-  failed: "failed",
-  blocked: "blocked",
-  cancelled: "cancelled",
-};
-
-function StateMark({ state, stopped }: { state: StoryState; stopped?: boolean }) {
+function StateMark({
+  state,
+  stopped,
+  paused,
+}: {
+  state: StoryState;
+  stopped?: boolean;
+  paused?: boolean;
+}) {
+  if (paused && state === "running")
+    return <PauseCircle className="size-4 shrink-0 text-warning-foreground" aria-label="Paused" />;
   // A run that could not run stopped on Relay or the device, not on the app:
   // the step wears the banner's amber instead of a red verdict.
   if (state === "failed" && stopped)
@@ -195,14 +197,15 @@ export function RunStoryView({
   const url = direct ?? blobUrl;
   const loadingFrame = Boolean(loadFrame && framePath && !direct && !frame.isError && !blobUrl);
   const capture = captures?.find((item) => item.framePath && item.framePath === framePath);
+  const live = status === "running" || status === "paused";
   const currentStep = steps.find((step) => step.state === "running");
   const currentRow = useRef<HTMLLIElement>(null);
   useEffect(() => {
-    if (status === "running" && !pinned) currentRow.current?.scrollIntoView?.({ block: "nearest" });
-  }, [currentStep?.id, status, pinned]);
+    if (live && !pinned) currentRow.current?.scrollIntoView?.({ block: "nearest" });
+  }, [currentStep?.id, live, pinned]);
   const foldFor = (step: StoryStep) =>
     visibleActions(step, {
-      live: status === "running",
+      live,
       open: expanded.has(step.id),
       keep: (action) =>
         action.id === selected?.id ||
@@ -266,18 +269,22 @@ export function RunStoryView({
       ) : (
         <ScreenshotPlaceholder
           title={
-            status === "running"
-              ? "Starting…"
-              : status === "blocked" && !allActions.some((action) => action.framePath)
-                ? "The app never loaded"
-                : "No screenshot for this step"
+            status === "paused"
+              ? "Run paused"
+              : status === "running"
+                ? "Starting…"
+                : status === "blocked" && !allActions.some((action) => action.framePath)
+                  ? "The app never loaded"
+                  : "No screenshot for this step"
           }
           detail={
-            status === "running"
-              ? "The first screen appears as soon as the run reaches it."
-              : status === "blocked" && !allActions.some((action) => action.framePath)
-                ? "Relay stopped before it could see a screen. Fix the problem on the left and run again."
-                : "Relay didn’t save a screen for this step. Choose another step to see its screen."
+            status === "paused"
+              ? "No screenshot is available for this step."
+              : status === "running"
+                ? "The first screen appears as soon as the run reaches it."
+                : status === "blocked" && !allActions.some((action) => action.framePath)
+                  ? "Relay stopped before it could see a screen. Fix the problem on the left and run again."
+                  : "Relay didn’t save a screen for this step. Choose another step to see its screen."
           }
         />
       )}
@@ -301,7 +308,7 @@ export function RunStoryView({
               }
             >
               <span role="status">
-                <StatusPill state={PILL[status]} size="md" />
+                <StatusPill state={status} size="md" />
               </span>
               <span>{meta.filter(Boolean).join(" · ")}</span>
               {summary ? <span>{summary}</span> : null}
@@ -309,7 +316,7 @@ export function RunStoryView({
           ))}
       {navigation}
       <TestWorkspace
-        layout={status === "running" ? "live" : "sidebar"}
+        layout={live ? "live" : "sidebar"}
         outline={
           <>
             {outlineHeader}
@@ -324,7 +331,7 @@ export function RunStoryView({
             >
               {steps.length === 0 ? (
                 <li className="px-2 py-6 text-sm text-muted-foreground">
-                  {status === "running" ? "Waiting for the first step…" : "No steps were recorded."}
+                  {live ? "No steps yet" : "No steps were recorded."}
                 </li>
               ) : null}
               {steps.map((step, index) => (
@@ -335,7 +342,7 @@ export function RunStoryView({
                   className={`mb-3 min-w-0 rounded-lg ${step.state === "running" ? "bg-accent/60 ring-1 ring-info/30" : ""}`}
                 >
                   <StepDetails
-                    live={status === "running"}
+                    live={live}
                     state={step.state}
                     heading={
                       <div className="flex items-start gap-2 px-2 py-1.5">
@@ -347,9 +354,9 @@ export function RunStoryView({
                         <span className="min-w-0 flex-1 text-sm font-semibold leading-6">
                           {step.title}
                         </span>
-                        {status === "running" ? (
+                        {live ? (
                           <span className="mt-1">
-                            <StateMark state={step.state} />
+                            <StateMark state={step.state} paused={status === "paused"} />
                           </span>
                         ) : null}
                         {step.durationMs ? (
@@ -364,6 +371,7 @@ export function RunStoryView({
                       {foldFor(step).shown.map((action) => (
                         <ActionRow
                           stopped={status === "blocked"}
+                          paused={status === "paused"}
                           key={action.id}
                           action={action}
                           selected={selected?.id === action.id && Boolean(pinned)}
@@ -624,9 +632,11 @@ function ActionRow({
   shown,
   capture,
   stopped,
+  paused,
   onSelect,
 }: {
   stopped?: boolean;
+  paused?: boolean;
   action: StoryAction;
   selected: boolean;
   /** The step whose screenshot the stage shows, pinned or not, stays highlighted. */
@@ -671,7 +681,7 @@ function ActionRow({
             {formatDuration(action.durationMs)}
           </span>
         ) : null}
-        <StateMark state={action.state} stopped={stopped} />
+        <StateMark state={action.state} stopped={stopped} paused={paused} />
       </button>
     </li>
   );

@@ -103,6 +103,7 @@ export type ProductTestDetail = ProductTestSummary & {
 export type ProductRunPhase =
   | "queued"
   | "running"
+  | "paused"
   | "completed"
   | "failed"
   | "blocked"
@@ -242,11 +243,17 @@ function phase(run: Pick<RunSummary, "status" | "outcome">): ProductRunPhase {
   if (value === "harness-failure") return "blocked";
   if (value === "uncertain") return "needs-review";
   if (/^(?:queued|pending|waiting)$/iu.test(run.status)) return "queued";
-  if (/^(?:running|started|in-progress|active|paused)$/iu.test(run.status)) return "running";
+  if (/^paused$/iu.test(run.status)) return "paused";
+  if (/^(?:running|started|in-progress|active)$/iu.test(run.status)) return "running";
   if (/^(?:ok|healed|succeeded|success|completed|complete)$/iu.test(run.status)) return "completed";
   // A runner error without an outcome is not proof the app misbehaved.
   if (/^(?:error|failed|failure|blocked)$/iu.test(run.status)) return "blocked";
   return "unknown";
+}
+
+/** Pauses keep the job live and addressable until a terminal result arrives. */
+export function isActiveRunPhase(phase: ProductRunPhase): phase is "queued" | "running" | "paused" {
+  return phase === "queued" || phase === "running" || phase === "paused";
 }
 
 /** Failed or could not run: the runs a person must look at before trusting the Test. */
@@ -261,6 +268,8 @@ export function productRunPhaseLabel(phase: ProductRunPhase): string {
       return "Waiting to start";
     case "running":
       return "Running";
+    case "paused":
+      return "Paused";
     case "completed":
       return "Passed";
     case "failed":
@@ -518,8 +527,7 @@ function matchesRun(summary: ProductRunSummary, filter: ProductRunFilter): boole
   if (filter.testId && summary.testId !== filter.testId) return false;
   if (filter.status && summary.phase !== filter.status) return false;
   if (filter.outcome && summary.outcome !== filter.outcome) return false;
-  if (filter.view === "active" && summary.phase !== "queued" && summary.phase !== "running")
-    return false;
+  if (filter.view === "active" && !isActiveRunPhase(summary.phase)) return false;
   if (filter.view === "failed" && !productRunPhaseDidNotPass(summary.phase)) return false;
   if (
     filter.view === "needs-review" &&

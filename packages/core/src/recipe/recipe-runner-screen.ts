@@ -80,10 +80,14 @@ import {
   frozenScreenIdentityObservations,
   matchesRecordedUnmaskedScreen,
 } from "./recipe-screen-frozen-identity.js";
-import { retainScreenMismatch } from "./recipe-screen-mismatch.js";
+import { browserLabelMismatch, retainScreenMismatch } from "./recipe-screen-mismatch.js";
 import { nativeWorkspaceIdentityNodes } from "../screen/screen-identity-native-workspace.js";
 import { nativePendingModelSelection } from "./recipe-native-model-entry.js";
-import { stillScreenTimeoutMessage, stillScreenUnchanged } from "./recipe-wait-policy.js";
+import {
+  RecipeAssertionError,
+  stillScreenTimeoutMessage,
+  stillScreenUnchanged,
+} from "./recipe-wait-policy.js";
 import type { DestinationRepairHint } from "../app-map/repair-proposal.js";
 import {
   getRecipeAndroidLocalization,
@@ -732,17 +736,23 @@ export async function runExpectScreenStep(
         `return-edge ${step.returnRequirement.connectionId}: reviewed inverse is required for ${step.returnRequirement.destinationScreenId} → ${step.returnRequirement.fromScreenId} (observed “${observedTitle}”; no Back was attempted)`,
       );
     }
-    throw new Error(
-      stillScreenElapsedMs !== undefined
-        ? stillScreenTimeoutMessage({
-            kind: "expect-screen",
-            expected: step.screenTitle,
-            observed: observedTitle,
-            elapsedMs: stillScreenElapsedMs,
-            timeoutMs: timeout,
-            pixelsUnchanged: true,
-          })
-        : `expect-screen: on “${observedTitle}”, not “${step.screenTitle}”`,
+    const mismatch =
+      ctx.job?.targetContext?.kind === "browser" && step.evidenceSurface
+        ? browserLabelMismatch(ctx, step, mismatchNodes)
+        : undefined;
+    const Failure = step.evidenceSurface ? RecipeAssertionError : Error;
+    throw new Failure(
+      mismatch ??
+        (stillScreenElapsedMs !== undefined
+          ? stillScreenTimeoutMessage({
+              kind: "expect-screen",
+              expected: step.screenTitle,
+              observed: observedTitle,
+              elapsedMs: stillScreenElapsedMs,
+              timeoutMs: timeout,
+              pixelsUnchanged: true,
+            })
+          : `expect-screen: on “${observedTitle}”, not “${step.screenTitle}”`),
     );
   }
   if (step.evidenceSurface && verifiedNodes) {

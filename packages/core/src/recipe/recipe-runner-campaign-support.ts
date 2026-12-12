@@ -168,10 +168,11 @@ export async function captureCampaignRecoveryIntervention(
     job.status = "paused";
     job.waitingFor = {
       kind: "human",
-      message: `Stuck: ${check.title}. Resume when the device is ready.`,
+      message: `Relay couldn’t complete “${check.title}”. Check the screen and resume when it’s ready.`,
       reason: "review",
       resumeLabel: "Resume",
       since: started,
+      timeoutMs: STUCK_WAIT_FOR_PERSON_MS,
     };
     requestPause(job.id);
     publish({ type: "job.paused", at: started, jobId: job.id, action: job.action });

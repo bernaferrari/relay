@@ -597,6 +597,7 @@ export function NewTestPage() {
             rememberedAccount={(url) => rememberedAccounts.data?.[websiteHost(url)]}
             address={browserUrl}
             onAddressChange={setBrowserUrl}
+            onMethodChange={() => setQuickError(undefined)}
             {...(requestedAccount !== undefined
               ? {
                   initialAccount:

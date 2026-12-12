@@ -15,6 +15,7 @@ import type {
 } from "@relay/protocol";
 import { preflightSemanticActivation } from "../device/device-target-resolution.js";
 import type { SnapshotNode } from "../device/device.js";
+import { nodeMatchesTarget } from "../recipe/recipe-target-match.js";
 import { goneSelectorAssessment } from "./offline-test-preflight-gone-selector.js";
 import {
   rawCandidateLedger,
@@ -288,6 +289,46 @@ export function selectorAssessment(input: {
           nodes: source.nodes!.map((node) => ({ ...node, role: node.role ?? node.type ?? "" })),
         })),
       });
+    }
+    // A presence probe uses the same read-only match as the live runner.
+    // A heading, a disabled button or a paragraph can satisfy it even when
+    // no unique tap point exists. Keep the assertion in the live recipe.
+    if (
+      (step.kind === "wait-for" || (step.kind === "expect" && step.condition === "visible")) &&
+      !target.relation &&
+      presenceSources.length
+    ) {
+      const present = presenceSources.some(({ source }) =>
+        source.nodes.some(
+          (node) => node.visibleToUser !== false && nodeMatchesTarget(node, target),
+        ),
+      );
+      return {
+        selector: {
+          ...selectorBase,
+          status: present ? "resolved" : "absent",
+          evidence: rawEvidence,
+          ...variantScopeFields,
+          ...(rawLedger.candidates.length ? { rawCandidates: rawLedger.candidates } : {}),
+          ...(rawLedger.count ? { rawCandidateCount: rawLedger.count } : {}),
+          detail: present
+            ? "The target appears in the recording. Visibility is checked again during replay."
+            : "The target is missing from the recorded screen.",
+        },
+        findings: present
+          ? []
+          : [
+              {
+                severity: "blocker",
+                code: "selector-absent",
+                recipeId,
+                ...(step.id ? { recipeStepId: step.id } : {}),
+                ...(screenId ? { screenId } : {}),
+                ...(rawSourcesMetadata.length ? { evidence: rawSourcesMetadata } : {}),
+                message: `${description} is missing from the recorded screen.`,
+              },
+            ],
+      };
     }
     const proven = attempts.find((attempt) => attempt.attempt.status === "proven");
     if (proven?.attempt.status === "proven") {

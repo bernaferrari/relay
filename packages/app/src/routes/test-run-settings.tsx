@@ -75,9 +75,7 @@ export function TestRunSettings({
     (profile) => !recordedPlatforms || recordedPlatforms.includes(profile.platform),
   );
   const browserSetup = !recordedPlatforms || recordedPlatforms.includes("browser");
-  // One calm, continuous state (like AirDrop's "Looking for nearby devices"): with no
-  // device the field keeps searching with fixed copy, and background polling never
-  // toggles anything. It changes only when a device actually appears.
+  // Background polls keep the last settled answer visible.
   const checkingTargets = targets.data === undefined && !targets.isError;
   const hasTargets = Boolean(targets.data?.length);
   const selectedMissing = Boolean(
@@ -233,7 +231,6 @@ export function TestRunSettings({
         onRetry={scopeError ? onRetryScope : configuration.retry}
       >
         {!hasTargets ? (
-          // Searching is a calm, continuous state; it changes only when a device appears.
           <div
             role="status"
             aria-live="polite"
@@ -243,20 +240,26 @@ export function TestRunSettings({
               className="relative mt-1 flex size-3 shrink-0 items-center justify-center"
               aria-hidden="true"
             >
-              <span className="absolute size-3 animate-ping-slow rounded-full bg-brand/40 motion-reduce:hidden" />
+              {checkingTargets ? (
+                <span className="absolute size-3 animate-ping-slow rounded-full bg-brand/40 motion-reduce:hidden" />
+              ) : null}
               <span className="relative size-2 rounded-full bg-brand" />
             </span>
             <span className="grid min-w-0 flex-1 gap-0.5">
-              <span className="text-sm font-medium">{destination.searching}</span>
-              <span className="text-xs leading-relaxed text-muted-foreground">
-                {destination.emptyDetail}
+              <span className="text-sm font-medium">
+                {checkingTargets ? destination.searching : destination.emptyTitle}
               </span>
-              <Link
-                to="/devices"
-                className="mt-1 w-fit rounded-sm text-xs font-medium text-foreground underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-              >
-                View devices
-              </Link>
+              <span className="text-xs leading-relaxed text-muted-foreground">
+                {checkingTargets ? destination.searchingDetail : destination.emptyDetail}
+              </span>
+              {!checkingTargets && recordedPlatforms?.length !== 0 ? (
+                <Link
+                  to="/devices"
+                  className="mt-1 w-fit rounded-sm text-xs font-medium text-foreground underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                >
+                  View devices
+                </Link>
+              ) : null}
             </span>
           </div>
         ) : null}

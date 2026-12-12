@@ -1,3 +1,4 @@
+import { captureBrowserSnapshot } from "./browser-snapshot-nodes.js";
 import { waitForBrowserContent } from "./browser-readiness.js";
 import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -473,7 +474,7 @@ export async function getBrowserDevice(
     },
     capture: {
       snapshot: async () => ({
-        nodes: await snapshotBrowserPage(await activePage(session)),
+        ...(await captureBrowserSnapshot(await activePage(session))),
         truncated: false,
         identifiers,
       }),

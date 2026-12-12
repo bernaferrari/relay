@@ -348,6 +348,27 @@ test("catalog calls canonical operations and fails closed on ambiguous test iden
   );
 });
 
+test("paused runs stay in the active list with a distinct phase", async () => {
+  const scripted = createScriptedRelayClient([
+    {
+      id: "run.list",
+      output: {
+        runs: [
+          run({ id: "waiting", action: "test.run", status: "paused", queuedAt: 2 }),
+          run({ id: "done", action: "test.run", status: "ok", queuedAt: 1 }),
+        ],
+      },
+    },
+    { id: "app-map.list", output: { appMaps: [] } },
+  ]);
+  const active = await createProductCatalog(scripted.client).listRuns({ view: "active" });
+  assert.deepEqual(
+    active.map((item) => item.phase),
+    ["paused"],
+  );
+  assert.equal(productRunPhaseLabel(active[0]!.phase), "Paused");
+});
+
 test("Run list applies public views after the server-scoped query", async () => {
   const map = app("app-one", "Shopping", { ready: scenario("ready", "Checkout") });
   const scripted = createScriptedRelayClient([

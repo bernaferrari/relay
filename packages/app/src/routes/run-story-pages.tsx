@@ -3,10 +3,10 @@ import { RunTestLink } from "./run-test-link";
 import { Tabs } from "@relay/ui-react/components/tabs";
 import { RunViewTabs } from "../components/run-view-tabs";
 /** @jsxImportSource react */
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@relay/ui-react/components/button";
-import { Eye, LoaderCircle, Play, Square } from "lucide-react";
+import { Eye, LoaderCircle, PauseCircle, Play, Square } from "lucide-react";
 import type { CaptureReviewAction, CaptureReviewItem } from "@relay/protocol";
 import type { ProductRunReportOverview } from "../data/run-report-model";
 import type { RunProductService } from "../data/run-product-service";
@@ -204,9 +204,94 @@ export function SavedRunStory({
   );
 }
 
+/** A waitingFor object can outlive the pause by one poll. Only a paused
+ * job can offer a resume action, and only the server may clear the pause. */
+function pauseDetails(value: unknown) {
+  if (!value || typeof value !== "object" || !("kind" in value) || value.kind !== "human")
+    return undefined;
+  const wait = value as Record<string, unknown>;
+  const since = typeof wait.since === "number" ? wait.since : undefined;
+  return {
+    since,
+    message: typeof wait.message === "string" ? wait.message.trim() : undefined,
+    label: typeof wait.resumeLabel === "string" ? wait.resumeLabel.trim() : undefined,
+    deadline:
+      since !== undefined && typeof wait.timeoutMs === "number" && wait.timeoutMs > 0
+        ? since + wait.timeoutMs
+        : undefined,
+  };
+}
+
+function PausedRunControls({
+  wait,
+  checkedAt,
+  cancelling,
+  onCancel,
+  onResume,
+}: {
+  wait: ReturnType<typeof pauseDetails>;
+  checkedAt: number;
+  cancelling?: boolean;
+  onCancel?(): void;
+  onResume?(): Promise<void>;
+}) {
+  const resume = useMutation({ mutationFn: onResume, retry: false });
+  const remaining = wait?.deadline ? Math.ceil((wait.deadline - checkedAt) / 1000) : undefined;
+  const expired = remaining !== undefined && remaining <= 0;
+  return (
+    <div className="grid min-w-0 gap-2 text-sm">
+      <div role="status" className="grid gap-1">
+        <p className="flex items-center gap-2 font-medium">
+          <PauseCircle className="size-4 text-warning-foreground" aria-hidden="true" />
+          {wait ? "Waiting for you" : "Run paused"}
+        </p>
+        {wait?.message ? (
+          <p className="max-h-28 overflow-auto wrap-anywhere text-muted-foreground">
+            {wait.message}
+          </p>
+        ) : null}
+      </div>
+      {remaining !== undefined ? (
+        <p className="text-xs text-muted-foreground tabular-nums">
+          {expired ? "Checking the run status…" : `${remaining}s to resume`}
+        </p>
+      ) : null}
+      {resume.isError ? (
+        <p role="alert" className="text-xs text-destructive">
+          Couldn’t confirm resume. Check the connection and the current screen before trying again.
+        </p>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-2">
+        {onResume ? (
+          <Button
+            size="sm"
+            className="h-auto min-h-8 max-w-full whitespace-normal wrap-anywhere"
+            onClick={() => resume.mutate()}
+            disabled={resume.isPending || cancelling || expired}
+          >
+            <Play aria-hidden="true" />
+            {resume.isPending ? "Resuming…" : wait?.label || "Resume"}
+          </Button>
+        ) : null}
+        {onCancel ? (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={onCancel}
+            disabled={cancelling || resume.isPending}
+          >
+            <Square aria-hidden="true" /> {cancelling ? "Stopping…" : "Stop"}
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 /** A Run in progress: steps stream in, the screen follows the newest frame. */
 export function LiveRunStory({
   jobId,
+  paused: snapshotPaused,
   title,
   targetName,
   target,
@@ -216,6 +301,7 @@ export function LiveRunStory({
   cancelling,
 }: {
   jobId: string;
+  paused?: boolean;
   title: string;
   targetName?: string;
   target?: NonNullable<ProductRunState["snapshot"]>["target"];
@@ -231,17 +317,25 @@ export function LiveRunStory({
     refetchInterval: 1_000,
     staleTime: 0,
   });
+  const paused = job.data ? job.data.status === "paused" : snapshotPaused;
+  const wait = paused ? pauseDetails(job.data?.waitingFor) : undefined;
+  const jobTitle = typeof job.data?.title === "string" ? job.data.title.trim() : "";
+  const activeTitle = jobTitle || title;
   const story = storyFromJob(job.data ?? {});
   const startedAt = typeof job.data?.startedAt === "number" ? job.data.startedAt : undefined;
   return (
     <RunStoryView
-      status="running"
+      status={paused ? "paused" : "running"}
       embedded={embedded}
       runId={jobId}
-      title={title}
+      title={
+        /^Run test-(?:authoring-)?[0-9a-f-]{36}$/iu.test(activeTitle) ? "Test run" : activeTitle
+      }
       meta={[targetName, startedAt ? formatDuration(Date.now() - startedAt) : undefined]}
       steps={story.steps}
-      outlineHeader={<RunScreenJourney journey={buildRunScreenJourney(job.data ?? {})} />}
+      outlineHeader={
+        <RunScreenJourney paused={paused} journey={buildRunScreenJourney(job.data ?? {})} />
+      }
       {...(target && (target.platform === "android" || target.platform === "ios")
         ? {
             livePreview: (fallback: React.ReactNode) => (
@@ -258,20 +352,41 @@ export function LiveRunStory({
         ? { loadFrame: (path: string) => runService.loadLiveFrame!(jobId, path) }
         : {})}
       footer={
-        <div className="flex items-center justify-between gap-3">
-          <span className="flex items-center gap-2 text-sm text-muted-foreground">
-            <LoaderCircle
-              className="size-4 animate-spin motion-reduce:animate-none"
-              aria-hidden="true"
-            />
-            {job.isError || (job.isFetched && !job.data) ? "Live steps unavailable" : "Running"}
-          </span>
-          {onCancel ? (
-            <Button size="sm" variant="outline" onClick={onCancel} disabled={cancelling}>
-              <Square aria-hidden="true" /> {cancelling ? "Stopping…" : "Stop"}
-            </Button>
-          ) : null}
-        </div>
+        paused ? (
+          <PausedRunControls
+            key={wait?.since ?? jobId}
+            wait={wait}
+            checkedAt={job.dataUpdatedAt}
+            cancelling={cancelling}
+            onCancel={onCancel}
+            onResume={
+              runService.resumeJob && job.data?.status === "paused" && !job.isError
+                ? async () => {
+                    try {
+                      await runService.resumeJob!(jobId);
+                    } finally {
+                      await job.refetch();
+                    }
+                  }
+                : undefined
+            }
+          />
+        ) : (
+          <div className="flex items-center justify-between gap-3">
+            <span className="flex items-center gap-2 text-sm text-muted-foreground">
+              <LoaderCircle
+                className="size-4 animate-spin motion-reduce:animate-none"
+                aria-hidden="true"
+              />
+              {job.isError || (job.isFetched && !job.data) ? "Live steps unavailable" : "Running"}
+            </span>
+            {onCancel ? (
+              <Button size="sm" variant="outline" onClick={onCancel} disabled={cancelling}>
+                <Square aria-hidden="true" /> {cancelling ? "Stopping…" : "Stop"}
+              </Button>
+            ) : null}
+          </div>
+        )
       }
     />
   );

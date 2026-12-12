@@ -2,6 +2,9 @@ import {
   authoringCaptureNeedsReplay,
   authoringCaptureProvenance,
   captureProofForAuthoring,
+  type AuthoringRawEvent,
+  type AuthoringRawInteractionIntentEvent,
+  type AuthoringRawTargetMetadata,
   type AuthoringSession,
 } from "@relay/protocol";
 import { reviewedReplayFailure } from "./reviewed-replay-feedback.js";
@@ -35,17 +38,35 @@ function shortName(value: string, max = 48): string {
   return `${(space > max / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }
 
+/** Semantic recording replaces the point with a selector. Keep the original
+ * marker only for the captured action on the very same entrance frame. */
+function recordedClickPoints(events: readonly AuthoringRawEvent[]) {
+  const intents = new Map<string, AuthoringRawInteractionIntentEvent>();
+  const points = new Map<
+    string,
+    { entrance: string; point: NonNullable<AuthoringRawTargetMetadata["point"]> }
+  >();
+  for (const event of events) {
+    if (event.kind === "interaction-intent" && event.interaction.kind === "tap")
+      intents.set(event.id, event);
+    if (
+      event.kind !== "interaction-outcome" ||
+      event.outcome !== "succeeded" ||
+      !event.links.actionId
+    )
+      continue;
+    const intent = intents.get(event.intentEventId);
+    const entrance = intent?.links.entranceObservationId;
+    const point = intent?.interaction.kind === "tap" ? intent.interaction.target?.point : undefined;
+    if (point && !point.relative && entrance) points.set(event.links.actionId, { entrance, point });
+  }
+  return points;
+}
+
 /** A single tap's position as screen fractions; only ratios leave the session. */
-function tapPointOf(step: unknown): { tapPoint?: { xRatio: number; yRatio: number } } {
-  const tap = step as
-    | {
-        kind?: string;
-        target?: {
-          point?: { x?: number; y?: number; referenceBounds?: { width?: number; height?: number } };
-        };
-      }
-    | undefined;
-  const point = tap?.kind === "tap" ? tap.target?.point : undefined;
+function tapPointOf(point: AuthoringRawTargetMetadata["point"]): {
+  tapPoint?: { xRatio: number; yRatio: number };
+} {
   const width = point?.referenceBounds?.width;
   const height = point?.referenceBounds?.height;
   if (
@@ -164,7 +185,8 @@ function reviewWaitConditions(
 
 function reviewEvidenceForAction(
   action: NonNullable<AuthoringSession["take"]>["revisions"][number]["actions"][number],
-  revision: NonNullable<AuthoringSession["take"]>["revisions"][number],
+  observations: ReturnType<typeof observationsForRevision>,
+  evidenceById: ReadonlyMap<string, AuthoringRevision["evidence"][number]>,
 ): {
   evidenceIds: string[];
   evidence: Array<{
@@ -182,7 +204,6 @@ function reviewEvidenceForAction(
   };
   for (const id of action.evidenceIds) add(id, "action");
 
-  const observations = observationsForRevision(revision);
   for (const [observationId, role] of [
     [action.entranceObservationId, "entrance"],
     [action.exitObservationId, "exit"],
@@ -191,7 +212,6 @@ function reviewEvidenceForAction(
     for (const id of observations.get(observationId)?.evidenceIds ?? []) add(id, role);
   }
 
-  const evidenceById = new Map(revision.evidence.map((item) => [item.id, item]));
   const evidence = [...rolesByEvidenceId].flatMap(([id, roles]) => {
     const item = evidenceById.get(id);
     // Keep dangling links as IDs below, but never invent evidence metadata.
@@ -301,13 +321,18 @@ function reviewForSession(session: AuthoringSession): AuthorTestSnapshot["review
     (attempt) => attempt.takeRevision === revision.revision && attempt.outcome === "passed",
   );
   const captureProvenance = authoringCaptureProvenance(session.captureProvenance);
+  const observations = observationsForRevision(revision);
+  const evidenceById = new Map(revision.evidence.map((item) => [item.id, item]));
+  const clicks = recordedClickPoints(take.rawEvents ?? []);
   const actions = revision.actions.map((action) => {
-    const linkedEvidence = reviewEvidenceForAction(action, revision);
+    const linkedEvidence = reviewEvidenceForAction(action, observations, evidenceById);
     const waitConditions = reviewWaitConditions(action);
     const observation = action.entranceObservationId
-      ? observationsForRevision(revision).get(action.entranceObservationId)
+      ? observations.get(action.entranceObservationId)
       : undefined;
     const tap = action.steps.length === 1 ? action.steps[0] : undefined;
+    const click = action.source === "captured" ? clicks.get(action.id) : undefined;
+    const originalPoint = click && click.entrance === observation?.id ? click.point : undefined;
     const displayLabel =
       tap?.kind === "tap" && observation?.nodes
         ? recordedTapDisplayTitle(
@@ -325,7 +350,7 @@ function reviewForSession(session: AuthoringSession): AuthorTestSnapshot["review
       stepCount: action.steps.length,
       kind: reviewActionKind(action),
       ...(waitConditions ? { waitConditions } : {}),
-      ...tapPointOf(tap),
+      ...tapPointOf(tap?.kind === "tap" ? (tap.target?.point ?? originalPoint) : undefined),
       startedAt: action.startedAt,
       finishedAt: action.finishedAt,
       durationMs: Math.max(0, action.finishedAt - action.startedAt),

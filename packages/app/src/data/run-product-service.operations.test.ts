@@ -49,6 +49,7 @@ const { calls, invoke } = vi.hoisted(() => {
     }
     if (id === "run.replay") return { job: { id: "replay-job-1", status: "queued" } };
     if (id === "job.get") return { job: { id: "replay-job-1", status: "ok", runId: "run-2" } };
+    if (id === "job.resume") return { job: { id: "paused-job", status: "running" } };
     if (id === "job.cancel") return { job: { id: "replay-job-1", status: "cancelled" } };
     throw new Error(`Unexpected operation ${id}`);
   });
@@ -60,6 +61,13 @@ vi.mock("./product-client", () => ({
 }));
 
 describe("run report product operations", () => {
+  it("resumes only the specified paused job through the registered operation", async () => {
+    calls.length = 0;
+    const service = createRunProductService({} as Platform);
+    await service.resumeJob!("paused-job");
+    expect(calls).toEqual([{ id: "job.resume", input: { jobId: "paused-job" } }]);
+  });
+
   it("uses canonical review and bounded evidence drilldown operations", async () => {
     calls.length = 0;
     const service = createRunProductService({} as Platform);

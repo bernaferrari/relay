@@ -3,8 +3,9 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "@relay/ui-react/components/button";
 import { Input } from "@relay/ui-react/components/input";
 import { Label } from "@relay/ui-react/components/label";
+import { RadioGroup, RadioGroupItem } from "@relay/ui-react/components/radio-group";
 import { Textarea } from "@relay/ui-react/components/textarea";
-import { ArrowRight, Globe, LoaderCircle, Smartphone, Sparkles } from "lucide-react";
+import { ArrowRight, Globe, LoaderCircle, Smartphone } from "lucide-react";
 import type { ProductBrowserSpace } from "../data/browser-spaces-product-service";
 import { SelectField } from "../components/filter-select";
 
@@ -53,12 +54,19 @@ export function recentWebsites(spaces: readonly ProductBrowserSpace[], limit = 6
 /** A saved login people can record and run as. */
 export type WebsiteAccount = { reference: string; name: string; targetId: string };
 
-/**
- * The first thing a new Test asks: what should work. A sentence plus a website
- * is enough; Relay drafts plain-English steps that run without recording.
- * Leaving the description empty records the website instead. Devices stay one
- * click away.
- */
+const authoringMethods = [
+  {
+    value: "record",
+    title: "Record actions",
+    detail: "Click through your site.\nNo model key needed.",
+  },
+  {
+    value: "describe",
+    title: "Describe steps",
+    detail: "Write a test to review.\nAI runs need a model key.",
+  },
+] as const;
+
 export function NewTestQuickStart({
   onDescribe,
   recent,
@@ -74,6 +82,7 @@ export function NewTestQuickStart({
   initialAccount,
   setupStatus = "ready",
   onRetrySetup,
+  onMethodChange,
   onAddressChange,
 }: {
   /** Prefilled website, e.g. from "New test as this account". */
@@ -83,6 +92,7 @@ export function NewTestQuickStart({
   initialAccount?: string;
   setupStatus?: "loading" | "unavailable" | "ready";
   onRetrySetup?(): void;
+  onMethodChange?(): void;
   onAddressChange?(value: string): void;
   recent: readonly string[];
   /** Saved logins that work on this website address. */
@@ -99,7 +109,8 @@ export function NewTestQuickStart({
   manualAction?: ReactNode;
 }) {
   const [goal, setGoal] = useState("");
-  const describing = Boolean(onDescribe && goal.trim());
+  const [method, setMethod] = useState<"record" | "describe">("record");
+  const describing = method === "describe" && Boolean(onDescribe);
   const [localValue, setValue] = useState(initialAddress ?? "");
   const value = controlledAddress ?? localValue;
   function changeAddress(value: string) {
@@ -115,50 +126,70 @@ export function NewTestQuickStart({
     chosen ?? initialAccount ?? (address ? rememberedAccount?.(address) : undefined) ?? "";
   const account = accounts.find((item) => item.reference === selectedReference);
   const missingAccount = Boolean(selectedReference && !account);
+  const canSubmit =
+    Boolean(address) &&
+    !busy &&
+    setupStatus === "ready" &&
+    !missingAccount &&
+    (!describing || Boolean(goal.trim()));
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (!address || busy || setupStatus !== "ready" || missingAccount) return;
-    if (describing) onDescribe!(goal.trim(), address, account);
+    if (!canSubmit) return;
+    if (describing && onDescribe) onDescribe(goal.trim(), address, account);
     else onStart(address, account);
   }
   return (
-    <div className="grid min-h-0 flex-1 place-items-center overflow-y-auto px-6 py-12">
-      <div className="grid w-full max-w-lg gap-6">
-        <div className="grid gap-2">
-          <h2 className="text-2xl font-semibold tracking-tight">
-            {onDescribe ? "What should work?" : "Record a website"}
-          </h2>
-          <p className="text-sm leading-relaxed text-muted-foreground">
-            {onDescribe
-              ? "Describe it in a sentence, or write one step per line. Relay writes the steps and runs them in a real browser."
-              : "Open your website here. Your clicks and typing become test steps."}
-          </p>
-        </div>
-        <form className="grid gap-3" onSubmit={submit} aria-label="Start a test">
-          {onDescribe ? (
-            <>
-              <Label htmlFor="new-test-goal">What should work</Label>
-              <Textarea
-                id="new-test-goal"
-                className="min-h-24 text-base"
-                autoFocus
-                rows={3}
-                value={goal}
+    <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-4 pb-8 sm:pt-16 lg:pt-24">
+      <div className="@container mx-auto grid w-full max-w-lg gap-6">
+        <form className="grid gap-4 sm:gap-5" onSubmit={submit} aria-label="Start a test">
+          <div className="grid gap-4">
+            <h2 className="text-2xl font-semibold tracking-tight" id="new-test-method">
+              {onDescribe ? "How will you create this test?" : "Record a website"}
+            </h2>
+            {onDescribe ? (
+              <RadioGroup
+                className="gap-3 @sm:grid-cols-2"
+                aria-labelledby="new-test-method"
+                value={method}
                 disabled={busy}
-                placeholder="Creating an API key shows it in the list"
-                onChange={(event) => setGoal(event.currentTarget.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-                    event.preventDefault();
-                    event.currentTarget.form?.requestSubmit();
-                  }
+                onValueChange={(next) => {
+                  if (next !== "record" && next !== "describe") return;
+                  setMethod(next);
+                  onMethodChange?.();
                 }}
-              />
-            </>
-          ) : null}
-          <Label htmlFor="new-test-website">Website address</Label>
-          <div className="flex flex-wrap gap-2">
-            <div className="relative flex-1">
+              >
+                {authoringMethods.map(({ value, title, detail }) => (
+                  <Label
+                    key={value}
+                    className="cursor-pointer items-start gap-3 rounded-xl border border-border p-3 hover:bg-muted/40 has-data-checked:border-primary/50 has-data-checked:bg-primary/5 has-data-disabled:cursor-default sm:p-4"
+                  >
+                    <RadioGroupItem
+                      className="mt-0.5"
+                      value={value}
+                      aria-label={title}
+                      aria-describedby={`method-${value}-detail`}
+                    />
+                    <span className="grid gap-1 leading-5">
+                      {title}
+                      <span
+                        id={`method-${value}-detail`}
+                        className="font-normal whitespace-pre-line text-muted-foreground"
+                      >
+                        {detail}
+                      </span>
+                    </span>
+                  </Label>
+                ))}
+              </RadioGroup>
+            ) : (
+              <p className="text-sm leading-relaxed text-muted-foreground">
+                Open your website here. Your clicks and typing become test steps.
+              </p>
+            )}
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor="new-test-website">Website address</Label>
+            <div className="relative">
               <Globe
                 className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
                 aria-hidden="true"
@@ -173,31 +204,19 @@ export function NewTestQuickStart({
                 autoCorrect="off"
                 spellCheck={false}
                 autoComplete="url"
-                autoFocus={!onDescribe}
+                autoFocus
+                aria-describedby={value && !address ? "new-test-address-hint" : undefined}
                 placeholder="example.com"
                 value={value}
                 disabled={busy}
                 onChange={(event) => changeAddress(event.currentTarget.value)}
               />
             </div>
-            <Button
-              type="submit"
-              size="lg"
-              className="h-11"
-              disabled={!address || busy || setupStatus !== "ready" || missingAccount}
-            >
-              {busy ? (
-                <LoaderCircle
-                  className="animate-spin motion-reduce:animate-none"
-                  aria-hidden="true"
-                />
-              ) : describing ? (
-                <Sparkles aria-hidden="true" />
-              ) : (
-                <ArrowRight aria-hidden="true" />
-              )}
-              {busy ? "Starting…" : describing ? "Create test" : "Start recording"}
-            </Button>
+            {value && !address ? (
+              <p className="text-sm text-muted-foreground" id="new-test-address-hint">
+                Enter a website address like shop.example.com or localhost:3000.
+              </p>
+            ) : null}
           </div>
           {setupStatus === "unavailable" ? (
             <div
@@ -236,10 +255,52 @@ export function NewTestQuickStart({
               disabled={busy}
             />
           ) : null}
-          <p className="min-h-5 text-sm text-muted-foreground" role="status">
-            {progress ??
-              (value && !address ? "Enter a website address, like shop.example.com." : "")}
-          </p>
+          {describing ? (
+            <div className="grid gap-2">
+              <Label htmlFor="new-test-goal">What should work?</Label>
+              <Textarea
+                id="new-test-goal"
+                className="min-h-24 text-base"
+                rows={3}
+                value={goal}
+                required
+                disabled={busy}
+                aria-describedby="new-test-goal-help"
+                placeholder={"Click Add to cart\nCheck that the cart shows one item"}
+                onChange={(event) => setGoal(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                    event.preventDefault();
+                    event.currentTarget.form?.requestSubmit();
+                  }
+                }}
+              />
+              <p className="text-sm text-muted-foreground" id="new-test-goal-help">
+                Describe the goal in a sentence or write one step per line.
+              </p>
+            </div>
+          ) : null}
+          <Button type="submit" size="lg" className="h-11" disabled={!canSubmit}>
+            {busy ? (
+              <LoaderCircle
+                className="animate-spin motion-reduce:animate-none"
+                aria-hidden="true"
+              />
+            ) : null}
+            {busy
+              ? describing
+                ? "Creating test…"
+                : "Starting…"
+              : describing
+                ? "Create test"
+                : "Start recording"}
+            {!busy ? <ArrowRight aria-hidden="true" /> : null}
+          </Button>
+          {progress ? (
+            <p className="text-center text-sm break-words text-muted-foreground" role="status">
+              {progress}
+            </p>
+          ) : null}
           {error ? (
             <p className="text-sm text-destructive" role="alert">
               {error}

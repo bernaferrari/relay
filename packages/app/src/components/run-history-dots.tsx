@@ -7,6 +7,7 @@ const DOT: Record<RunState, { className: string; label: string }> = {
   review: { className: "bg-warning", label: "needs review" },
   failed: { className: "bg-destructive", label: "failed" },
   blocked: { className: "bg-warning-foreground/60", label: "could not run" },
+  paused: { className: "bg-warning", label: "paused" },
   running: { className: "bg-info animate-pulse motion-reduce:animate-none", label: "running" },
   cancelled: { className: "bg-muted-foreground/40", label: "cancelled" },
   "not-run": { className: "border border-muted-foreground/50", label: "not run" },

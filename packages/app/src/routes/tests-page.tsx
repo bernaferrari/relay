@@ -2,7 +2,7 @@
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link, getRouteApi, useNavigate, useRouteContext } from "@tanstack/react-router";
-import type { ProductTestSummary } from "@relay/product/catalog";
+import { isActiveRunPhase, type ProductTestSummary } from "@relay/product/catalog";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@relay/ui-react/components/tabs";
 import { TestLibraryList as TestList } from "./test-library-list";
 import { RecordingDraftList } from "./recording-draft-list";
@@ -209,7 +209,7 @@ export function TestsPage() {
     <LibraryPage onClickCapture={returnFocus.onClickCapture}>
       <PageHeader
         title="Tests"
-        description="Flows you recorded once and can run again any time."
+        description="Record or describe a flow, then run it again after each change."
         actions={
           <>
             <Button variant="outline" onClick={() => setE2EOpen(true)}>
@@ -333,7 +333,7 @@ export function TestsPage() {
           {libraryEmpty ? (
             <EmptyState
               title={app ? "No tests for this app yet" : "No tests yet"}
-              detail="Click through your website or app once. Relay saves each step so you can run it again any time."
+              detail="Record a flow in your app or describe the steps you want Relay to check."
               action={
                 <Button
                   nativeButton={false}
@@ -449,6 +449,7 @@ export function TestsPage() {
 type InProgress = {
   label: string;
   action: string;
+  paused?: boolean;
   to: "recording" | "run";
   id: string;
 };
@@ -479,8 +480,8 @@ function useInProgress(app: string): InProgress[] {
     staleTime: Infinity,
   });
   const runs = useQuery({
-    queryKey: catalogQueryKeys.runs,
-    queryFn: () => catalogService.listRuns(),
+    queryKey: [...catalogQueryKeys.runs, "active"],
+    queryFn: () => catalogService.listRuns({ view: "active" }),
     staleTime: 15_000,
     retry: false,
   });
@@ -504,13 +505,14 @@ function useInProgress(app: string): InProgress[] {
   const run = runs.data?.find(
     (item) =>
       item.id === runPointer.data?.runId &&
-      (item.phase === "running" || item.phase === "queued") &&
+      isActiveRunPhase(item.phase) &&
       (!app || item.appMapId === app),
   );
   if (run)
     items.push({
       label: run.testName ?? run.title,
-      action: "Watch",
+      action: run.phase === "paused" ? "Open paused run" : "Watch",
+      paused: run.phase === "paused",
       to: "run",
       id: run.id,
     });
@@ -545,7 +547,11 @@ function AttentionStrip({
             : { to: "/runs/$runId", params: { runId: item.id } })}
         >
           <CircleDot
-            className="size-4 animate-pulse text-brand motion-reduce:animate-none"
+            className={
+              item.paused
+                ? "size-4 text-warning-foreground"
+                : "size-4 animate-pulse text-brand motion-reduce:animate-none"
+            }
             aria-hidden="true"
           />
           <span className="max-w-64 truncate">{item.label}</span>
@@ -682,6 +688,6 @@ function matchesResult(test: ProductTestSummary, result: ResultFilter): boolean 
   if (result === "all") return true;
   const state = runStateOf(test.recentRun);
   if (result === "never") return !test.recentRun;
-  if (result === "running") return state === "running";
+  if (result === "running") return state === "running" || state === "paused";
   return state === result;
 }

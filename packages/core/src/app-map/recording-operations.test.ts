@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { loadFrozenRawAccessibilityEvidence } from "../offline/frozen-raw-accessibility.js";
+import { preflightCompiledAppMapTestOffline } from "../offline/offline-test-preflight.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type {
@@ -1684,4 +1687,103 @@ test("future captures reuse Home automatically when only keyboard and input focu
     context("settings", next.appMap.revision, 12),
   );
   assert.equal(separate.created, true);
+});
+
+test("browser recording preserves small control changes under the same visual fingerprint for replay", async () => {
+  const bytes = new Map<string, Buffer>();
+  const capture = (id: string, label: string) => {
+    const nodes = [
+      {
+        role: "button",
+        label,
+        content: label,
+        enabled: true,
+        hittable: true,
+        visibleToUser: true,
+        rect: { x: 8, y: 8, width: 67, height: 21 },
+      },
+    ];
+    const data = Buffer.from(JSON.stringify({ nodes }));
+    const sha256 = createHash("sha256").update(data).digest("hex");
+    bytes.set(sha256, data);
+    const evidence = {
+      id,
+      kind: "snapshot" as const,
+      capturedAt: 2,
+      sha256,
+      uri: `relay-evidence://${sha256}`,
+      mime: "application/json",
+      bytes: data.length,
+    };
+    const frame: AuthoringObservation = {
+      ...observation(id, beforeFingerprint, id),
+      nodes,
+      proof: {
+        schemaVersion: 1,
+        captureOrder: "concurrent",
+        pixels: { status: "captured", capturedAt: 2, fingerprint: beforeFingerprint },
+        semantics: {
+          status: "current",
+          capturedAt: 2,
+          fingerprint: observeScreenIdentity(nodes).fingerprint,
+        },
+      },
+    };
+    return { frame, evidence };
+  };
+  const before = capture("before", "Pay now");
+  const done = capture("done", "Done");
+  const { appMap } = commitAppMapRecording(
+    mapFixture(),
+    {
+      sessionId: "checkout",
+      target: { kind: "browser", platform: "browser", targetId: "chrome" },
+      targetProfile: frozenBrowserProfile(),
+      takeId: "checkout-take",
+      takeRevision: 1,
+      before: before.frame,
+      after: done.frame,
+      observations: [before.frame, done.frame],
+      actions: [
+        {
+          ...action("pay"),
+          entranceObservationId: "before",
+          exitObservationId: "done",
+          steps: [{ id: "pay", kind: "tap", target: { label: "Pay now" } }],
+        },
+        {
+          ...action("check"),
+          entranceObservationId: "done",
+          exitObservationId: "done",
+          steps: [{ id: "check", kind: "expect", condition: "visible", target: { text: "Done" } }],
+        },
+      ],
+      evidenceIds: ["before", "done"],
+      evidenceUrisById: { before: before.evidence.uri, done: done.evidence.uri },
+      evidenceById: { before: before.evidence, done: done.evidence },
+      evidenceKindsById: { before: "snapshot", done: "snapshot" },
+      testId: "checkout-test",
+      testName: "Checkout",
+    },
+    context("checkout-commit"),
+  );
+  assert.equal(Object.keys(appMap.screens).length, 2);
+  const { plan } = compileAppMapScenarioTest(appMap, appMap.tests["checkout-test"]!);
+  const evidence = await loadFrozenRawAccessibilityEvidence(plan, {
+    readEvidence: async (sha) => bytes.get(sha) ?? null,
+  });
+  const report = preflightCompiledAppMapTestOffline(plan, evidence, {
+    targetProfileId: frozenBrowserProfile().id,
+  });
+  assert.equal(report.summary.blockers, 0);
+  assert.ok(
+    report.selectors.some(
+      (selector) => selector.target.label === "Pay now" && selector.status === "resolved",
+    ),
+  );
+  assert.ok(
+    report.selectors.some(
+      (selector) => selector.target.text === "Done" && selector.status === "resolved",
+    ),
+  );
 });

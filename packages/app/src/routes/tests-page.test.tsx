@@ -567,7 +567,10 @@ describe("Tests home", () => {
     expect(document.querySelector('#main-content a[href="/recordings/workflow-8"]')).toBeNull();
   });
 
-  it("offers to watch the run this person started while it is still going", async () => {
+  it.each([
+    ["running", "Watch"],
+    ["paused", "Open paused run"],
+  ] as const)("opens the %s run this person started", async (phase, action) => {
     await render("/tests", {
       platform: storagePlatform({
         activeRunWorkflow: JSON.stringify({
@@ -576,11 +579,11 @@ describe("Tests home", () => {
           testId: "test-login",
         }),
       }),
-      runs: [run({ id: "run-live", phase: "running", testName: "Sign in", appMapId: "app-shop" })],
+      runs: [run({ id: "run-live", phase, testName: "Sign in", appMapId: "app-shop" })],
     });
     const chip = needsYou()?.querySelector<HTMLAnchorElement>('a[href="/runs/run-live"]');
     expect(chip?.textContent).toContain("Sign in");
-    expect(chip?.textContent).toContain("Watch");
+    expect(chip?.textContent).toContain(action);
   });
 
   it("links screenshots waiting for review, counting only the chosen app", async () => {

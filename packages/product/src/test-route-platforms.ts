@@ -58,10 +58,10 @@ function connectionIdsFromSteps(steps: readonly AppMapScenarioTestStep[]): strin
 /** Surfaces already recorded on the App Map. Origin URLs count as Web. */
 export function recordedPlanPlatformsFromAppMap(
   map: Pick<AppMap, "screens" | "screenVariants" | "connections">,
-  test: Pick<AppMapScenarioTest, "originApplication" | "steps">,
+  test: Pick<AppMapScenarioTest, "originApplication" | "startUrl" | "steps">,
 ): PlanPlatform[] {
   const platforms = new Set<PlanPlatform>();
-  const origin = implicitRecordedPlatform(test.originApplication);
+  const origin = implicitRecordedPlatform(test.originApplication ?? test.startUrl);
   if (origin) platforms.add(origin);
   for (const connectionId of connectionIdsFromSteps(test.steps)) {
     const connection = map.connections[connectionId];
@@ -85,14 +85,19 @@ export function recordedPlanPlatformsFromAppMap(
 
 /** One Test intent, three platform rows. Unrecorded native routes stay visible. */
 export function testRoutePlatformStatuses(
-  test: Pick<AppMapScenarioTest, "family" | "originApplication" | "nativeRouteCompanions">,
+  test: Pick<
+    AppMapScenarioTest,
+    "family" | "originApplication" | "startUrl" | "nativeRouteCompanions"
+  >,
   options?: {
     recordedPlatforms?: readonly PlanPlatform[];
     platformBlockers?: Partial<Record<PlanPlatform, string>>;
   },
 ): TestRoutePlatformStatus[] {
   const variants = test.family?.routeVariants ?? [];
-  const implicit = test.family ? undefined : implicitRecordedPlatform(test.originApplication);
+  const implicit = test.family
+    ? undefined
+    : implicitRecordedPlatform(test.originApplication ?? test.startUrl);
   return PLAN_PLATFORMS.map((platform) => {
     const label = PLATFORM_LABEL[platform];
     const match = variants.find((variant) => {

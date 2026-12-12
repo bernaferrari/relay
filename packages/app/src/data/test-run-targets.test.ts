@@ -40,6 +40,9 @@ it("scopes native captures and website origins to their recorded platform", () =
   expect(recordedTestRunPlatforms(document({ originApplication: "https://example.com" }))).toEqual([
     "browser",
   ]);
+  expect(recordedTestRunPlatforms(document({ startUrl: "http://localhost:3000/" }))).toEqual([
+    "browser",
+  ]);
   expect(recordedTestRunPlatforms(document(), "ios")).toEqual(["ios"]);
 });
 

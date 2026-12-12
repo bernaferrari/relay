@@ -138,6 +138,19 @@ describe("run report projection", () => {
     });
   });
 
+  it("keeps a paused job cancellable without reporting it as running", () => {
+    const state = projectWorkflowlessExecution(
+      { id: "paused-job", status: "paused" },
+      "paused-job",
+    );
+    expect(state.status).toBe("paused");
+    expect(state.snapshot).toMatchObject({
+      phase: "paused",
+      progress: { label: "Run paused" },
+      allowedNextActions: ["inspect", "cancel"],
+    });
+  });
+
   it("projects workflow-less terminal and cancelled jobs as terminal state", () => {
     expect(
       projectWorkflowlessExecution({ id: "run-ok", status: "ok" }, "run-ok").snapshot?.phase,

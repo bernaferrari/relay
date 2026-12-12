@@ -90,10 +90,12 @@ export function ActivityCenterButton() {
   const count = (activity: ActiveWorkItem["activity"]) =>
     items.filter((item) => item.activity === activity).length;
   const running = count("running");
+  const paused = count("paused");
   const drafts = count("draft");
   const queued = count("queued");
   const unknown = count("unknown");
   const label = [
+    paused ? `${paused} paused` : "",
     running ? `${running} running` : "",
     queued ? `${queued} queued` : "",
     drafts ? `${drafts} ${drafts === 1 ? "draft" : "drafts"}` : "",
@@ -126,7 +128,7 @@ export function ActivityCenterButton() {
                 <span className="absolute inline-flex size-full animate-ping rounded-full bg-brand opacity-60 motion-reduce:hidden" />
               ) : null}
               <span
-                className={`relative inline-flex size-2 rounded-full ${running > 0 ? "bg-brand" : "bg-muted-foreground"}`}
+                className={`relative inline-flex size-2 rounded-full ${running > 0 ? "bg-brand" : paused ? "bg-warning" : "bg-muted-foreground"}`}
               />
             </span>
           )}

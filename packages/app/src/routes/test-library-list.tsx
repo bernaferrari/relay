@@ -99,7 +99,7 @@ function TestRow({
               />
             ) : state ? (
               <>
-                {test.flaky && state !== "running" ? (
+                {test.flaky && state !== "running" && state !== "paused" ? (
                   <span
                     className="mr-2 rounded-full border border-warning/40 px-1.5 py-0.5 text-xs text-warning-foreground"
                     title="Recent runs keep flipping between passing and failing"
@@ -108,7 +108,7 @@ function TestRow({
                   </span>
                 ) : null}
                 <StatusPill state={state} />
-                {recent && state !== "running" ? (
+                {recent && state !== "running" && state !== "paused" ? (
                   <span className="ml-1.5 w-14 tabular-nums text-muted-foreground/80">
                     · {relativeTime(runTime(recent)).replace(/ ago$/u, "")}
                   </span>
