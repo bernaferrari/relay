@@ -182,6 +182,39 @@ function render(
 }
 
 describe("RunWorkbench", () => {
+  it("shows failure evidence instead of counting missing screenshots as reviewed", () => {
+    const host = render(
+      2,
+      {
+        ...report,
+        captureReview: {
+          items: ["cart", "confirmation"].map((captureId) => ({
+            captureId,
+            caption: captureId,
+            status: "missing" as const,
+            lookFor: "Order complete",
+          })),
+          summary: {
+            captured: 0,
+            missing: 2,
+            pending: 0,
+            accepted: 0,
+            issue: 0,
+            needMoreEvidence: 0,
+          },
+        },
+      },
+      vi.fn(),
+    );
+    expect(host.textContent).not.toContain("All reviewed");
+    expect(host.textContent).toContain("No planned screenshots were captured");
+    const jump = [...host.querySelectorAll("button")].find(
+      (button) => button.textContent === "Show failure screenshot",
+    );
+    act(() => jump!.click());
+    expect(host.textContent).toContain("Screenshot 4 of 4");
+    expect(host.querySelector('img[alt="Confirmation error"]')).not.toBeNull();
+  });
   it("shows unlinked captures without assigning them to a step", () => {
     const value = {
       ...report,

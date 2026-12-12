@@ -123,7 +123,7 @@ export function CaptureReviewPanel({
     );
   }, [reviewedItemKeys]);
   const destItems = destIdentityReviewItems(queue.items);
-  const canSelect = Boolean(onReviewMany && destItems.length > 1);
+  const canSelect = Boolean(onReviewMany && destItems.filter(reviewable).length > 1);
   const showSelection = canSelect && (showImage || selecting);
   const selected =
     selectedIndex >= 0 && selectedIndex < destItems.length ? destItems[selectedIndex] : undefined;
@@ -270,7 +270,14 @@ export function CaptureReviewPanel({
                     ? "Choose screenshots to review together"
                     : (() => {
                         const left = destItems.filter((item) => item.status === "pending").length;
-                        return left ? `${left} to review` : "All reviewed";
+                        const missing = destItems.filter(
+                          (item) => item.status === "missing",
+                        ).length;
+                        return (
+                          [left ? `${left} to review` : "", missing ? `${missing} missing` : ""]
+                            .filter(Boolean)
+                            .join(" · ") || "All reviewed"
+                        );
                       })()}
                 </p>
                 {!selecting && nextPendingIndex !== undefined ? (

@@ -8,6 +8,22 @@ export function selectRunCaptureFrames(report: ProductRunReportOverview, request
       .find((section) => section.id === "screenshot")
       ?.items.filter((item) => item.media) ?? [];
   const reviewItems = destIdentityReviewItems(report.captureReview?.items ?? []);
+  // A failed run may have diagnostic frames but no reviewable checkpoints.
+  // Keep that evidence available without pretending it met a planned check.
+  if (
+    allFrames.length &&
+    reviewItems.length &&
+    reviewItems.every((item) => item.status === "missing")
+  ) {
+    return {
+      reviewItems,
+      destFrames: [],
+      listedFrames: allFrames,
+      reviewMode: false,
+      selectedCapture: Math.min(requestedCapture, allFrames.length - 1),
+      selectedReview: undefined,
+    };
+  }
   const destFrameIds = new Set(
     reviewItems.flatMap((item) => (item.framePath ? [item.framePath] : [])),
   );

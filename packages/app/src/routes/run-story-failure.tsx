@@ -42,6 +42,7 @@ export function RunStoryFailure({
   const reason = rawReason ? rawReason.charAt(0).toUpperCase() + rawReason.slice(1) : rawReason;
   const inspect = nextAction === "inspect" || !testId;
   const productOverlap = inspect && action?.failure?.kind === "layout-overlap";
+  const screenCheck = action?.kind === "verify" && action.label.startsWith("On ");
   const numbered = stepCount > 1;
   // "Could not run" wears the same amber as its pill: a setup problem, not a red verdict.
   const Mark = couldNotRun ? CircleAlert : CircleX;
@@ -78,10 +79,13 @@ export function RunStoryFailure({
             <>
               {/* Name the action that failed; the step it belongs to is context. */}
               <p className="font-semibold">
-                {action?.kind === "verify" && action.label.startsWith("On ")
-                  ? "Screen check failed"
-                  : `${action?.label ?? step.title} failed`}
+                {screenCheck ? "Screen check failed" : `${action?.label ?? step.title} failed`}
               </p>
+              {screenCheck ? (
+                <p className="text-xs text-muted-foreground">
+                  Relay automatically checks the recorded screen before continuing.
+                </p>
+              ) : null}
               {numbered ? (
                 <p className="text-xs text-muted-foreground">
                   Step {stepNumber}

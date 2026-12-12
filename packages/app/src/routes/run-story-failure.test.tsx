@@ -208,5 +208,6 @@ it("describes an unexpected destination without treating the screen name as a ve
     detail: "Expected “Done”, but saw “Declined”.",
   });
   expect(panel.querySelector("p")?.textContent).toBe("Screen check failed");
+  expect(panel.textContent).toContain("automatically checks the recorded screen");
   expect(panel.textContent).toContain("Expected “Done”, but saw “Declined”.");
 });

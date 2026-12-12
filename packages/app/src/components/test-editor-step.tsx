@@ -211,6 +211,11 @@ export function SelectedStepEditor({
           maxLength={2_000}
         />
       </label>
+      {entry.step.binding.status === "resolved" && entry.step.binding.kind === "connections" ? (
+        <p className="text-xs text-muted-foreground">
+          Relay checks that each recorded action reaches the expected screen before it continues.
+        </p>
+      ) : null}
       {entry.step.kind === "validation" ? (
         <ValidationExpectationEditor
           value={expected}

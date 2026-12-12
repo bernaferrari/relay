@@ -1,6 +1,6 @@
 import { RunViewTabs } from "../components/run-view-tabs";
 import { TestWorkspace } from "../components/test-workspace";
-import { ReportImage } from "../components/report-image";
+import { RunFrameList } from "./run-frame-list";
 import { ReferenceCompareLine } from "./reference-compare-dialog";
 import { RunNetworkPanel } from "../components/run-network-panel";
 import { RunLogPanel } from "../components/run-log-panel";
@@ -621,38 +621,13 @@ export function RunWorkbench({
                           }}
                         />
                       ) : (
-                        <div className="p-2">
-                          <p className="px-3 py-2 text-xs text-muted-foreground">
-                            All screenshots saved during this run.
-                          </p>
-                          <ul className="grid list-none gap-1">
-                            {listedFrames.map((item, index) => (
-                              <li key={item.id}>
-                                <button
-                                  type="button"
-                                  aria-pressed={index === selectedCapture}
-                                  className={`flex min-h-20 w-full cursor-pointer items-center gap-3 rounded-md p-3 text-left transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring ${index === selectedCapture ? "bg-accent ring-1 ring-inset ring-border" : ""}`}
-                                  onClick={() => setSelectedCapture(index)}
-                                >
-                                  {item.media ? (
-                                    <ReportImage
-                                      media={item.media}
-                                      alt=""
-                                      className="h-16 w-20 rounded-sm object-contain"
-                                      loading="lazy"
-                                    />
-                                  ) : null}
-                                  <span className="grid min-w-0 gap-1">
-                                    <span className="text-sm font-medium">{item.title}</span>
-                                    <span className="text-xs text-foreground">
-                                      Capture {index + 1}
-                                    </span>
-                                  </span>
-                                </button>
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
+                        <RunFrameList
+                          report={report}
+                          listedFrames={listedFrames}
+                          selectedCapture={selectedCapture}
+                          setSelectedCapture={setSelectedCapture}
+                          missing={reviewItems.length > 0}
+                        />
                       )
                     ) : null}
                     {panel === "video" && report.video ? (

@@ -267,10 +267,12 @@ describe("Tests library", () => {
     await settle();
     expect(history.location.pathname).toBe("/tests");
     // Restoration runs after the returning collection has painted twice.
-    await vi.waitFor(() => expect(main.scrollTop).toBe(384));
-    expect(document.activeElement).toBe(
-      document.querySelector('a[href="/tests/test-checkout-internal"]'),
-    );
+    await vi.waitFor(() => {
+      const restored = document.querySelector('a[href="/tests/test-checkout-internal"]');
+      expect(restored).not.toBeNull();
+      expect(main.scrollTop).toBe(384);
+      expect(document.activeElement).toBe(restored);
+    });
   });
 
   it("opens a ready test at the run composer instead of a second dialog", async () => {
