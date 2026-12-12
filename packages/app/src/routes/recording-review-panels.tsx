@@ -187,16 +187,14 @@ export function RecordingEvidencePanel({
               <span
                 data-slot="recorded-tap"
                 aria-hidden="true"
-                className={`pointer-events-none absolute left-(--tap-x) top-(--tap-y) flex ${Math.min(tapPoint.xRatio, tapPoint.yRatio, 1 - tapPoint.xRatio, 1 - tapPoint.yRatio) < 0.05 ? "size-5" : "size-9"} -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-brand bg-brand/25 shadow-md ring-2 ring-white/90`}
+                className={`pointer-events-none absolute left-(--tap-x) top-(--tap-y) ${Math.min(tapPoint.xRatio, tapPoint.yRatio, 1 - tapPoint.xRatio, 1 - tapPoint.yRatio) < 0.05 ? "size-5" : "size-9 bg-brand/25"} -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-brand shadow-md ring-2 ring-white/90`}
                 style={
                   {
                     "--tap-x": `${tapPoint.xRatio * 100}%`,
                     "--tap-y": `${tapPoint.yRatio * 100}%`,
                   } as CSSProperties
                 }
-              >
-                <span className="size-2 rounded-full bg-brand" />
-              </span>
+              />
             ) : null}
             {(showElements ? controls : hovered ? [hovered] : []).map((control) => (
               <div

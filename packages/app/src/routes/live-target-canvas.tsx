@@ -471,7 +471,7 @@ export function LiveTargetCanvas({
               ) : null}
             </div>
           ) : null}
-          <div className="flex w-full flex-wrap items-center gap-2">
+          <div className="@container flex w-full flex-wrap items-center gap-2">
             {targetPlatform === "android" ? (
               <div
                 role="group"
@@ -512,8 +512,8 @@ export function LiveTargetCanvas({
                 type="button"
                 ref={fullscreen.trigger}
                 variant="ghost"
-                size={expandedBrowser ? "sm" : "icon-sm"}
-                className="ml-auto"
+                size="sm"
+                className={expandedBrowser ? "ml-auto" : "ml-auto @max-lg:size-7 @max-lg:px-0"}
                 aria-label={expandedBrowser ? "Exit fullscreen" : "Fullscreen recording"}
                 title={expandedBrowser ? "Exit fullscreen (Escape)" : "Fullscreen recording"}
                 onClick={toggleFullscreen}
@@ -524,7 +524,10 @@ export function LiveTargetCanvas({
                     Exit fullscreen
                   </>
                 ) : (
-                  <Expand aria-hidden="true" />
+                  <>
+                    <Expand aria-hidden="true" />
+                    <span className="hidden text-xs @lg:inline">Fullscreen</span>
+                  </>
                 )}
               </Button>
             ) : null}

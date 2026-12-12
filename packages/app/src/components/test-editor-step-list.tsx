@@ -103,7 +103,7 @@ export function TestEditorStepOutline({
             <li key={entry.step.id} style={{ "--step-depth": entry.depth } as CSSProperties}>
               <div
                 id={`test-step-${entry.step.id}`}
-                className="grid min-h-14 min-w-0 grid-cols-1 items-stretch group bg-transparent transition-colors hover:bg-muted/40 data-[selected=true]:bg-muted/40"
+                className="relative grid min-h-14 min-w-0 grid-cols-1 items-stretch group bg-transparent transition-colors hover:bg-muted/40 data-[selected=true]:bg-muted/40"
                 data-selected={selectedStepId === entry.step.id}
                 draggable={!busy}
                 tabIndex={0}
@@ -130,6 +130,12 @@ export function TestEditorStepOutline({
                   }
                 }}
               >
+                {selectedStepId === entry.step.id ? (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-2 left-0 w-0.5 rounded-full bg-brand"
+                  />
+                ) : null}
                 <button
                   className="grid min-h-14 min-w-0 grid-cols-[20px_minmax(0,1fr)_auto_12px] items-center gap-2.5 border-0 bg-transparent px-3 py-3 text-left text-inherit focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                   type="button"
