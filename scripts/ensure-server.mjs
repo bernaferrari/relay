@@ -7,7 +7,7 @@
  * pid files and command substrings never grant signal permission.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,6 +23,7 @@ import {
   prepareDefaultRelayStateDirectory,
   prepareLeaseForFreshServer,
 } from "./ensure-server-lease-recovery.mjs";
+import { startWatchedServer } from "./ensure-server-startup.mjs";
 import { resolveBrowserOrigins } from "./relay-browser-origins.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -84,11 +85,11 @@ function resolveTsx() {
   return candidates.find((path) => existsSync(path)) ?? candidates[0];
 }
 
-async function waitForHealth(timeoutMs, predicate = () => true) {
+async function waitForHealth(timeoutMs) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const health = await readHealth();
-    if (health?.ok && health.product === "relay" && predicate(health)) return health;
+    if (health?.ok && health.product === "relay") return health;
     await new Promise((resolveDelay) => setTimeout(resolveDelay, 200));
   }
   return null;
@@ -139,7 +140,8 @@ async function bootstrap() {
   }
 
   const portProbe = portListeners();
-  const currentHealth = await waitForHealth(2_000);
+  const currentHealth =
+    portProbe.known && !portProbe.pids.length ? null : await waitForHealth(2_000);
   const leasePreparation = prepareLeaseForFreshServer({
     root,
     tsx,
@@ -185,6 +187,7 @@ async function bootstrap() {
     throw new Error("Relay port changed before startup; refusing to spawn another server");
   }
 
+  process.stderr.write("Preparing the Relay service…\n");
   // The imported reporter is a compiled workspace package on a source checkout.
   execFileSync(
     process.execPath,
@@ -195,7 +198,11 @@ async function bootstrap() {
     ],
     { cwd: root, stdio: "inherit" },
   );
+  process.stderr.write(
+    `Starting Relay on port ${port}. The first launch can take up to two minutes.\n`,
+  );
   const logFd = openSync(logFile, "a");
+  const logOffset = fstatSync(logFd).size;
   const child = spawn(process.execPath, relayWatcherArguments({ tsx, port }), {
     cwd: join(root, "packages/server"),
     detached: true,
@@ -203,24 +210,21 @@ async function bootstrap() {
     env: serverEnvironment,
   });
   closeSync(logFd);
-  if (!Number.isSafeInteger(child.pid))
-    throw new Error("Relay watcher did not return a process id");
-  writeFileSync(pidFile, `${child.pid}\n`);
-  child.unref();
-
-  const started = await waitForHealth(20_000, (health) => {
-    const healthPid = Number(health.pid);
-    return (
-      Number.isSafeInteger(healthPid) &&
-      healthMatchesListener(health, portListeners()) &&
-      isProcessAncestor(child.pid, healthPid, readProcessRows())
-    );
+  const started = await startWatchedServer({
+    child,
+    port,
+    logFile,
+    logOffset,
+    onReady: () => writeFileSync(pidFile, `${child.pid}\n`),
+    probe: async () => {
+      const health = await readHealth();
+      if (!health?.ok || health.product !== "relay") return null;
+      return healthMatchesListener(health, portListeners()) &&
+        isProcessAncestor(child.pid, Number(health.pid), readProcessRows())
+        ? health
+        : null;
+    },
   });
-  if (!started) {
-    throw Object.assign(new Error("Relay server did not become healthy"), {
-      detail: { status: "failed", port, logFile },
-    });
-  }
   return { status: "started", pid: started.pid, port, logFile };
 }
 

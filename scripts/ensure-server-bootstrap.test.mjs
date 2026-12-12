@@ -1,5 +1,9 @@
+import { EventEmitter } from "node:events";
+import { spawn } from "node:child_process";
+import { startWatchedServer, startupHint } from "./ensure-server-startup.mjs";
+
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -262,4 +266,127 @@ test("replacement owns exact dormant watchers across Node installations", () => 
     authorization.map((entry) => entry.identity.pid),
     [200, 100, 101, 102],
   );
+});
+
+function startupFixture() {
+  const signals = new EventEmitter();
+  const messages = [];
+  const stopped = [];
+  let elapsed = 0;
+  const child = Object.assign(new EventEmitter(), {
+    pid: 321,
+    exitCode: null,
+    signalCode: null,
+    detached: false,
+    unref() {
+      this.detached = true;
+    },
+    kill(signal) {
+      stopped.push(signal);
+      this.signalCode = signal;
+      this.emit("exit", null, signal);
+      return true;
+    },
+  });
+  const options = {
+    child,
+    port,
+    signals,
+    now: () => elapsed,
+    delay: async (ms) => {
+      elapsed += ms;
+    },
+    probe: async () => null,
+    processRows: () => [],
+    progress: (message) => messages.push(message),
+    logFile: "/absent/relay-server.log",
+    logOffset: 0,
+  };
+  return { child, options, stopped, messages };
+}
+
+test("a cold server taking longer than 20 seconds stays attached through verified readiness", async () => {
+  const { options, child, messages, stopped } = startupFixture();
+  const result = await startWatchedServer({
+    ...options,
+    probe: async () => {
+      assert.equal(child.detached, false);
+      return options.now() >= 43_000 ? { pid: 123 } : null;
+    },
+  });
+  assert.equal(result.pid, 123);
+  assert.equal(child.detached, true);
+  assert.equal(messages.length, 2);
+  assert.match(messages[0], /10s.*server.log/u);
+  assert.deepEqual(stopped, []);
+  assert.equal(options.signals.listenerCount("SIGINT"), 0);
+});
+
+test("a crashed server inside a live watcher is detected, without treating missing ps data as proof", async () => {
+  const { options, child, stopped } = startupFixture();
+  await assert.rejects(
+    startWatchedServer({
+      ...options,
+      processRows: () => {
+        if (options.now() < 4000) return [{ pid: child.pid }, { ppid: child.pid }];
+        if (options.now() < 8000) return [];
+        return [{ pid: child.pid }];
+      },
+    }),
+    /service exited before it was ready/u,
+  );
+  assert.equal(options.now(), 10_000);
+  assert.deepEqual(stopped, ["SIGTERM"]);
+});
+
+test("early watcher exit is reported immediately without signalling an exited process", async () => {
+  const { options, child, stopped } = startupFixture();
+  child.exitCode = 1;
+  await assert.rejects(startWatchedServer(options), /watcher exited before startup \(1\)/u);
+  assert.equal(options.now(), 0);
+  assert.deepEqual(stopped, []);
+});
+
+test("startup cancellation wins over concurrent successful health and stops only its own watcher", async () => {
+  const { options, stopped } = startupFixture();
+  await assert.rejects(
+    startWatchedServer({
+      ...options,
+      probe: async () => {
+        options.signals.emit("SIGINT");
+        return { pid: 123 };
+      },
+    }),
+    /cancelled/u,
+  );
+  assert.deepEqual(stopped, ["SIGTERM"]);
+});
+
+test("failed launch hints use only this invocation's log and never echo arbitrary text", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "relay-bootstrap-log-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const log = join(dir, "server.log");
+  const previous = "EADDRINUSE\n";
+  await writeFile(log, previous + "Cannot find module /private/missing");
+  const hint = startupHint(log, previous.length);
+  assert.match(hint, /agent-device:build/u);
+  assert.doesNotMatch(hint, /private|port is in use/u);
+});
+
+test("timing out reaps a real detached child before reporting the failure", async () => {
+  const { options } = startupFixture();
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 5000)"], {
+    detached: true,
+    stdio: "ignore",
+  });
+  try {
+    await assert.rejects(startWatchedServer({ ...options, child, timeoutMs: 1000 }), (error) => {
+      assert.match(error.detail.message, /within 1s.*doctor/u);
+      assert.equal(error.detail.logFile, options.logFile);
+      return true;
+    });
+    assert.equal(child.signalCode, "SIGTERM");
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+  }
 });

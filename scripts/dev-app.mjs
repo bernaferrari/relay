@@ -89,7 +89,6 @@ async function main() {
     throw new Error("RELAY_APP_PORT must be an integer between 1 and 65535");
   }
   const port = await chooseAppPort(configured);
-  const [browserUrl] = relayBrowserOrigins(port);
   const env = {
     ...process.env,
     RELAY_ALLOWED_BROWSER_ORIGINS: relayDevelopmentOrigins(configured, port).reduce(
@@ -99,7 +98,7 @@ async function main() {
     ),
   };
 
-  process.stdout.write(`Starting Relay for the browser at ${browserUrl}\n`);
+  process.stdout.write("Checking the local Relay service…\n");
   const service = spawnSync(
     process.execPath,
     [join(root, "scripts/ensure-server.mjs"), ...ensureServerLaunchArgs()],
@@ -113,6 +112,7 @@ async function main() {
     throw new Error("Relay service could not start; see the diagnostic above");
   }
 
+  process.stdout.write("Relay service is ready. Open the Local URL below when Vite is ready.\n");
   const app = spawn("pnpm", relayAppLaunchArgs(port, appOptions), {
     cwd: root,
     env,
