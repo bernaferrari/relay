@@ -92,6 +92,7 @@ export type RouteDefinition = {
     | "variant"
     | "type"
     | "q"
+    | "test"
     | "result"
     | "returnTo"
     | "run"
@@ -146,6 +147,7 @@ export const ROUTE_DEFINITIONS = [
     "targetKind",
   ]),
   d("/tests/:testId", "/tests", "Test", "Test", "tests", "run-test", [
+    "returnTo",
     "app",
     "plan",
     "planApp",
@@ -188,7 +190,7 @@ export const ROUTE_DEFINITIONS = [
     ["view", "step", "screen"],
   ),
   d("/review", "/runs", "Review", "Run", "runs", "review-run", ["app", "view", "item", "filter"]),
-  d("/runs", "/tests", "Runs", "Run", "runs", "review-run", ["status", "app", "view", "q"]),
+  d("/runs", "/tests", "Runs", "Run", "runs", "review-run", ["status", "app", "test", "view", "q"]),
   d("/runs/:runId", "/runs", "Run", "Run", "runs", "inspect-run", [
     "returnTo",
     "plan",

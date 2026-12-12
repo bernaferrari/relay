@@ -149,6 +149,40 @@ async function fillSearch(value: string) {
 }
 
 describe("Devices catalog", () => {
+  it("offers one browser entry point and platform setup steps on first use", async () => {
+    await render("/devices", { listDevices: async () => [], listSpaces: async () => [] });
+    expect(document.querySelector("#device-search")).toBeNull();
+    expect(document.body.textContent).toContain("USB debugging");
+    expect(document.body.textContent).toContain("Xcode");
+    expect(document.body.textContent).toContain("tap Trust");
+    const create = [...document.querySelectorAll("button")].filter(
+      (button) => button.textContent?.trim() === "New browser",
+    );
+    expect(create).toHaveLength(1);
+    await act(async () => create[0]!.click());
+    await settle();
+    expect(document.querySelector("input#space-url")).not.toBeNull();
+  });
+
+  it("keeps stopped simulators next to phones without promising an Android launch", async () => {
+    const simulator = device("sim", "iPhone simulator", "ios");
+    simulator.kind = "Simulator";
+    simulator.device = { ...simulator.device, kind: "Simulator", booted: false };
+    await render("/devices", { listDevices: async () => [simulator] });
+    const trigger = [...document.querySelectorAll("button")].find((button) =>
+      button.textContent?.startsWith("Stopped emulators and simulators"),
+    );
+    if (!trigger) throw new Error("Missing stopped devices");
+    const browsers = document.querySelector("#browser-list-title")!;
+    expect(
+      trigger.compareDocumentPosition(browsers) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    await act(async () => trigger.click());
+    await settle();
+    expect(document.querySelector('a[href="/devices/sim"]')?.textContent).toContain("Stopped");
+    expect(document.body.textContent).not.toContain("start an emulator");
+  });
+
   it("counts local browsers inside the browser section even when there are no remote sites", async () => {
     await render("/devices", {
       listDevices: async () => [],
@@ -157,10 +191,32 @@ describe("Devices catalog", () => {
     const heading = document.querySelector("#browser-list-title");
     expect(heading?.textContent).toMatch(/Browsers\s*4/u);
     expect(heading?.closest("section")?.textContent).toContain("Local browsers");
+    expect(document.querySelector('a[href="/environments/local-app-two"]')).not.toBeNull();
+    expect(
+      document
+        .querySelector('[data-slot="browser-destination-group"] button')
+        ?.getAttribute("aria-expanded"),
+    ).toBe("false");
+  });
+
+  it("reveals a matching local browser even after closing the only group", async () => {
+    await render("/devices", {
+      listDevices: async () => [],
+      listSpaces: async () => spaces.slice(0, 4),
+    });
+    const toggle = [...document.querySelectorAll("button")].find((button) =>
+      button.textContent?.startsWith("Local browsers"),
+    )!;
+    await act(async () => toggle.click());
+    await settle();
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await fillSearch("historical-first");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
   });
 
   it("shows canonical browser choices while connected-device discovery is blocked", async () => {
-    await render("/devices?q=grok", { listDevices: () => new Promise(() => {}) });
+    await render("/devices", { listDevices: () => new Promise(() => {}) });
+    expect(document.body.textContent).not.toContain("USB debugging");
 
     const browser = document.querySelector(
       'a[data-slot="device-row"][href="/environments/grok-daily"]',

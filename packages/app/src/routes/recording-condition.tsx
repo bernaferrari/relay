@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type KeyboardEvent } from "react";
 import {
   Dialog,
   DialogClose,
@@ -14,6 +14,27 @@ import { Input } from "@relay/ui-react/components/input";
 import { Hourglass } from "lucide-react";
 import { projectError } from "@relay/product/errors";
 import type { RecordingCondition as Condition } from "../data/recording-product-service";
+
+function moveChoice(event: KeyboardEvent<HTMLDivElement>) {
+  const delta =
+    event.key === "ArrowRight" || event.key === "ArrowDown"
+      ? 1
+      : event.key === "ArrowLeft" || event.key === "ArrowUp"
+        ? -1
+        : 0;
+  if (!delta) return;
+  const choices = [
+    ...event.currentTarget.querySelectorAll<HTMLButtonElement>(
+      'button[role="radio"]:not([disabled])',
+    ),
+  ];
+  const current = choices.findIndex((choice) => choice === event.target);
+  if (current < 0) return;
+  event.preventDefault();
+  const next = choices[(current + delta + choices.length) % choices.length]!;
+  next.focus();
+  next.click();
+}
 
 const WAIT_CHOICES = [30, 60, 120, 300] as const;
 const PAUSE_CHOICES = [5, 10, 30, 60] as const;
@@ -96,10 +117,21 @@ export function RecordingCondition({
       <DialogContent showCloseButton={false}>
         <DialogTitle>Wait or check</DialogTitle>
         <DialogDescription>
-          Wait for text or a control to appear or disappear. Relay checks it now and saves the step.
+          {kind === "check"
+            ? "Relay checks that the text is visible now and every time the test runs."
+            : kind === "pause"
+              ? "Pause for a fixed time before the next step."
+              : kind === "gone"
+                ? "Continue when the text or control disappears."
+                : "Continue when the text or control appears."}
         </DialogDescription>
         <form className="grid gap-4" onSubmit={submit}>
-          <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Kind">
+          <div
+            className="flex flex-wrap gap-2"
+            role="radiogroup"
+            onKeyDown={moveChoice}
+            aria-label="Step type"
+          >
             {(
               [
                 ["wait", "Wait until it appears"],
@@ -113,6 +145,7 @@ export function RecordingCondition({
                 type="button"
                 role="radio"
                 aria-checked={kind === value}
+                tabIndex={kind === value ? 0 : -1}
                 disabled={pending}
                 className={choice(kind === value)}
                 onClick={() => setKind(value)}
@@ -124,13 +157,19 @@ export function RecordingCondition({
           {kind === "pause" ? (
             <div className="grid gap-2">
               <span className="text-sm font-medium">Wait for</span>
-              <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Wait for">
+              <div
+                className="flex flex-wrap gap-2"
+                role="radiogroup"
+                onKeyDown={moveChoice}
+                aria-label="Wait for"
+              >
                 {PAUSE_CHOICES.map((value) => (
                   <button
                     key={value}
                     type="button"
                     role="radio"
                     aria-checked={pause === value}
+                    tabIndex={pause === value ? 0 : -1}
                     disabled={pending}
                     className={choice(pause === value)}
                     onClick={() => setPause(value)}
@@ -140,7 +179,7 @@ export function RecordingCondition({
                 ))}
               </div>
               <p className="text-xs text-muted-foreground">
-                Prefer a visible condition: the wait ends as soon as it matches.
+                Waiting for a visible result lets the test continue as soon as the app is ready.
               </p>
             </div>
           ) : (
@@ -157,7 +196,9 @@ export function RecordingCondition({
                 disabled={pending}
               />
               <p className="text-xs text-muted-foreground">
-                Choose text or a control that appears when ready. Text in your prompt also matches.
+                {kind === "gone"
+                  ? "Choose text that disappears when the app is ready."
+                  : "Choose text unique to this result. The same words in an earlier result can also match."}
               </p>
               {suggestions.length ? (
                 <div className="mt-1 flex flex-wrap gap-1.5" aria-label="On screen now">
@@ -166,7 +207,8 @@ export function RecordingCondition({
                       key={value}
                       type="button"
                       disabled={pending}
-                      className={choice(text === value)}
+                      className={`${choice(text === value)} max-w-full break-words`}
+                      aria-pressed={text === value}
                       onClick={() => setText(value)}
                     >
                       {value}
@@ -179,13 +221,19 @@ export function RecordingCondition({
           {kind === "wait" || kind === "gone" ? (
             <div className="grid gap-2">
               <span className="text-sm font-medium">Give up after</span>
-              <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Give up after">
+              <div
+                className="flex flex-wrap gap-2"
+                role="radiogroup"
+                onKeyDown={moveChoice}
+                aria-label="Give up after"
+              >
                 {WAIT_CHOICES.map((value) => (
                   <button
                     key={value}
                     type="button"
                     role="radio"
                     aria-checked={seconds === value}
+                    tabIndex={seconds === value ? 0 : -1}
                     disabled={pending}
                     className={choice(seconds === value)}
                     onClick={() => setSeconds(value)}

@@ -300,6 +300,7 @@ function AvailableSection({
   devices,
   returnTo,
   searchActive,
+  expandByDefault = false,
   stale = false,
   groupBrowsers = false,
 }: {
@@ -307,13 +308,14 @@ function AvailableSection({
   devices: readonly ProductDevice[];
   returnTo?: string;
   searchActive: boolean;
+  expandByDefault?: boolean;
   stale?: boolean;
   groupBrowsers?: boolean;
 }) {
-  const [open, setOpen] = useState(searchActive);
+  const [open, setOpen] = useState(searchActive || expandByDefault);
   useEffect(() => {
-    setOpen(searchActive);
-  }, [searchActive]);
+    setOpen(searchActive || expandByDefault);
+  }, [searchActive, expandByDefault]);
   const headingId = useId();
   return (
     <div className={`${libraryRowSurface} overflow-hidden rounded-xl border border-border bg-card`}>
@@ -396,6 +398,11 @@ export function DevicesPage() {
     deviceMatchesCatalogSearch(device, deferredQuery, sites),
   );
   const visibleCount = visibleDevices.length;
+  const catalogEmpty = devices.isSuccess && spaces.isSuccess && catalog.length === 0;
+  const stoppedDevices = visibleDevices.filter(isNotRunning);
+  const agentBrowsers = visibleDevices.filter(
+    (device) => deviceGroup(device) === "Created by agents",
+  );
   const localBrowsers = visibleDevices.filter(
     (device) =>
       deviceGroup(device) === "Browsers" &&
@@ -425,7 +432,11 @@ export function DevicesPage() {
       <LibraryPage className="flex min-h-full flex-col" onClickCapture={returnFocus.onClickCapture}>
         <PageHeader
           title="Devices"
-          description="Phones, tablets, and browsers Relay can control. Record a test when you’re ready."
+          description={
+            catalogEmpty
+              ? "Choose New browser to test a website, or connect a phone or tablet to test an app."
+              : "Phones, tablets, and browsers Relay can control. Record a test when you’re ready."
+          }
           actions={
             <div className="flex flex-wrap items-center gap-2">
               <BrowserSignInImport service={browserSpacesService} spaces={spaces.data ?? []} />
@@ -434,7 +445,7 @@ export function DevicesPage() {
                   variant="ghost"
                   size="icon"
                   aria-label="Check again"
-                  title="Check for devices now. Relay also checks every few seconds."
+                  title="Check for devices now. Relay also checks every 15 seconds."
                   onClick={() => void devices.refetch()}
                   disabled={devices.isFetching}
                 >
@@ -451,15 +462,19 @@ export function DevicesPage() {
           }
         />
 
-        <div className="flex flex-wrap items-center gap-3" aria-label="Search devices">
-          <LibrarySearch
-            id="device-search"
-            label="Search Devices and Browsers"
-            value={query}
-            placeholder="Search by name, platform, or address"
-            onChange={updateQuery}
-          />
-        </div>
+        {catalogEmpty ? (
+          <ConnectDeviceHint />
+        ) : (
+          <div className="flex flex-wrap items-center gap-3" aria-label="Search devices">
+            <LibrarySearch
+              id="device-search"
+              label="Search Devices and Browsers"
+              value={query}
+              placeholder="Search by name, platform, or address"
+              onChange={updateQuery}
+            />
+          </div>
+        )}
 
         {spaces.isPending && !catalogKnown ? (
           <PageLoading label="Loading Devices and Browsers…" />
@@ -513,21 +528,6 @@ export function DevicesPage() {
           />
         ) : null}
 
-        {catalogKnown &&
-        !devices.isPending &&
-        !devices.isError &&
-        !spaces.isPending &&
-        !spaces.isError &&
-        catalog.length === 0 ? (
-          <div className="flex flex-1 items-center justify-center">
-            <EmptyState
-              title="No Devices yet"
-              detail="Connect a phone or tablet, or start a Browser."
-              action={<Button onClick={() => setNewBrowserOpen(true)}>New browser</Button>}
-            />
-          </div>
-        ) : null}
-
         {catalogKnown && catalog.length > 0 && visibleCount === 0 ? (
           <EmptyState
             title="No devices match your search"
@@ -549,13 +549,6 @@ export function DevicesPage() {
                   !(title === "Browsers" && localBrowsers.includes(device)) &&
                   !isNotRunning(device),
               );
-              if (title === "Phones and tablets" && !devicesInSection.length && !deferredQuery)
-                return (
-                  <ConnectDeviceHint
-                    key={title}
-                    canStartEmulator={visibleDevices.some(isNotRunning)}
-                  />
-                );
               if (title === "Browsers") {
                 const ids = new Set(devicesInSection.map((device) => device.id));
                 const shown = (spaces.data ?? []).filter((space) => ids.has(space.id));
@@ -566,8 +559,8 @@ export function DevicesPage() {
                 return (
                   <section key={title} aria-labelledby="browser-list-title">
                     {/* Same heading rhythm as "Phones and tablets" above. */}
-                    <div className="flex min-h-9 items-center justify-between gap-3 px-1 pb-2">
-                      <h2 id="browser-list-title" className="text-sm font-semibold">
+                    <div className="flex min-h-9 flex-col gap-1 px-1 pb-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+                      <h2 id="browser-list-title" className="shrink-0 text-sm font-semibold">
                         Browsers{" "}
                         <span className="ml-1 font-normal text-muted-foreground tabular-nums">
                           {browserCount}
@@ -600,6 +593,7 @@ export function DevicesPage() {
                           devices={localBrowsers}
                           returnTo={continuation ? search.returnTo : undefined}
                           searchActive={Boolean(deferredQuery)}
+                          expandByDefault={!devicesInSection.length}
                           stale={spaces.isError}
                           groupBrowsers
                         />
@@ -622,53 +616,40 @@ export function DevicesPage() {
                   </section>
                 );
               }
-              if (!devicesInSection.length) return null;
+              const showHint = devices.isSuccess && !devicesInSection.length && !deferredQuery;
+              if (!showHint && !devicesInSection.length && !stoppedDevices.length) return null;
               return (
-                <DeviceSection
-                  key={title}
-                  title={title}
-                  devices={devicesInSection}
-                  stale={devices.isError}
-                  returnTo={continuation ? search.returnTo : undefined}
-                  searchActive={Boolean(deferredQuery)}
-                />
-              );
-            })}
-            {(() => {
-              // Everything you might need occasionally, folded into one quiet area.
-              const notRunning = visibleDevices.filter(isNotRunning);
-              const scratch = visibleDevices.filter(
-                (device) => deviceGroup(device) === "Created by agents",
-              );
-              const groups = [
-                {
-                  title: "Not running",
-                  devices: notRunning,
-                  stale: devices.isError,
-                },
-                {
-                  title: "Created by agents",
-                  devices: scratch,
-                  stale: spaces.isError,
-                },
-              ].filter((group) => group.devices.length);
-              if (!groups.length) return null;
-              return (
-                <section className="mt-2 grid gap-2" aria-label="More devices and browsers">
-                  <h2 className="px-1 text-xs font-medium text-muted-foreground">More</h2>
-                  {groups.map((group) => (
+                <div key={title} className="grid gap-3">
+                  {showHint ? <ConnectDeviceHint /> : null}
+                  {devicesInSection.length ? (
+                    <DeviceSection
+                      title={title}
+                      devices={devicesInSection}
+                      stale={devices.isError}
+                      returnTo={continuation ? search.returnTo : undefined}
+                    />
+                  ) : null}
+                  {stoppedDevices.length ? (
                     <AvailableSection
-                      key={group.title}
-                      title={group.title}
-                      devices={group.devices}
+                      title="Stopped emulators and simulators"
+                      devices={stoppedDevices}
                       returnTo={continuation ? search.returnTo : undefined}
                       searchActive={Boolean(deferredQuery)}
-                      stale={group.stale}
+                      stale={devices.isError}
                     />
-                  ))}
-                </section>
+                  ) : null}
+                </div>
               );
-            })()}
+            })}
+            {agentBrowsers.length ? (
+              <AvailableSection
+                title="Created by agents"
+                devices={agentBrowsers}
+                returnTo={continuation ? search.returnTo : undefined}
+                searchActive={Boolean(deferredQuery)}
+                stale={spaces.isError}
+              />
+            ) : null}
           </div>
         ) : null}
         <NewBrowserDialog

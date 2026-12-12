@@ -131,7 +131,7 @@ export function SideBySide({
     return (
       <section
         aria-labelledby="side-by-side-title"
-        className="flex flex-wrap items-center gap-4 rounded-xl border border-border bg-card p-4"
+        className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-4 rounded-xl border border-border bg-card p-4 sm:flex"
       >
         <span
           aria-hidden="true"
@@ -147,7 +147,7 @@ export function SideBySide({
             Open up to four browsers at once, each signed in as a different account.
           </p>
         </div>
-        <Button variant="outline" onClick={() => setEditing(true)}>
+        <Button className="col-span-2" variant="outline" onClick={() => setEditing(true)}>
           Choose accounts
         </Button>
         {editor}

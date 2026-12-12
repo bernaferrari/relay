@@ -480,7 +480,17 @@ describe("record, review, replay, and save", () => {
         .mockResolvedValueOnce(initial);
       await renderJourney("/recordings/workflow-1", fake.service, platformWithStorage().platform);
       await click(button("Wait or check"));
-      if (kind === "check") await click(button("Check it is on screen"));
+      if (kind === "check") {
+        for (const label of ["Wait until it appears", "Wait until it’s gone"]) {
+          await act(async () => {
+            button(label).dispatchEvent(
+              new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+            );
+          });
+        }
+        expect(document.activeElement).toBe(button("Check it is on screen"));
+        expect(button("Check it is on screen").getAttribute("aria-checked")).toBe("true");
+      }
       await fill(document.querySelector<HTMLInputElement>("#condition-text")!, "Account: member");
       await click(button("Add step"));
 

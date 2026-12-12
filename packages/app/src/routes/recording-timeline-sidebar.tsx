@@ -100,10 +100,26 @@ export function RecordingTimelineSidebar({
       {recordedActions.length ? (
         <ScrollArea className="min-h-0">
           <RecordingActionList actions={recordedActions} />
+          {captureReady && recordedActions.length === 1 ? (
+            <p className="px-3 py-2 text-sm text-muted-foreground">
+              Use <strong className="font-medium text-foreground">Wait or check</strong> to verify
+              the result before you stop.
+            </p>
+          ) : null}
         </ScrollArea>
       ) : (
         <div className="grid min-h-44 place-items-center px-4 text-center text-sm text-muted-foreground">
-          <p>{captureReady ? "Taps and typing appear here." : "No recorded steps yet."}</p>
+          {captureReady ? (
+            <div className="grid max-w-60 gap-2">
+              <p className="font-medium text-foreground">Taps and typing appear here.</p>
+              <p>
+                When you see the result you expect, choose{" "}
+                <strong className="font-medium">Wait or check</strong> to verify it.
+              </p>
+            </div>
+          ) : (
+            <p>No recorded steps yet.</p>
+          )}
         </div>
       )}
     </aside>

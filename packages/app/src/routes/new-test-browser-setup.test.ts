@@ -40,3 +40,9 @@ it("opens the specific saved browser only when explicitly requested", async () =
   expect(service.createSpace).not.toHaveBeenCalled();
   expect(service.openSpace).toHaveBeenCalledExactlyOnceWith("personal");
 });
+
+it("opens bare local addresses over HTTP in detailed browser setup too", async () => {
+  const service = browserService();
+  await startManagedBrowser(service, undefined, "localhost:3000/checkout");
+  expect(service.createSpace).toHaveBeenCalledWith(expect.objectContaining({ startUrl: site }));
+});

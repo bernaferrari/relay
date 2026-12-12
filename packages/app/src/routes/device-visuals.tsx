@@ -41,26 +41,31 @@ export function DeviceSilhouette({ kind }: { kind: "phone" | "tablet" | "window"
 }
 
 /** First-run help where a phone would appear: what to do, not an empty grid. */
-export function ConnectDeviceHint({ canStartEmulator }: { canStartEmulator: boolean }) {
+export function ConnectDeviceHint() {
   return (
     <section aria-label="Phones and tablets">
       <div className="flex min-h-9 items-center px-1 pb-2">
         <h2 className="text-sm font-semibold">Phones and tablets</h2>
       </div>
-      <div className="flex items-center gap-3.5 rounded-xl border border-dashed border-border p-4">
+      <div className="flex items-start gap-3.5 rounded-xl border border-dashed border-border p-4">
         <span
           className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"
           aria-hidden="true"
         >
           <Usb className="size-5" />
         </span>
-        <span className="grid gap-0.5 text-sm">
-          <strong className="font-medium">Connect a phone or tablet</strong>
-          <span className="text-muted-foreground">
-            Plug it in by USB and unlock it. Relay finds it automatically.
-            {canStartEmulator ? " Or start an emulator from Not running below." : ""}
-          </span>
-        </span>
+        <div className="grid gap-1 text-sm text-muted-foreground">
+          <h3 className="font-medium text-foreground">Unlock your device and connect it by USB</h3>
+          <p>
+            <strong className="font-medium text-foreground">Android</strong> · Enable USB debugging
+            in Developer options and approve this computer on the device.
+          </p>
+          <p>
+            <strong className="font-medium text-foreground">iPhone or iPad</strong> · Use a Mac with
+            Xcode installed and tap Trust on the device when prompted.
+          </p>
+          <p>Relay checks for devices automatically every 15 seconds.</p>
+        </div>
       </div>
     </section>
   );

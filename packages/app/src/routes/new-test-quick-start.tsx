@@ -8,40 +8,15 @@ import { Textarea } from "@relay/ui-react/components/textarea";
 import { ArrowRight, Globe, LoaderCircle, Smartphone } from "lucide-react";
 import type { ProductBrowserSpace } from "../data/browser-spaces-product-service";
 import { SelectField } from "../components/filter-select";
-
-/** Bare public hosts use HTTPS; loopback development sites use HTTP. */
-export function websiteAddress(value: string): string {
-  const trimmed = value.trim();
-  if (!trimmed) return "";
-  try {
-    const explicitProtocol = trimmed.includes("://");
-    const url = new URL(explicitProtocol ? trimmed : `https://${trimmed}`);
-    if (url.protocol !== "http:" && url.protocol !== "https:") return "";
-    const loopback =
-      url.hostname === "localhost" ||
-      url.hostname === "[::1]" ||
-      /^127(?:\.\d{1,3}){3}$/u.test(url.hostname);
-    if (!url.hostname.includes(".") && !loopback) return "";
-    if (!explicitProtocol && loopback) url.protocol = "http:";
-    return url.toString();
-  } catch {
-    return "";
-  }
-}
-
-export function websiteHost(value: string): string {
-  try {
-    return new URL(value).host;
-  } catch {
-    return value;
-  }
-}
+import { parseWebsiteAddress, websiteAddress, websiteHost } from "./new-test-website";
+export { websiteAddress, websiteHost } from "./new-test-website";
 
 /** Websites people tested before, newest first, one per host. */
 export function recentWebsites(spaces: readonly ProductBrowserSpace[], limit = 6): string[] {
   const seen = new Set<string>();
   const result: string[] = [];
   for (const space of [...spaces].sort((left, right) => right.updatedAt - left.updatedAt)) {
+    if (!websiteAddress(space.startUrl)) continue;
     const host = websiteHost(space.startUrl);
     if (!host || seen.has(host) || /^(127\.0\.0\.1|localhost)(:|$)/.test(host)) continue;
     seen.add(host);
@@ -58,7 +33,7 @@ const authoringMethods = [
   {
     value: "record",
     title: "Record actions",
-    detail: "Click through your site.\nNo model key needed.",
+    detail: "Record clicks and typing.\nNo model key needed.",
   },
   {
     value: "describe",
@@ -117,7 +92,9 @@ export function NewTestQuickStart({
     setValue(value);
     onAddressChange?.(value);
   }
-  const address = websiteAddress(value);
+  const [addressTouched, setAddressTouched] = useState(false);
+  const { address, issue } = parseWebsiteAddress(value);
+  const invalidAddress = Boolean(issue && (addressTouched || value.includes("@")));
   const busy = Boolean(progress);
   const accounts = address ? (accountsFor?.(address) ?? []) : [];
   // undefined: not chosen yet (use the remembered one); "": explicitly Guest.
@@ -202,18 +179,32 @@ export function NewTestQuickStart({
                 spellCheck={false}
                 autoComplete="url"
                 autoFocus
-                aria-describedby={value && !address ? "new-test-address-hint" : undefined}
-                placeholder="example.com"
+                aria-describedby="new-test-address-hint"
+                aria-invalid={invalidAddress}
+                onPaste={() => setAddressTouched(true)}
+                onBlur={() => setAddressTouched(true)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") setAddressTouched(true);
+                }}
+                placeholder="example.com or localhost:3000"
                 value={value}
                 disabled={busy}
                 onChange={(event) => changeAddress(event.currentTarget.value)}
               />
             </div>
-            {value && !address ? (
-              <p className="text-sm text-muted-foreground" id="new-test-address-hint">
-                Enter a website address like shop.example.com or localhost:3000.
-              </p>
-            ) : null}
+            <p
+              className="text-sm text-muted-foreground"
+              id="new-test-address-hint"
+              aria-live="polite"
+            >
+              {invalidAddress
+                ? issue
+                : describing || missingAccount || setupStatus !== "ready"
+                  ? "Enter the page where the test should start."
+                  : account
+                    ? "Relay opens the site here using the selected account."
+                    : "Relay opens the site here in a fresh browser."}
+            </p>
           </div>
           {setupStatus === "unavailable" ? (
             <div

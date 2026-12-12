@@ -2,6 +2,7 @@
 import type { ProductRunSummary } from "@relay/product/catalog";
 import {
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -12,7 +13,6 @@ import {
 
 export const RUN_HISTORY_VIRTUAL_THRESHOLD = 80;
 export const RUN_HISTORY_ROW_HEIGHT = 76;
-export const RUN_HISTORY_COMPACT_ROW_HEIGHT = 76;
 const OVERSCAN = 5;
 
 export type RunHistoryRowInteraction = {
@@ -63,11 +63,15 @@ function WindowedRunHistory({
   const scrollerRef = useRef<HTMLElement | null>(null);
   const [viewportHeight, setViewportHeight] = useState(360);
   const [scrollTop, setScrollTop] = useState(0);
-  const [compact, setCompact] = useState(false);
+  const helpId = useId();
   const [activeIndex, setActiveIndex] = useState(0);
-  const rowHeight = compact ? RUN_HISTORY_COMPACT_ROW_HEIGHT : RUN_HISTORY_ROW_HEIGHT;
-  const start = Math.max(0, Math.floor(scrollTop / rowHeight) - OVERSCAN);
+  const rowHeight = RUN_HISTORY_ROW_HEIGHT;
   const visibleCount = Math.ceil(viewportHeight / rowHeight) + OVERSCAN * 2;
+  // Filtering can shrink the list before the browser clamps its scroll position.
+  const start = Math.max(
+    0,
+    Math.min(runs.length - visibleCount, Math.floor(scrollTop / rowHeight) - OVERSCAN),
+  );
   const end = Math.min(runs.length, start + visibleCount);
 
   /** Where the list begins inside its scroller, in scroller coordinates. */
@@ -96,14 +100,6 @@ function WindowedRunHistory({
       target.removeEventListener("scroll", update);
       observer?.disconnect();
     };
-  }, []);
-
-  useEffect(() => {
-    const query = window.matchMedia("(max-width: 720px)");
-    const update = () => setCompact(query.matches);
-    update();
-    query.addEventListener("change", update);
-    return () => query.removeEventListener("change", update);
   }, []);
 
   const rowIdentity = runs.map((run) => run.id).join("\n");
@@ -166,14 +162,14 @@ function WindowedRunHistory({
 
   return (
     <div data-slot="windowed-run-scroll">
-      <p className="sr-only" id="run-history-keyboard-help">
-        This long history is windowed for performance. Use Up and Down to move one report, Page Up
-        and Page Down to move by a screen, and Home or End to jump to the first or last report.
+      <p className="sr-only" id={helpId}>
+        Use Up and Down to move one report, Page Up and Page Down to move by a screen, and Home or
+        End to jump to the first or last report.
       </p>
       <ul
         ref={listRef}
         aria-label={`${runs.length} runs`}
-        aria-describedby="run-history-keyboard-help"
+        aria-describedby={helpId}
         className="relative m-0 h-(--relay-windowed-run-list-height) overflow-hidden rounded-xl border border-border bg-card p-0 list-none [&>li]:border-b [&>li]:border-border [&>li:last-child]:border-b-0"
         style={
           {

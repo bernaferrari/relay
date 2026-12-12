@@ -271,19 +271,19 @@ describe("Tests home", () => {
     const { history } = await render("/tests?app=app-shop", {
       tests: [login, cart, draft, invoice],
     });
-    expect(main().querySelector('a[href="/tests/test-login"]')).not.toBeNull();
-    expect(main().querySelector('a[href="/tests/test-cart"]')).not.toBeNull();
-    expect(main().querySelector('a[href="/tests/draft-checkout"]')).toBeNull();
+    expect(main().querySelector('a[href^="/tests/test-login"]')).not.toBeNull();
+    expect(main().querySelector('a[href^="/tests/test-cart"]')).not.toBeNull();
+    expect(main().querySelector('a[href^="/tests/draft-checkout"]')).toBeNull();
     expect(buttonNamed("1 test failing", needsYou() ?? document)).toBeTruthy();
     expect(main().querySelector('section[aria-labelledby="plans-heading"]')).toBeNull();
     const drafts = main().querySelector<HTMLElement>('[role="tab"][data-library-view="drafts"]');
     await press(drafts);
     expect(history.location.search).toContain("view=drafts");
-    expect(main().querySelector('a[href="/tests/test-login"]')).toBeNull();
-    expect(main().querySelector('a[href="/tests/draft-checkout"]')).not.toBeNull();
+    expect(main().querySelector('a[href^="/tests/test-login"]')).toBeNull();
+    expect(main().querySelector('a[href^="/tests/draft-checkout"]')).not.toBeNull();
     expect(main().textContent).not.toContain("UNRECORDED");
     expect(
-      [...main().querySelectorAll('a[href="/tests/draft-checkout"]')].some(
+      [...main().querySelectorAll('a[href^="/tests/draft-checkout"]')].some(
         (link) => link.textContent === "Edit draft",
       ),
     ).toBe(true);
@@ -310,8 +310,8 @@ describe("Tests home", () => {
         ],
         getTestThumbnail,
       });
-      const loginRow = main().querySelector('a[href="/tests/test-login"]')!;
-      const cartRow = main().querySelector('a[href="/tests/test-cart"]')!;
+      const loginRow = main().querySelector('a[href^="/tests/test-login"]')!;
+      const cartRow = main().querySelector('a[href^="/tests/test-cart"]')!;
       expect(loginRow.textContent).toContain("iOS");
       expect(cartRow.textContent).toContain("Web");
       expect(requested).toEqual(["relay-run-thumbnail://run-login"]);
@@ -406,13 +406,13 @@ describe("Tests home", () => {
     expect(toggle.textContent).toContain("Release smoke");
     expect(toggle.textContent).toContain("Shopping · 2 tests");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(plans.querySelector('a[href="/tests/test-login"]')).toBeNull();
+    expect(plans.querySelector('a[href^="/tests/test-login"]')).toBeNull();
     expect(
       plans.querySelector('a[href="/apps/app-shop/suites/suite-smoke"]')?.textContent?.trim(),
     ).toBe("Run all");
 
     expect(main().querySelector('section[aria-labelledby="loose-heading"]')).toBeNull();
-    expect(main().querySelector('a[href="/tests/test-invoice"]')).toBeNull();
+    expect(main().querySelector('a[href^="/tests/test-invoice"]')).toBeNull();
 
     await press(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
@@ -435,7 +435,7 @@ describe("Tests home", () => {
 
     await press(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(plans.querySelector('a[href="/tests/test-login"]')).toBeNull();
+    expect(plans.querySelector('a[href^="/tests/test-login"]')).toBeNull();
   });
 
   it("restores the expanded plan from the return URL", async () => {
@@ -454,7 +454,7 @@ describe("Tests home", () => {
     const all = main().querySelector<HTMLElement>('section[aria-labelledby="loose-heading"]')!;
     expect(all.querySelector("h2")?.textContent).toBe("All tests");
     for (const id of ["test-login", "test-cart", "test-invoice"]) {
-      expect(all.querySelector(`a[href="/tests/${id}"]`)).not.toBeNull();
+      expect(all.querySelector(`a[href^="/tests/${id}"]`)).not.toBeNull();
     }
   });
 
@@ -468,14 +468,26 @@ describe("Tests home", () => {
     expect(main().querySelector('section[aria-labelledby="plans-heading"]')).toBeNull();
     const matches = main().querySelector<HTMLElement>('section[aria-label="Matching tests"]')!;
     expect(matches.textContent).toContain("1 test failing");
-    expect(matches.querySelector('a[href="/tests/test-cart"]')).not.toBeNull();
-    expect(matches.querySelector('a[href="/tests/test-login"]')).toBeNull();
-    expect(matches.querySelector('a[href="/tests/test-invoice"]')).toBeNull();
+    expect(matches.querySelector('a[href^="/tests/test-cart"]')).not.toBeNull();
+    expect(matches.querySelector('a[href^="/tests/test-login"]')).toBeNull();
+    expect(matches.querySelector('a[href^="/tests/test-invoice"]')).toBeNull();
 
     await press(buttonNamed("Clear", matches));
     expect(history.location.search).toBe("");
     expect(main().querySelector('section[aria-label="Matching tests"]')).toBeNull();
     expect(main().querySelector('section[aria-labelledby="loose-heading"]')).not.toBeNull();
+  });
+
+  it("opens all failures in the chosen app even from an unrelated plan search", async () => {
+    const { history } = await render("/tests?app=app-shop&view=plans&q=unrelated");
+    await press(buttonNamed("1 test failing", needsYou() ?? document));
+    expect(history.location.search).toBe("?app=app-shop&result=failed");
+    expect(main().querySelector<HTMLInputElement>("#test-library-search")?.value).toBe("");
+    expect(main().textContent).toContain("Add to cart");
+    const runLink = main().querySelector<HTMLAnchorElement>('a[aria-label="Run Add to cart"]')!;
+    const params = new URL(runLink.href).searchParams;
+    expect(params.get("setup")).toBe("run");
+    expect(params.get("returnTo")).toBe("/tests?app=app-shop&result=failed");
   });
 
   it("hides the failing chip when the failing test belongs to another app", async () => {
@@ -492,13 +504,13 @@ describe("Tests home", () => {
     expect(main().querySelector('section[aria-labelledby="loose-heading"]')).toBeNull();
     const matches = main().querySelector<HTMLElement>('section[aria-label="Matching tests"]')!;
     expect(matches.textContent).toContain("1 test");
-    expect(matches.querySelector('a[href="/tests/test-cart"]')).not.toBeNull();
-    expect(matches.querySelector('a[href="/tests/test-login"]')).toBeNull();
+    expect(matches.querySelector('a[href^="/tests/test-cart"]')).not.toBeNull();
+    expect(matches.querySelector('a[href^="/tests/test-login"]')).toBeNull();
 
     // App names match too.
     await search("banking");
-    expect(matches.querySelector('a[href="/tests/test-invoice"]')).not.toBeNull();
-    expect(matches.querySelector('a[href="/tests/test-cart"]')).toBeNull();
+    expect(matches.querySelector('a[href^="/tests/test-invoice"]')).not.toBeNull();
+    expect(matches.querySelector('a[href^="/tests/test-cart"]')).toBeNull();
 
     await press(buttonNamed("Clear", matches));
     expect(history.location.search).toBe("");
@@ -514,7 +526,7 @@ describe("Tests home", () => {
       "sign",
     );
     const matches = main().querySelector<HTMLElement>('section[aria-label="Matching tests"]')!;
-    expect(matches.querySelector('a[href="/tests/test-login"]')).not.toBeNull();
+    expect(matches.querySelector('a[href^="/tests/test-login"]')).not.toBeNull();
     expect(matches.querySelectorAll("li")).toHaveLength(1);
   });
 
@@ -605,7 +617,7 @@ describe("Tests home", () => {
     });
     document.body.replaceChildren();
     await render("/tests?app=app-bank");
-    const scoped = needsYou()?.querySelector<HTMLAnchorElement>('a[href="/review"]');
+    const scoped = needsYou()?.querySelector<HTMLAnchorElement>('a[href="/review?app=app-bank"]');
     expect(scoped?.textContent).toContain("1 screenshot to review");
   });
 

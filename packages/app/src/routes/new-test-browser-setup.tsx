@@ -1,3 +1,4 @@
+import { parseWebsiteAddress, websiteHost } from "./new-test-website";
 import { Button } from "@relay/ui-react/components/button";
 import { Input } from "@relay/ui-react/components/input";
 import { Label } from "@relay/ui-react/components/label";
@@ -26,6 +27,7 @@ export function BrowserSetup({
   onStart(spaceId?: string): void;
   onCheckAgain(): void;
 }) {
+  const { address, issue } = parseWebsiteAddress(browserUrl);
   return (
     <div className="grid flex-1 place-items-center px-4 py-8">
       <div className="grid w-full max-w-md gap-5">
@@ -88,31 +90,38 @@ export function BrowserSetup({
             <div className="flex flex-col gap-2 sm:flex-row">
               <Input
                 id="record-browser-url"
-                type="url"
+                aria-invalid={Boolean(issue)}
+                aria-describedby={issue ? "record-browser-url-error" : undefined}
+                type="text"
                 inputMode="url"
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
                 autoComplete="off"
-                placeholder="https://app.example.com"
+                placeholder="example.com or localhost:3000"
                 value={browserUrl}
                 disabled={pending}
                 onChange={(event) => onBrowserUrlChange(event.currentTarget.value)}
                 onKeyDown={(event) => {
                   if (event.key !== "Enter") return;
                   event.preventDefault();
-                  if (!pending && normalizeWebsite(browserUrl)) onStart();
+                  if (!pending && address) onStart();
                 }}
               />
               <Button
                 type="button"
                 className="sm:w-auto"
-                disabled={!normalizeWebsite(browserUrl) || pending}
+                disabled={!address || pending}
                 onClick={() => onStart()}
               >
                 {pending ? "Starting…" : "Start a browser"}
               </Button>
             </div>
+            {issue ? (
+              <p id="record-browser-url-error" className="text-sm text-muted-foreground">
+                {issue}
+              </p>
+            ) : null}
           </div>
         )}
         {error ? (
@@ -150,7 +159,8 @@ export async function ensureWebsiteBrowser(
   const create =
     typeof service.createSpace === "function" ? service.createSpace.bind(service) : undefined;
   if (!create) throw new TypeError("Relay could not start a browser in this host.");
-  const startUrl = normalizeWebsite(browserUrl);
+  const { address: startUrl, issue } = parseWebsiteAddress(browserUrl);
+  if (!startUrl) throw new TypeError(issue ?? "Enter a valid website address.");
   // Reuse the quick browser already made for this website; one per recording piled up.
   const existing =
     typeof service.listSpaces === "function"
@@ -174,27 +184,6 @@ function friendlyBrowserError(error: unknown): string {
   }
   if (message.trim()) return message;
   return "Relay could not start a browser.";
-}
-
-export function websiteHost(url: string): string {
-  try {
-    return new URL(url).host || url;
-  } catch {
-    return url;
-  }
-}
-
-function normalizeWebsite(value: string): string {
-  const trimmed = value.trim();
-  if (!trimmed) return "";
-  try {
-    const url = new URL(trimmed.includes("://") ? trimmed : `https://${trimmed}`);
-    if (url.protocol !== "http:" && url.protocol !== "https:") return "";
-    if (!url.hostname) return "";
-    return url.toString();
-  } catch {
-    return "";
-  }
 }
 
 /** Host with its port, so local sites like 127.0.0.1:8791 and :8793 stay distinguishable. */

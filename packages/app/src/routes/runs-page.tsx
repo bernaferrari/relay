@@ -24,13 +24,14 @@ import { LibraryPage, PageHeader } from "../components/page-layout";
 import { catalogQueryKeys } from "../data/catalog-queries";
 import { PageLoading, RecordingProblem, RefreshProblem } from "./recording-shared";
 import { useCollectionReturnFocus } from "../hooks/use-collection-return-focus";
-import { Camera, ChevronRight, Globe, ScanEye } from "lucide-react";
+import { Camera, ChevronRight, Globe, ScanEye, X } from "lucide-react";
 import { formatReviewCount, useReviewCount } from "../layout/review-count";
 import {
   collapsePlanResultRows,
   screenshotReviewLabel,
   hasScreenshotReviewAttention,
 } from "./runs-plan-results";
+import { capitalizedRelativeTime } from "#lib/relative-time";
 import { productLinkClassName } from "../lib/class-names";
 
 const routeApi = getRouteApi("/runs");
@@ -83,14 +84,17 @@ export function RunsPage() {
         (!app || run.appMapId === app) &&
         (!testId || run.testId === testId) &&
         (!deferredQuery ||
-          `${run.title} ${run.testName ?? ""} ${run.appName ?? ""} ${run.targetName ?? ""}`
+          `${run.title} ${run.testName ?? ""} ${run.appName ?? ""} ${run.targetName ?? ""} ${platformName(run.platform) ?? ""}`
             .toLocaleLowerCase()
             .includes(deferredQuery)),
     );
     // Filters select Results, but never discard the sibling Runs needed to
     // describe a Plan accurately (including other devices and pending reviews).
     const matching = searched.filter((run) => {
-      if (view === "failed") return run.phase === "failed" || run.phase === "blocked";
+      if (view === "failed") {
+        const state = runStateOf(run);
+        return state === "failed" || state === "blocked";
+      }
       if (view === "needs-review")
         return (
           hasScreenshotReviewAttention(run) ||
@@ -124,6 +128,22 @@ export function RunsPage() {
     });
   }
 
+  function updateQuery(next: string) {
+    setQuery(next);
+    void navigate({
+      search: (previous) => ({ ...previous, q: next || undefined }),
+      replace: true,
+    });
+  }
+
+  const scope = runs.data?.find(
+    (run) => (!testId || run.testId === testId) && (!app || run.appMapId === app),
+  );
+  const filters = [
+    ...(app ? [{ key: "app", label: scope?.appName || "Selected app" }] : []),
+    ...(testId ? [{ key: "test", label: scope?.testName || "Selected test" }] : []),
+  ];
+
   function clearFilters() {
     setQuery("");
     void navigate({
@@ -141,7 +161,11 @@ export function RunsPage() {
     <LibraryPage className="flex min-h-full flex-col" onClickCapture={returnFocus.onClickCapture}>
       <PageHeader
         title="Runs"
-        description="Everything that ran, newest first."
+        description={
+          filters.length || view !== "all" || query.trim()
+            ? "Showing filtered runs, newest first."
+            : "Everything that ran, newest first."
+        }
         actions={
           reviewCount ? (
             <Button
@@ -151,7 +175,11 @@ export function RunsPage() {
               render={<Link to="/review" search={app ? { app } : {}} />}
             >
               <ScanEye aria-hidden="true" />
-              Review screenshots
+              {testId
+                ? app
+                  ? "Review app screenshots"
+                  : "Review all screenshots"
+                : "Review screenshots"}
               <span className="rounded-full bg-muted px-1.5 text-xs tabular-nums text-muted-foreground">
                 {formatReviewCount(reviewCount)}
               </span>
@@ -177,14 +205,6 @@ export function RunsPage() {
                   className="min-h-10 px-2 transition-colors"
                 >
                   {item.label}
-                  {item.id === "needs-review" && reviewCount ? (
-                    <span
-                      className="text-xs text-muted-foreground tabular-nums"
-                      aria-label={`${reviewCount} screenshots to review`}
-                    >
-                      {formatReviewCount(reviewCount)}
-                    </span>
-                  ) : null}
                 </TabsTrigger>
               ))}
             </TabsList>
@@ -196,20 +216,36 @@ export function RunsPage() {
             label="Search runs"
             value={query}
             placeholder="Search by test, app, or device"
-            onChange={(next) => {
-              setQuery(next);
-              void navigate({
-                search: (previous) => ({ ...previous, q: next || undefined }),
-                replace: true,
-              });
-            }}
+            onChange={updateQuery}
           />
         }
         filters={
           <>
-            {view !== "all" || app || testId || query ? (
-              <Button variant="ghost" size="sm" onClick={clearFilters}>
-                Clear
+            {filters.map(({ key, label }) => (
+              <Button
+                key={key}
+                variant="secondary"
+                size="sm"
+                className="max-w-full sm:max-w-56"
+                aria-label={`Remove ${key} filter for ${label}`}
+                onClick={() =>
+                  void navigate({ search: (previous) => ({ ...previous, [key]: undefined }) })
+                }
+              >
+                <span className="truncate">{label}</span>
+                <X aria-hidden="true" />
+              </Button>
+            ))}
+            {query ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  updateQuery("");
+                  document.getElementById("run-search")?.focus();
+                }}
+              >
+                Clear search
               </Button>
             ) : null}
           </>
@@ -256,16 +292,28 @@ export function RunsPage() {
             </section>
           ))}
           <p className="px-0.5 text-xs text-muted-foreground">
-            {runs.isError ? "Last loaded runs" : runViewDescription(view, historyComplete)}
+            {runs.isError
+              ? "Last loaded runs"
+              : runViewDescription(view, historyComplete && !filters.length && !deferredQuery)}
           </p>
         </div>
       ) : null}
 
       {runs.data !== undefined && !visibleRuns.length ? (
-        runs.data?.length ? (
+        deferredQuery || filters.length || view !== "all" ? (
           <EmptyState
-            title={emptyRunTitle(view)}
-            detail="Choose another view, app, or search. Existing reports remain unchanged."
+            title={
+              deferredQuery
+                ? "No runs match your search"
+                : filters.length
+                  ? "No runs match these filters"
+                  : emptyRunTitle(view)
+            }
+            detail={
+              deferredQuery
+                ? "Try another test, app, or device name."
+                : "Show all runs to see the rest of your history."
+            }
             action={
               <Button variant="ghost" size="sm" onClick={clearFilters}>
                 Show all runs
@@ -276,7 +324,7 @@ export function RunsPage() {
           <div className="flex flex-1 items-center justify-center">
             <EmptyState
               title="No runs yet"
-              detail="Open a saved test and run it on a Device or Browser."
+              detail="Open a saved test and run it in a browser or on a device."
               action={
                 <Link className={productLinkClassName} to="/tests">
                   Browse saved tests
@@ -352,13 +400,18 @@ function RunRow({
         <span className="grid justify-items-end gap-2">
           <span className="flex items-center gap-2.5">
             {history ? <RunHistoryDots states={history} /> : null}
-            <small className="text-xs text-muted-foreground tabular-nums">
-              {relativeTime(run.finishedAt ?? run.startedAt ?? run.queuedAt)}
-            </small>
+            <time
+              className="text-xs text-muted-foreground tabular-nums"
+              dateTime={new Date(runTime(run)).toISOString()}
+              title={new Date(runTime(run)).toLocaleString()}
+            >
+              {relativeTime(runTime(run))}
+            </time>
           </span>
           {screenshotReview ? (
             <span
-              className="flex max-w-44 items-center gap-1.5 text-xs text-muted-foreground"
+              className="flex max-w-48 items-center gap-1.5 text-xs text-muted-foreground"
+              title={screenshotReview}
               aria-label={`Screenshots: ${screenshotReview}`}
             >
               <Camera className="size-3.5 shrink-0" aria-hidden="true" />
@@ -400,7 +453,7 @@ function RunRow({
 function runsByDay(runs: readonly ProductRunSummary[]) {
   const live = runs.filter((run) => isActiveRunPhase(run.phase));
   const done = runs
-    .filter((run) => !live.includes(run))
+    .filter((run) => !isActiveRunPhase(run.phase))
     .sort((left, right) => runTime(right) - runTime(left));
   const groups: { label: string; runs: ProductRunSummary[]; live?: boolean }[] = [];
   if (live.length)
@@ -440,8 +493,8 @@ function runView(value: unknown): RunView {
 
 function runViewDescription(view: RunView, historyComplete: boolean) {
   if (view === "failed") return "Failures and runs that could not start";
-  if (view === "needs-review") return "Runs with screenshots waiting for you";
-  return historyComplete ? "That is everything Relay has kept." : "Showing recent history.";
+  if (view === "needs-review") return "Runs with results or screenshots to review";
+  return historyComplete ? "End of run history" : "End of results";
 }
 
 function emptyRunTitle(view: RunView) {
@@ -468,10 +521,8 @@ function platformName(value: string | undefined) {
 }
 
 function relativeTime(value: number): string {
-  const elapsed = Math.max(0, Date.now() - value);
-  if (elapsed < 60_000) return "Just now";
-  if (elapsed < 3_600_000) return `${Math.floor(elapsed / 60_000)}m ago`;
-  if (elapsed < 86_400_000) return `${Math.floor(elapsed / 3_600_000)}h ago`;
+  const now = Date.now();
+  if (now - value < 86_400_000) return capitalizedRelativeTime(value, now);
   // Rows sit under a day heading, so older rows only need the time of day.
   return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(value);
 }

@@ -27,6 +27,7 @@ function mountCanvas(
     issue?: string;
     busy?: boolean;
     inputEnabled?: boolean;
+    recording?: boolean;
     busyLabel?: string;
     status?: LiveTargetStatus;
     reconnect?: () => void;
@@ -58,7 +59,7 @@ function mountCanvas(
             targetPlatform={entry.targetPlatform}
             browserContext={entry.browserContext}
             send={entry.send}
-            recording={false}
+            recording={entry.recording ?? false}
             overlay={<span data-testid="inspection-overlay" />}
             recoveryAction={
               entry.reconnect ? <button onClick={entry.reconnect}>Reconnect</button> : undefined
@@ -317,6 +318,25 @@ describe("LiveTargetCanvas", () => {
     expect(host.querySelector('[role="status"]')?.textContent).toContain("Sending tap…");
     expect(canvas.getAttribute("aria-busy")).toBe("true");
   });
+  it("enlarges a browser recording in place and restores the toolbar on Escape", async () => {
+    const send = vi.fn(async () => true);
+    const host = mountCanvas([
+      { title: "Chrome", detail: "", targetPlatform: "browser", recording: true, send },
+    ]);
+    const canvas = host.querySelector("canvas")!;
+    const button = host.querySelector<HTMLButtonElement>('[aria-label="Fullscreen recording"]')!;
+    await act(async () => button.click());
+    expect(host.querySelector("canvas")).toBe(canvas);
+    expect(canvas.className).toContain("object-contain");
+    expect(host.querySelector('[aria-label="Exit fullscreen"]')).toBeTruthy();
+    await act(async () => {
+      host.querySelector("dialog")!.dispatchEvent(new Event("cancel", { cancelable: true }));
+    });
+    expect(host.querySelector("canvas")).toBe(canvas);
+    expect(document.activeElement).toBe(button);
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("fits the whole device in fullscreen without replacing its canvas or sending input", async () => {
     const send = vi.fn(async () => true);
     const host = mountCanvas([

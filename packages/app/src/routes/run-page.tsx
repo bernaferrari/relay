@@ -171,6 +171,7 @@ export function RunInspection({
       if (!cleared) return;
       queryClient.setQueryData(runQueryKeys.pointer, null);
       void queryClient.invalidateQueries({ queryKey: catalogQueryKeys.runs });
+      void queryClient.invalidateQueries({ queryKey: catalogQueryKeys.tests });
       const testId = report.data.testId ?? originTest.current.testId;
       if (testId) {
         // Completing a Run can update the map revision behind the saved Test.

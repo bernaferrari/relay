@@ -84,6 +84,10 @@ try {
   await page
     .locator('[data-slot="capture-live-target"][width][height][aria-disabled="false"]')
     .waitFor();
+  const normalWidth = await canvas.evaluate((node) => node.getBoundingClientRect().width);
+  await page.getByRole("button", { name: "Fullscreen recording" }).click();
+  await page.getByRole("button", { name: "Exit fullscreen" }).waitFor();
+  assert.ok((await canvas.evaluate((node) => node.getBoundingClientRect().width)) > normalWidth);
   // Use the rendered viewport scale, independent of the machine's pixel ratio.
   const point = await canvas.evaluate((node) => {
     const rect = node.getBoundingClientRect();
@@ -95,8 +99,10 @@ try {
   });
   console.log("Capturing steps");
   await canvas.click({ position: point });
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Fullscreen recording" }).waitFor();
   await text("Click “Pay now”").waitFor();
-  await click("Wait or check");
+  await page.getByRole("button", { name: "Wait or check", exact: true }).click();
   await click("Check it is on screen");
   await click("Done");
   await click("Add step");
@@ -131,6 +137,25 @@ try {
     console.log(`${value} → ${verdict}`);
   }
   assert.ok(failedReport);
+  await page.getByRole("button", { name: "Run history" }).click();
+  await click("View all runs");
+  await page
+    .getByRole("button", { name: "Remove test filter for Checkout confirmation" })
+    .waitFor();
+  await page.getByRole("tab", { name: "Failed", exact: true }).click();
+  const search = page.getByRole("searchbox", { name: "Search runs" });
+  await search.fill("absent test");
+  await text("No runs match your search").waitFor();
+  await click("Clear search");
+  await page.locator("main a[href*='/runs/']").first().waitFor();
+  const params = new URLSearchParams(new URL(page.url()).hash.split("?")[1]);
+  assert.equal(params.get("view"), "failed");
+  assert.ok(params.get("test"));
+  console.log("Test history opens with the correct filters and keeps them after clearing search");
+  await page.goto(new URL("#/tests", page.url()).href);
+  const libraryTest = page.locator("main a").filter({ hasText: "Checkout confirmation" }).first();
+  await libraryTest.getByText("Passed", { exact: true }).waitFor();
+  console.log("The test library shows the latest pass after returning from history");
   await page.goto(failedReport);
   const explanation = page.getByText(/Expected “Done”, but saw “Declined”/u).first();
   await explanation.waitFor();

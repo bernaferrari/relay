@@ -6,7 +6,14 @@ import { isActiveRunPhase, type ProductTestSummary } from "@relay/product/catalo
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@relay/ui-react/components/tabs";
 import { TestLibraryList as TestList } from "./test-library-list";
 import { RecordingDraftList } from "./recording-draft-list";
-import { isTestDraft, runTime, relativeTime } from "./test-library-presentation";
+import {
+  isTestDraft,
+  runTime,
+  relativeTime,
+  matchesResult,
+  resultFilter,
+  type ResultFilter,
+} from "./test-library-presentation";
 import { Button } from "@relay/ui-react/components/button";
 import { ChevronRight, CircleDot, CircleX, Clock, Eye, Play, Plus, X } from "lucide-react";
 import { LibrarySearch } from "../components/library-toolbar";
@@ -31,8 +38,6 @@ import { useCollectionReturnFocus } from "../hooks/use-collection-return-focus";
 const routeApi = getRouteApi("/tests");
 
 type LibraryView = "tests" | "plans" | "drafts";
-
-type ResultFilter = "all" | "passed" | "failed" | "running" | "never";
 
 /**
  * Saved Tests are visible first, including Tests that belong to a plan.
@@ -70,7 +75,11 @@ export function TestsPage() {
   const tests = useQuery({
     queryKey: catalogQueryKeys.tests,
     queryFn: () => catalogService.listTests(),
-    staleTime: 15_000,
+    staleTime: 0,
+    refetchInterval: ({ state }) =>
+      state.data?.some((test) => test.recentRun && isActiveRunPhase(test.recentRun.phase))
+        ? 3000
+        : false,
   });
   const suites = useQuery({
     queryKey: ["suites", "all"],
@@ -201,7 +210,7 @@ export function TestsPage() {
   }
 
   const libraryEmpty =
-    Boolean(tests.data) && !testCount && (app || !codeTestCount) && view === "tests";
+    Boolean(tests.data) && !testCount && (app || !codeTestCount) && view === "tests" && !flat;
   const searchLabel =
     view === "plans" ? "Search plans" : view === "drafts" ? "Search drafts" : "Search tests";
 
@@ -231,10 +240,14 @@ export function TestsPage() {
       />
 
       <AttentionStrip
+        app={app}
         toReview={toReview}
         failing={failing.length}
         inProgress={inProgress}
-        onShowFailing={() => updateSearch({ result: "failed", view: "tests" })}
+        onShowFailing={() => {
+          setQuery("");
+          updateSearch({ q: "", result: "failed", view: "tests" });
+        }}
       />
 
       <Tabs
@@ -284,7 +297,7 @@ export function TestsPage() {
             onOpenChange={setE2EOpen}
             search={deferredQuery}
             onCount={setCodeTestCount}
-            visible={view === "tests" && !app}
+            visible={view === "tests" && !app && result === "all"}
             initialProjectId={typeof search.e2eProject === "string" ? search.e2eProject : undefined}
             onProjectClose={() => updateSearch({ e2eProject: undefined })}
           />
@@ -333,7 +346,11 @@ export function TestsPage() {
           {libraryEmpty ? (
             <EmptyState
               title={app ? "No tests for this app yet" : "No tests yet"}
-              detail="Record a flow in your app or describe the steps you want Relay to check."
+              detail={
+                app
+                  ? "Record a flow in your app or describe the steps you want Relay to check."
+                  : "Start with a website address or a connected phone. Record your actions, then add a check for the result."
+              }
               action={
                 <Button
                   nativeButton={false}
@@ -345,7 +362,7 @@ export function TestsPage() {
             />
           ) : null}
 
-          {tests.data && (testCount > 0 || view === "drafts") && view !== "plans" && flat ? (
+          {tests.data && view !== "plans" && flat ? (
             <section
               className="mt-4"
               aria-label={view === "drafts" ? "Matching drafts" : "Matching tests"}
@@ -520,11 +537,13 @@ function useInProgress(app: string): InProgress[] {
 }
 
 function AttentionStrip({
+  app,
   toReview,
   failing,
   inProgress,
   onShowFailing,
 }: {
+  app: string;
   toReview: number | undefined;
   failing: number;
   inProgress: readonly InProgress[];
@@ -561,6 +580,7 @@ function AttentionStrip({
       {toReview ? (
         <Link
           to="/review"
+          search={app ? { app } : undefined}
           className={`${chip} border-border bg-card hover:border-warning/60 hover:bg-warning/5`}
         >
           <Eye className="size-4 text-warning-foreground" aria-hidden="true" />
@@ -676,18 +696,4 @@ function scheduleLabel(schedule: ProductPlanSchedule): string {
     hour: "numeric",
   });
   return `Daily ${time}`;
-}
-
-function resultFilter(value: unknown): ResultFilter {
-  return value === "passed" || value === "failed" || value === "running" || value === "never"
-    ? value
-    : "all";
-}
-
-function matchesResult(test: ProductTestSummary, result: ResultFilter): boolean {
-  if (result === "all") return true;
-  const state = runStateOf(test.recentRun);
-  if (result === "never") return !test.recentRun;
-  if (result === "running") return state === "running" || state === "paused";
-  return state === result;
 }

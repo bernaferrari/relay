@@ -563,6 +563,31 @@ describe("Suite and Environment routes", () => {
     expect(document.querySelector("#suite-run-setup")?.textContent).not.toContain("Run test");
   });
 
+  it("checks the website before creating a browser and uses HTTP for localhost", async () => {
+    const create = vi.fn(async () => space);
+    await render("/devices?view=new", {
+      browserService: browserService({ createSpace: create }),
+    });
+    await fill("space-url", "not a website");
+    await clickButton("Open browser");
+    expect(create).not.toHaveBeenCalled();
+    expect(document.getElementById("space-url-error")?.textContent).toContain("localhost:3000");
+    await fill("space-url", "https://user:pw@shop.example.com");
+    expect(document.getElementById("space-url-error")?.textContent).toContain(
+      "Remove the username",
+    );
+    await clickButton("Open browser");
+    expect(create).not.toHaveBeenCalled();
+    await fill("space-url", "localhost:3000/cart");
+    expect(document.getElementById("space-url-error")).toBeNull();
+    await clickButton("Open browser");
+    expect(create).toHaveBeenCalledExactlyOnceWith({
+      name: "localhost:3000",
+      startUrl: "http://localhost:3000/cart",
+      profileRetention: "retain",
+    });
+  });
+
   it("creates a browser from just its website and opens it right away", async () => {
     const created = { ...space, id: "space-2", name: "New staging" };
     const create = vi.fn(async () => created);
@@ -591,7 +616,7 @@ describe("Suite and Environment routes", () => {
     await clickButton("Open browser");
     expect(create).toHaveBeenCalledWith({
       name: "new.example.test",
-      startUrl: "https://new.example.test",
+      startUrl: "https://new.example.test/",
       profileRetention: "retain",
     });
     expect(history.location.pathname).toBe("/devices/space-2");

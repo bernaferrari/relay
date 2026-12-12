@@ -249,6 +249,7 @@ export function TestPage() {
           setStartingRun({ testId, runId });
           setSettingsOpen(false);
           void queryClient.invalidateQueries({ queryKey: catalogQueryKeys.runs });
+          void queryClient.invalidateQueries({ queryKey: catalogQueryKeys.tests });
           await writeRunPointer(platform, { workflowId, runId, testId });
           queryClient.setQueryData(runQueryKeys.pointer, {
             workflowId,
@@ -402,6 +403,7 @@ export function TestPage() {
     }
     if (!finishedRunId.current) return;
     finishedRunId.current = undefined;
+    void queryClient.invalidateQueries({ queryKey: catalogQueryKeys.tests });
     void queryClient.invalidateQueries({ queryKey: ["catalog", "runs", "test", testId] });
     void queryClient.invalidateQueries({ queryKey: ["catalog", "run-report"] });
   }, [liveRunId, queryClient, testId]);

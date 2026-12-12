@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { ContextBackLink } from "../components/context-back-link";
 import { TestWorkspaceHeader } from "../components/test-workspace";
 import { Button } from "@relay/ui-react/components/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@relay/ui-react/components/popover";
@@ -10,7 +11,7 @@ import {
 } from "@relay/ui-react/components/dropdown-menu";
 import { Link, useRouteContext } from "@tanstack/react-router";
 import { useState } from "react";
-import { ChevronDown, ChevronLeft, MoreHorizontal, Play } from "lucide-react";
+import { ChevronDown, ChevronLeft, History, MoreHorizontal, Play } from "lucide-react";
 import type { MouseEvent, ReactNode, RefObject } from "react";
 
 export function TestWorkspaceActions({
@@ -76,19 +77,35 @@ export function TestWorkspaceActions({
       title={testName ?? "Test"}
       context={
         !inPlan ? (
-          <Link
-            to="/tests"
-            search={{ app: appMapId }}
-            className="inline-flex items-center gap-1 hover:text-foreground"
-          >
-            <ChevronLeft className="size-4" aria-hidden="true" /> Tests
-          </Link>
+          <ContextBackLink
+            fallback={
+              <Link
+                to="/tests"
+                search={{ app: appMapId }}
+                className="inline-flex items-center gap-1 hover:text-foreground"
+              >
+                <ChevronLeft className="size-4" aria-hidden="true" /> Tests
+              </Link>
+            }
+          />
         ) : undefined
       }
       actions={
         <>
           {/* The latest result sits beside Run: what happened, then what to do next. */}
           {meta ? <div className="mr-1 flex min-w-0 items-center">{meta}</div> : null}
+          {hasRecentRuns ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label="Run history"
+              title="Run history"
+              onClick={onHistoryOpen}
+            >
+              <History aria-hidden="true" />
+              <span className="hidden lg:inline">History</span>
+            </Button>
+          ) : null}
           {/* Recording more steps lives in the step list's Add step menu. */}
           {activeRun && (liveRunId || attachedRunId) ? (
             <Button
@@ -161,7 +178,7 @@ export function TestWorkspaceActions({
               ) : null}
             </div>
           )}
-          {testPresent || attachedRunId || hasRecentRuns ? (
+          {testPresent || attachedRunId ? (
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={<Button variant="ghost" size="icon-sm" />}
@@ -176,9 +193,6 @@ export function TestWorkspaceActions({
                   >
                     Review result
                   </DropdownMenuItem>
-                ) : null}
-                {hasRecentRuns ? (
-                  <DropdownMenuItem onClick={() => onHistoryOpen()}>Run history</DropdownMenuItem>
                 ) : null}
                 {testPresent && testEditorService.getYaml ? (
                   <DropdownMenuItem onClick={() => void copyFile()}>

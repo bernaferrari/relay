@@ -1005,7 +1005,7 @@ describe("Run and report", () => {
   it("dismisses setup after launch and keeps it closed when the run completes", async () => {
     const fake = fakeRunService();
     const { history } = await renderRun(
-      "/tests/test-1?setup=run",
+      "/tests/test-1?setup=run&returnTo=%2Ftests%3Fq%3Dcheckout",
       fake.service,
       platformWithStorage().platform,
     );
@@ -1016,6 +1016,9 @@ describe("Run and report", () => {
     await settle();
     expect(document.querySelector("#test-run-setup")).toBeNull();
     expectLatestRunPassed();
+    expect(
+      document.querySelector('#main-content a[href="/tests?q=checkout"]')?.textContent,
+    ).toContain("Tests");
   });
 
   it("selects the only ready target so a test can run immediately", async () => {
@@ -1427,7 +1430,7 @@ describe("Run and report", () => {
     if (!fullReport) throw new Error("Review result not found");
     await click(fullReport);
     expect(history.location.pathname).toBe("/runs/run-1");
-    expect(reportOutcome()).toBe("Passed");
+    await vi.waitFor(() => expect(reportOutcome()).toBe("Passed"));
     expect(document.body.textContent).toContain("Language settings");
     expect(
       document.querySelector<HTMLImageElement>('[data-slot="evidence-image-frame"] img')?.src,
@@ -2233,12 +2236,7 @@ describe("Run and report", () => {
     await renderRun("/tests/test-1", fake.service, platformWithStorage().platform);
 
     expect(document.body.textContent).not.toContain("Run history");
-    await click(button("More test actions"));
-    const historyAction = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-      (item) => item.textContent === "Run history",
-    );
-    if (!historyAction) throw new Error("Run history action not found");
-    await click(historyAction);
+    await click(button("Run history"));
     expect(document.body.textContent).toContain("Run history");
     expect(document.body.textContent).toContain("Showing loaded runs. Totals may be incomplete.");
   });
@@ -2269,12 +2267,7 @@ describe("Run and report", () => {
     fake.service.listTestRunsComplete = async () => history;
     await renderRun("/tests/test-1", fake.service, platformWithStorage().platform);
 
-    await click(button("More test actions"));
-    const historyAction = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-      (item) => item.textContent === "Run history",
-    );
-    if (!historyAction) throw new Error("Run history action not found");
-    await click(historyAction);
+    await click(button("Run history"));
     expect(document.body.textContent).toContain("Run history");
     expect(document.body.textContent).not.toContain("Totals may be incomplete");
   });

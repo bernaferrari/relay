@@ -18,6 +18,7 @@ import type {
   ProductBrowserSpace,
 } from "../data/browser-spaces-product-service";
 import type { SetupContinuation } from "../data/setup-continuation";
+import { parseWebsiteAddress } from "./new-test-website";
 import { websiteName } from "./new-test-browser-setup";
 import { PersonAvatar, browserHost, browserLabel, tintFor } from "./browsers-side-by-side";
 
@@ -142,11 +143,11 @@ export function NewBrowserDialog({
   const { browserSpacesService, queryClient } = useRouteContext({ from: "__root__" });
   const navigate = useNavigate();
   const [startUrl, setStartUrl] = useState("");
+  const [showError, setShowError] = useState(false);
+  const { address, issue } = parseWebsiteAddress(startUrl);
+  const invalid = showError && !address;
   const create = useMutation({
     mutationFn: () => {
-      const address = /^[a-z][a-z\d+.-]*:\/\//iu.test(startUrl.trim())
-        ? startUrl.trim()
-        : `https://${startUrl.trim()}`;
       return browserSpacesService.createSpace({
         name: websiteName(address),
         startUrl: address,
@@ -185,11 +186,16 @@ export function NewBrowserDialog({
   useEffect(() => {
     if (!open) return;
     setStartUrl("");
+    setShowError(false);
     reset();
   }, [open, reset]);
 
   function submit(event: FormEvent) {
     event.preventDefault();
+    if (!address) {
+      setShowError(true);
+      return;
+    }
     create.mutate();
   }
 
@@ -198,7 +204,7 @@ export function NewBrowserDialog({
       <DialogContent showCloseButton={false}>
         <DialogTitle>New browser</DialogTitle>
         <DialogDescription>
-          Relay opens a fresh browser for this website. Sign in there and it remembers.
+          Relay opens this website in a new browser and saves your sign-in for future tests.
         </DialogDescription>
         <form onSubmit={submit} className="grid gap-5">
           <Field>
@@ -206,6 +212,8 @@ export function NewBrowserDialog({
             <Input
               id="space-url"
               inputMode="url"
+              aria-invalid={invalid}
+              aria-describedby={invalid ? "space-url-error" : undefined}
               value={startUrl}
               onChange={(event) => setStartUrl(event.currentTarget.value)}
               placeholder="staging.example.com"
@@ -213,6 +221,11 @@ export function NewBrowserDialog({
               autoCorrect="off"
               autoFocus
             />
+            {invalid ? (
+              <FieldError id="space-url-error">
+                {issue ?? "Enter the website you want to open."}
+              </FieldError>
+            ) : null}
           </Field>
           {create.error ? (
             <FieldError>

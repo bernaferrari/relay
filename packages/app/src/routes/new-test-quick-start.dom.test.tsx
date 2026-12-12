@@ -183,8 +183,39 @@ describe("Website authoring method", () => {
     return { host, choose, submit, type, onStart, onDescribe };
   }
 
+  it("explains an invalid address after Enter and clears the error when corrected", async () => {
+    const { host, submit, onStart } = await renderDescribe();
+    const input = host.querySelector<HTMLInputElement>("#new-test-website")!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    async function enter(value: string) {
+      await act(async () => {
+        setter.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    }
+    await enter("https://user:secret@shop.example");
+    expect(host.textContent).toContain("Remove the username and password");
+    expect(submit().disabled).toBe(true);
+    await enter("ftp://shop.example");
+    expect(submit().disabled).toBe(true);
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(host.textContent).toContain("Enter a website address");
+    expect(onStart).not.toHaveBeenCalled();
+    await enter("localhost:3000");
+    expect(input.getAttribute("aria-invalid")).toBe("false");
+    expect(submit().disabled).toBe(false);
+  });
+
   it("uses recording by default and explains the model requirement before submitting", async () => {
     const { host, onStart, onDescribe, submit } = await renderDescribe();
+    const website = host.querySelector<HTMLInputElement>("#new-test-website")!;
+    expect(website.placeholder).toContain("localhost:3000");
+    expect(
+      document.getElementById(website.getAttribute("aria-describedby")!)?.textContent,
+    ).toContain("fresh browser");
     expect(host.textContent).toContain("No model key needed");
     expect(host.textContent).toContain("AI runs need a model key");
     expect(host.querySelector("#new-test-goal")).toBeNull();
@@ -197,6 +228,7 @@ describe("Website authoring method", () => {
   it("requires an explicit description and never starts recording an empty draft", async () => {
     const { host, choose, submit, type, onStart, onDescribe } = await renderDescribe();
     await choose("Describe steps");
+    expect(host.textContent).not.toContain("fresh browser");
     expect(submit().textContent).toContain("Create test");
     expect(submit().disabled).toBe(true);
     await type("   ");

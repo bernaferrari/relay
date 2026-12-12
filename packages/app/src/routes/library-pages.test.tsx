@@ -258,7 +258,7 @@ describe("Tests library", () => {
     if (!main) throw new Error("main scroll container not found");
     main.scrollTop = 384;
     const row = document.querySelector<HTMLAnchorElement>(
-      'a[href="/tests/test-checkout-internal"]',
+      'a[href="/tests/test-checkout-internal?returnTo=%2Ftests"]',
     );
     if (!row) throw new Error("test row not found");
     await act(async () => row.click());
@@ -268,7 +268,9 @@ describe("Tests library", () => {
     expect(history.location.pathname).toBe("/tests");
     // Restoration runs after the returning collection has painted twice.
     await vi.waitFor(() => {
-      const restored = document.querySelector('a[href="/tests/test-checkout-internal"]');
+      const restored = document.querySelector(
+        'a[href="/tests/test-checkout-internal?returnTo=%2Ftests"]',
+      );
       expect(restored).not.toBeNull();
       expect(main.scrollTop).toBe(384);
       expect(document.activeElement).toBe(restored);
@@ -278,9 +280,9 @@ describe("Tests library", () => {
   it("opens a ready test at the run composer instead of a second dialog", async () => {
     const { history } = await render("/tests");
     expect(
-      [...document.querySelectorAll('a[href="/tests/test-checkout-internal"]')].some((link) =>
-        link.textContent?.includes("Review steps"),
-      ),
+      [
+        ...document.querySelectorAll('a[href="/tests/test-checkout-internal?returnTo=%2Ftests"]'),
+      ].some((link) => link.textContent?.includes("Review steps")),
     ).toBe(true);
     // Run is an icon button named by its test.
     const run = document.querySelector<HTMLElement>('a[aria-label^="Run "][href*="setup=run"]');
@@ -288,7 +290,7 @@ describe("Tests library", () => {
     await act(async () => run!.click());
     await settle();
     expect(history.location.pathname).toBe("/tests/test-language-internal");
-    expect(history.location.search).toBe("?setup=run");
+    expect(history.location.search).toBe("?setup=run&returnTo=%2Ftests");
     expect(history.location.hash).toBe("");
     expect(document.querySelector('[data-slot="test-run-dialog"]')).toBeNull();
   });
@@ -382,7 +384,9 @@ describe("Tests workspace", () => {
     expect(history.location.search).toBe("?q=language");
 
     await act(async () =>
-      main.querySelector<HTMLElement>('a[href="/tests/test-language-internal"]')?.click(),
+      main
+        .querySelector<HTMLElement>('a[href^="/tests/test-language-internal?returnTo="]')
+        ?.click(),
     );
     await settle();
     expect(history.location.pathname).toBe("/tests/test-language-internal");
@@ -406,6 +410,16 @@ describe("Tests workspace", () => {
     expect(recovery?.querySelectorAll("h2")).toHaveLength(1);
     expect(recovery?.textContent).toContain("The app could not reach the local Relay service.");
     expect(recovery?.textContent).toContain("Try again");
+  });
+
+  it("can clear a failing filter after the last saved test is gone", async () => {
+    const { history } = await render(
+      "/tests?result=failed",
+      catalog({ listTests: async () => [] }),
+    );
+    expect(document.body.textContent).toContain("No matching tests");
+    await click("Clear");
+    expect(history.location.search).not.toContain("result=");
   });
 
   it("keeps the failing filter in the route and clears back to the grouped list", async () => {
@@ -496,11 +510,11 @@ describe("Runs workspace", () => {
     await render("/runs?app=app-shop-internal", catalog({ listRuns: async () => [passedRun] }));
     const main = document.querySelector("main")!;
     expect(main.querySelector("h1")?.textContent).toBe("Runs");
-    expect(main.textContent).toContain("Everything that ran, newest first.");
+    expect(main.textContent).toContain("Showing filtered runs, newest first.");
     const tab = [...main.querySelectorAll('[role="tab"]')].find((item) =>
       item.textContent?.startsWith("Needs review"),
     );
-    expect(tab?.textContent).toBe("Needs review3");
+    expect(tab?.textContent).toBe("Needs review");
     const review = main.querySelector<HTMLAnchorElement>('a[href^="/review"]');
     expect(review?.textContent).toBe("Review screenshots3");
     expect(review?.getAttribute("href")).toBe("/review?app=app-shop-internal");
@@ -579,7 +593,7 @@ describe("Runs workspace", () => {
 
     expect(listRunsComplete).toHaveBeenCalledOnce();
     expect(listRuns).not.toHaveBeenCalledWith({ view: "all" });
-    expect(document.body.textContent).toContain("That is everything Relay has kept.");
+    expect(document.body.textContent).toContain("End of run history");
     expect(document.body.textContent).toContain("Open account");
   });
 
@@ -660,10 +674,60 @@ describe("Runs workspace", () => {
     expect(document.body.textContent).not.toContain("Complete checkout");
 
     await fill(document.querySelector<HTMLInputElement>("#run-search")!, "missing");
-    expect(document.body.textContent).toContain("Nothing failed");
+    expect(document.body.textContent).toContain("No runs match your search");
+    await click("Clear search");
+    expect(document.activeElement?.id).toBe("run-search");
+    expect(history.location.search).toContain("view=failed");
+    expect(document.body.textContent).toContain("Change language");
+    await fill(document.querySelector<HTMLInputElement>("#run-search")!, "missing");
     await click("Show all runs");
     expect(history.location.search).toBe("");
     expect(document.body.textContent).toContain("Complete checkout");
+  });
+
+  it("names a scoped test and removes only that filter", async () => {
+    const { history } = await render("/runs?test=test-language-internal&view=failed");
+    const chip = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Remove test filter for Change language"]',
+    );
+    expect(chip).toBeTruthy();
+    await act(async () => chip!.click());
+    await settle();
+    expect(history.location.search).not.toContain("test=");
+    expect(history.location.search).toContain("view=failed");
+  });
+
+  it("offers an exit from an empty scoped history", async () => {
+    const { history } = await render("/runs?test=missing", catalog({ listRuns: async () => [] }));
+    expect(document.body.textContent).toContain("No runs match these filters");
+    await click("Show all runs");
+    expect(history.location.search).toBe("");
+  });
+
+  it("includes a completed run marked failed by a reviewed screenshot", async () => {
+    await render(
+      "/runs?view=failed",
+      catalog({
+        listRuns: async () => [
+          {
+            ...passedRun,
+            captureSummary: {
+              captured: 1,
+              pending: 0,
+              issue: 1,
+              accepted: 0,
+              missing: 0,
+              needMoreEvidence: 0,
+            },
+          },
+        ],
+      }),
+    );
+    expect(
+      document
+        .querySelector('a[href^="/runs/run-passed-internal?"] time')
+        ?.getAttribute("datetime"),
+    ).toBe(new Date(passedRun.finishedAt!).toISOString());
   });
 
   it("opens a plan Result grid instead of one test run from a run Across pack", async () => {

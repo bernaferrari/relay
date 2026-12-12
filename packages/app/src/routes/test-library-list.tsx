@@ -2,7 +2,7 @@
 import type { ProductTestPlatform, ProductTestSummary } from "@relay/product/catalog";
 import { Badge } from "@relay/ui-react/components/badge";
 import { Button } from "@relay/ui-react/components/button";
-import { Link } from "@tanstack/react-router";
+import { Link, useLocation } from "@tanstack/react-router";
 import { Play } from "lucide-react";
 import { ReadinessMark } from "../components/product-patterns";
 import { StatusPill, runStateOf } from "../components/run-status";
@@ -24,6 +24,7 @@ export function TestLibraryList({
   showAppName?: boolean;
   plan?: ProductSuite;
 }) {
+  const returnTo = useLocation({ select: (location) => location.href });
   return (
     <ul
       className={`m-0 grid list-none divide-y divide-border p-0 ${bare ? "" : "overflow-hidden rounded-xl border border-border bg-card"}`}
@@ -34,6 +35,7 @@ export function TestLibraryList({
           test={shared.has(test.id) ? { ...test, sharedId: true } : test}
           showAppName={showAppName && !bare}
           plan={plan}
+          returnTo={returnTo}
         />
       ))}
     </ul>
@@ -42,9 +44,11 @@ export function TestLibraryList({
 
 function TestRow({
   test,
+  returnTo,
   showAppName,
   plan,
 }: {
+  returnTo: string;
   test: ProductTestSummary & { sharedId?: boolean };
   showAppName: boolean;
   plan?: ProductSuite;
@@ -52,9 +56,11 @@ function TestRow({
   const draft = isTestDraft(test);
   const recent = test.recentRun;
   const state = test.status === "needs-review" ? undefined : runStateOf(recent);
-  // Run is always one click away in its own column, so the list works as a
-  // launcher rather than only an index; drafts show their next step instead.
   const persistentAction = test.status === "needs-review" || draft;
+  const search = {
+    ...(test.sharedId ? { app: test.appMapId } : {}),
+    ...(plan ? { plan: plan.id, planApp: plan.appMapId } : { returnTo }),
+  };
   return (
     <li>
       <div
@@ -63,10 +69,7 @@ function TestRow({
         <Link
           to="/tests/$testId"
           params={{ testId: test.id }}
-          search={{
-            ...(test.sharedId ? { app: test.appMapId } : {}),
-            ...(plan ? { plan: plan.id, planApp: plan.appMapId } : {}),
-          }}
+          search={search}
           className="flex min-h-12 min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3 pl-3 focus-visible:relative focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-ring"
         >
           <span className="flex min-w-0 flex-1 basis-48 items-center gap-3">
@@ -125,23 +128,11 @@ function TestRow({
             className={persistentAction ? "min-h-9" : "min-h-8 gap-1.5"}
             {...(persistentAction ? {} : { "aria-label": `Run ${test.name}` })}
             render={
-              test.status === "needs-review" || draft ? (
-                <Link
-                  to="/tests/$testId"
-                  params={{ testId: test.id }}
-                  search={test.sharedId ? { app: test.appMapId } : undefined}
-                />
-              ) : (
-                <Link
-                  to="/tests/$testId"
-                  params={{ testId: test.id }}
-                  search={{
-                    setup: "run",
-                    ...(test.sharedId ? { app: test.appMapId } : {}),
-                    ...(plan ? { plan: plan.id, planApp: plan.appMapId } : {}),
-                  }}
-                />
-              )
+              <Link
+                to="/tests/$testId"
+                params={{ testId: test.id }}
+                search={persistentAction ? search : { setup: "run", ...search }}
+              />
             }
           >
             {persistentAction ? (

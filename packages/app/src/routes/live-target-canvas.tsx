@@ -270,6 +270,14 @@ export function LiveTargetCanvas({
   }
 
   const rail = layout === "rail";
+  const expandedBrowser = directBrowser && fullscreen.expanded;
+  function toggleFullscreen() {
+    if (wheelTimer.current) clearTimeout(wheelTimer.current);
+    wheelTimer.current = undefined;
+    wheel.current = undefined;
+    pointerStart.current = undefined;
+    fullscreen.setExpanded((value) => !value);
+  }
 
   return (
     <dialog
@@ -279,22 +287,26 @@ export function LiveTargetCanvas({
       aria-label={fullscreen.expanded ? `Live control: ${targetTitle}` : undefined}
       onCancel={(event) => {
         event.preventDefault();
-        fullscreen.setExpanded(false);
+        if (fullscreen.expanded) toggleFullscreen();
       }}
       className={
         fullscreen.expanded
           ? "fixed inset-0 m-0 grid h-dvh w-screen max-h-none max-w-none grid-rows-[minmax(0,1fr)_auto_auto] overflow-hidden border-0 bg-background p-4 text-foreground backdrop:bg-background/80"
-          : rail
-            ? "relative m-0 flex h-full min-h-0 w-full flex-col border-0 bg-transparent p-0 text-foreground"
-            : "relative m-0 grid h-full min-h-0 w-full grid-rows-[minmax(0,1fr)_auto_auto] border-0 bg-transparent p-0 text-foreground"
+          : directBrowser && recording && streaming && !rail
+            ? "relative m-0 grid h-full min-h-0 w-full content-center grid-rows-[minmax(0,auto)_auto_auto] border-0 bg-transparent p-0 text-foreground"
+            : rail
+              ? "relative m-0 flex h-full min-h-0 w-full flex-col border-0 bg-transparent p-0 text-foreground"
+              : "relative m-0 grid h-full min-h-0 w-full grid-rows-[minmax(0,1fr)_auto_auto] border-0 bg-transparent p-0 text-foreground"
       }
     >
       <div
         className={
           directBrowser
-            ? browserFit === "contain"
+            ? expandedBrowser || browserFit === "contain"
               ? "relative flex min-h-0 items-center justify-center overflow-hidden bg-muted/40 p-3"
-              : "relative flex min-h-0 items-start justify-center overflow-auto bg-muted/40 p-4"
+              : recording
+                ? "relative flex min-h-0 items-start justify-center overflow-auto rounded-t-lg bg-muted/40 p-3"
+                : "relative flex min-h-0 items-start justify-center overflow-auto bg-muted/40 p-4"
             : rail && !fullscreen.expanded
               ? "relative flex min-h-80 flex-1 items-center justify-center overflow-hidden bg-muted/40"
               : "relative flex min-h-0 items-center justify-center overflow-visible p-3"
@@ -304,7 +316,7 @@ export function LiveTargetCanvas({
           ref={attachCanvas}
           data-slot="capture-live-target"
           className={
-            directBrowser && browserFit === "width"
+            directBrowser && !expandedBrowser && browserFit === "width"
               ? "my-auto block h-auto w-full shrink-0 rounded-lg shadow-md ring-1 ring-border outline-none focus-visible:ring-2 focus-visible:ring-ring"
               : "h-full max-h-full max-w-full min-h-0 min-w-0 touch-none object-contain"
           }
@@ -411,25 +423,14 @@ export function LiveTargetCanvas({
           title={
             fullscreen.expanded ? "Exit fullscreen (Escape)" : "Fullscreen · fit the whole device"
           }
-          onClick={() => {
-            if (wheelTimer.current) clearTimeout(wheelTimer.current);
-            wheelTimer.current = undefined;
-            wheel.current = undefined;
-            fullscreen.setExpanded((value) => !value);
-          }}
+          onClick={toggleFullscreen}
         >
           {fullscreen.expanded ? <Minimize2 aria-hidden="true" /> : <Expand aria-hidden="true" />}
         </Button>
       ) : null}
 
-      {!directBrowser || showTargetDetails || toolbar ? (
-        <div
-          className={
-            rail
-              ? "grid min-w-0 grid-cols-1 gap-2 border-t border-border p-2"
-              : "grid min-w-0 grid-cols-1 gap-2 border-t border-border p-2"
-          }
-        >
+      {!directBrowser || showTargetDetails || toolbar || recording ? (
+        <div className="grid min-w-0 grid-cols-1 gap-2 border-t border-border p-2">
           {showTargetDetails ? (
             <div className="grid min-w-0 gap-0.5">
               <strong className="text-sm font-semibold">{targetTitle}</strong>
@@ -478,7 +479,34 @@ export function LiveTargetCanvas({
                 ))}
               </div>
             ) : null}
-            {toolbar}
+            {expandedBrowser ? (
+              <span className="text-sm text-muted-foreground" role="status">
+                Recording continues. Exit fullscreen to add a check or review steps.
+              </span>
+            ) : (
+              toolbar
+            )}
+            {directBrowser && recording && (streaming || fullscreen.expanded) ? (
+              <Button
+                type="button"
+                ref={fullscreen.trigger}
+                variant="ghost"
+                size={expandedBrowser ? "sm" : "icon-sm"}
+                className="ml-auto"
+                aria-label={expandedBrowser ? "Exit fullscreen" : "Fullscreen recording"}
+                title={expandedBrowser ? "Exit fullscreen (Escape)" : "Fullscreen recording"}
+                onClick={toggleFullscreen}
+              >
+                {expandedBrowser ? (
+                  <>
+                    <Minimize2 aria-hidden="true" />
+                    Exit fullscreen
+                  </>
+                ) : (
+                  <Expand aria-hidden="true" />
+                )}
+              </Button>
+            ) : null}
             {!directBrowser ? (
               <>
                 <label className="sr-only" htmlFor={textInputId}>

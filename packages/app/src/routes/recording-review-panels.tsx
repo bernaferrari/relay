@@ -140,9 +140,12 @@ export function RecordingEvidencePanel({
       ) : null}
       <div
         ref={stage}
-        // Room at the bottom for the floating Before/After control.
-        className={`flex min-h-0 items-start justify-center overflow-hidden p-2 ${hasScreens ? "pb-14" : ""}`}
-        style={{ "--capture-height": `${captureHeight}px` } as CSSProperties}
+        className="flex min-h-0 flex-col items-center justify-center gap-3 overflow-hidden p-2"
+        style={
+          {
+            "--capture-height": `${Math.max(0, captureHeight - (hasScreens ? 56 : 0))}px`,
+          } as CSSProperties
+        }
       >
         {loading ? (
           <div
@@ -152,7 +155,7 @@ export function RecordingEvidencePanel({
           />
         ) : previewUrl ? (
           <div
-            className="relative max-h-full max-w-full"
+            className="relative max-h-full max-w-full shrink-0"
             onPointerLeave={() => setHovered(undefined)}
             onPointerMove={(event) => {
               const img = event.currentTarget.querySelector("img");
@@ -236,36 +239,35 @@ export function RecordingEvidencePanel({
             />
           </div>
         )}
+        {hasScreens ? (
+          <div className="flex shrink-0 items-center gap-1 rounded-xl bg-background/95 p-1 shadow-md ring-1 ring-border backdrop-blur-sm">
+            <ScreenshotMomentSwitch
+              framed={false}
+              label="Evidence moment"
+              value={showingReplayFailure ? "failure" : evidenceRole}
+              items={[
+                { value: "entrance", label: "Before" },
+                { value: "exit", label: "After" },
+                ...(failureEvidence ? [{ value: "failure" as const, label: "At failure" }] : []),
+              ]}
+              onChange={(moment: "entrance" | "exit" | "failure") =>
+                moment === "failure" ? onShowReplayFailure?.() : onEvidenceRoleChange(moment)
+              }
+            />
+            <span aria-hidden="true" className="h-5 w-px bg-border" />
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Show tappable areas"
+              aria-pressed={showElements}
+              title="Outline everything Relay can tap on this screen"
+              onClick={() => setShowElements(!showElements)}
+            >
+              <ScanLine aria-hidden="true" />
+            </Button>
+          </div>
+        ) : null}
       </div>
-      {/* Before/After floats on the preview instead of taking a row of its own. */}
-      {hasScreens ? (
-        <div className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-xl bg-background/95 p-1 shadow-md ring-1 ring-border backdrop-blur-sm">
-          <ScreenshotMomentSwitch
-            framed={false}
-            label="Evidence moment"
-            value={showingReplayFailure ? "failure" : evidenceRole}
-            items={[
-              { value: "entrance", label: "Before" },
-              { value: "exit", label: "After" },
-              ...(failureEvidence ? [{ value: "failure" as const, label: "At failure" }] : []),
-            ]}
-            onChange={(moment: "entrance" | "exit" | "failure") =>
-              moment === "failure" ? onShowReplayFailure?.() : onEvidenceRoleChange(moment)
-            }
-          />
-          <span aria-hidden="true" className="h-5 w-px bg-border" />
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label="Show tappable areas"
-            aria-pressed={showElements}
-            title="Outline everything Relay can tap on this screen"
-            onClick={() => setShowElements(!showElements)}
-          >
-            <ScanLine aria-hidden="true" />
-          </Button>
-        </div>
-      ) : null}
     </section>
   );
 }
