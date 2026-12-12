@@ -2,11 +2,12 @@
  * Campaign evidence and the navigation-proof firewall. These helpers only
  * observe or pause; the campaign executor owns every mutation and outcome.
  */
-import { describeSnapshotChrome } from "@relay/protocol";
+import { describeSnapshotChrome, plainRunReason } from "@relay/protocol";
 import type { Device } from "../device/device.js";
 import { snapshot } from "../device/device.js";
 import {
   cooperativeCheckpointWithTimeout,
+  HumanCheckpointTimeoutError,
   getExecutingJobId,
   requestPause,
   requestResume,
@@ -116,6 +117,12 @@ export async function captureCampaignRecoveryIntervention(
       data: artifact.data,
     }));
   const recovery = check.recovery;
+  const issue = /expect-screen: on |named target (?:absent|ambiguous|unhittable) /u.test(reason)
+    ? plainRunReason(reason)
+    : undefined;
+  const message = issue
+    ? `${issue} Check the screen, then resume when it’s ready.`
+    : "Relay couldn’t confirm the current screen. Check the app before resuming.";
   const proposal = {
     action: "review-cold-recovery",
     warmRecipeId: recovery?.recipeId,
@@ -153,7 +160,7 @@ export async function captureCampaignRecoveryIntervention(
     capturedAt,
     data: {
       reason: "review",
-      message: `Cold recovery blocked for ${check.title}. Review transition ${transitionId}.`,
+      message,
       resumeLabel: "Resume",
       interventionKind: "campaign-cold-recovery",
       checkId: check.id,
@@ -168,7 +175,7 @@ export async function captureCampaignRecoveryIntervention(
     job.status = "paused";
     job.waitingFor = {
       kind: "human",
-      message: `Relay couldn’t complete “${check.title}”. Check the screen and resume when it’s ready.`,
+      message,
       reason: "review",
       resumeLabel: "Resume",
       since: started,
@@ -179,11 +186,14 @@ export async function captureCampaignRecoveryIntervention(
     try {
       // Someone watching can fix the screen and resume. Nobody watching must
       // not stall the rest of the plan: fail this test and move on.
-      await cooperativeCheckpointWithTimeout(job.id, STUCK_WAIT_FOR_PERSON_MS).catch(() => {
-        throw new Error(
-          `Stuck at “${check.title}” and nobody resumed it within ${Math.round(STUCK_WAIT_FOR_PERSON_MS / 1000)}s`,
-        );
-      });
+      await cooperativeCheckpointWithTimeout(job.id, STUCK_WAIT_FOR_PERSON_MS).catch(
+        (error: unknown) => {
+          if (!(error instanceof HumanCheckpointTimeoutError)) throw error;
+          throw new Error(
+            `Stuck at “${check.title}” and nobody resumed it within ${Math.round(STUCK_WAIT_FOR_PERSON_MS / 1000)}s`,
+          );
+        },
+      );
     } finally {
       requestResume(job.id);
       job.waitingFor = undefined;

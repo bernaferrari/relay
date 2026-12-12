@@ -418,10 +418,11 @@ async function tapTarget(
       namedOutcome.status === "resolved"
         ? { status: "absent", detail: "semantic resolution became stale" }
         : namedOutcome;
+    const surface = currentTargetContext().kind === "browser" ? "browser" : "Android";
     const classification =
       failure.status === "absent"
-        ? "absent from current Android accessibility tree"
-        : `${failure.status} in current Android accessibility tree`;
+        ? `absent from current ${surface} accessibility tree`
+        : `${failure.status} in current ${surface} accessibility tree`;
     throw new Error(
       `named target ${classification}: ${failure.detail} (${describeTarget(target)})`,
     );

@@ -2,6 +2,7 @@ import type { Device } from "../device/device.js";
 import { boundedHumanCheckpointTimeoutMs } from "./recipe-runner-readiness.js";
 import {
   cooperativeCheckpointWithTimeout,
+  HumanCheckpointTimeoutError,
   requestPause,
   requestResume,
 } from "../execution/control.js";
@@ -59,7 +60,7 @@ export async function runPauseStep(
   try {
     await cooperativeCheckpointWithTimeout(job.id, checkpointTimeoutMs);
   } catch (error) {
-    if (!(error instanceof Error && error.name === "JobCancelledError")) {
+    if (error instanceof HumanCheckpointTimeoutError) {
       job.artifacts.push({
         kind: "human-intervention-expired",
         capturedAt: now(),

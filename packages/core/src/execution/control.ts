@@ -9,6 +9,8 @@ import { targetSessionName, type TargetContext } from "../target/target-context.
  * - raceCancel: aborts waiting as soon as cancel is set (device call may still finish in background)
  */
 
+export class HumanCheckpointTimeoutError extends Error {}
+
 export class JobCancelledError extends Error {
   readonly code = "CANCELLED" as const;
   constructor(message = "Job cancelled") {
@@ -237,7 +239,11 @@ export async function cooperativeCheckpointWithTimeout(
       new Promise<never>((_, reject) => {
         timer = setTimeout(
           () =>
-            reject(new Error(`human checkpoint timed out after ${Math.round(timeoutMs / 1000)}s`)),
+            reject(
+              new HumanCheckpointTimeoutError(
+                `human checkpoint timed out after ${Math.round(timeoutMs / 1000)}s`,
+              ),
+            ),
           timeoutMs,
         );
       }),

@@ -5,6 +5,10 @@ import { plainRunReason } from "./run-reason.js";
 test("plain reasons translate runner phrasing seen in real runs", () => {
   const cases: [string, string][] = [
     [
+      'tap failed: named target unhittable in current browser accessibility tree: selector exists but has no unique actionable bounds (label "Pay now")',
+      "Relay found “Pay now” but couldn’t activate it.",
+    ],
+    [
       "Text entry verification failed: the field readback does not match the requested text. Relay stopped before continuing.",
       "Relay typed the text, but the field showed something different.",
     ],

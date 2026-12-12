@@ -1,3 +1,11 @@
+import { captureCampaignRecoveryIntervention } from "./recipe-runner-campaign-support.js";
+import {
+  clearControl,
+  JobCancelledError,
+  requestCancel,
+  runWithJobControl,
+  setControlValidator,
+} from "../execution/control.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AppMap, AppMapScenarioTest, RecipeStep, Screen } from "@relay/protocol";
@@ -227,6 +235,7 @@ function execution(compiled: ReturnType<typeof compile>) {
     assert.equal(ctx.runtime?.observation, undefined);
   };
   return {
+    device,
     events,
     ctx,
     job,
@@ -488,4 +497,42 @@ test("an explicit browser visibility assertion is allowed to fail without automa
         item.kind === "human-intervention-requested" || item.kind === "campaign-check-deferred",
     ),
   );
+});
+
+test("cancelling recovery preserves the cancellation and identifies the actual missing screen", async () => {
+  const compiled = compile();
+  const { device, job, ctx } = execution(compiled);
+  let prompt: string | undefined;
+  setControlValidator(job.id, async () => {
+    if (job.waitingFor?.kind === "human") {
+      prompt = job.waitingFor.message;
+      requestCancel(job.id);
+    }
+  });
+  try {
+    await assert.rejects(
+      runWithJobControl(job.id, () =>
+        captureCampaignRecoveryIntervention(
+          device,
+          compiled.checkMetadata,
+          ctx,
+          "transition",
+          "expect-screen: on “unknown”, not “Checkout” after 5000ms",
+        ),
+      ),
+      JobCancelledError,
+    );
+    assert.match(String(prompt), /Expected the “Checkout” screen/u);
+    assert.equal(job.waitingFor, undefined);
+    assert.equal(
+      (
+        job.artifacts.find((item) => item.kind === "human-intervention-requested")?.data as {
+          message: string;
+        }
+      ).message,
+      prompt,
+    );
+  } finally {
+    clearControl(job.id);
+  }
 });

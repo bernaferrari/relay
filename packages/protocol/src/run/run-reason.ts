@@ -36,6 +36,15 @@ const PHRASES: readonly [RegExp, (match: RegExpExecArray, line: string) => strin
     () => "Relay couldn’t read the screen’s controls.",
   ],
   [
+    /named target unhittable in current \w+ accessibility tree/iu,
+    (_match, line) => {
+      const target = QUOTED_TARGET.exec(line)?.[1];
+      return target
+        ? `Relay found “${target}” but couldn’t activate it.`
+        : "Relay couldn’t activate the control.";
+    },
+  ],
+  [
     /named target absent from current \w+ accessibility tree/iu,
     (_match, line) => {
       const target = QUOTED_TARGET.exec(line)?.[1];
