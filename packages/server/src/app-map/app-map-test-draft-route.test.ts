@@ -159,9 +159,23 @@ test("a test file creates a Test, updates it in place, and exports again", async
     const client = clientFor(server.port);
     const file = (step: string) =>
       `name: Pricing\nurl: https://docs.example/\nsteps:\n  - Open pricing\n  - check: ${step}\n`;
+    const localOnly = file("Team is listed").replace(
+      "  - Open pricing",
+      "  - do: Open pricing\n    recorded: local-click",
+    );
+    await assert.rejects(
+      () => client.invoke("test.apply-yaml", { yaml: localOnly }),
+      /where the test was recorded/,
+    );
     const first = await client.invoke("test.apply-yaml", { yaml: file("Pro is listed") });
     assert.equal(first.created, true);
     assert.equal(first.createdApp, true);
+    await assert.rejects(
+      () => client.invoke("test.apply-yaml", { yaml: localOnly }),
+      /needs its original recording/,
+    );
+    const original = await client.invoke("test.yaml.get", { testId: "Pricing" });
+    assert.match(original.yaml, /check: Pro is listed/);
     const second = await client.invoke("test.apply-yaml", { yaml: file("Team is listed") });
     assert.equal(second.created, false);
     assert.equal(second.testId, first.testId);
