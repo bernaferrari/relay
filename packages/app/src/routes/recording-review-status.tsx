@@ -24,6 +24,7 @@ export function RecordingReviewStatus({
   replayOutcome?: string;
   verificationSource?: string;
 }) {
+  const verified = canApprove && !runsBeforeSave && !pendingAction && !savePhase;
   const label =
     pendingAction === "edit"
       ? "Saving step changes…"
@@ -45,20 +46,18 @@ export function RecordingReviewStatus({
   if (!label) return null;
   return (
     <p
-      className={`flex flex-wrap items-center gap-1.5 text-xs ${canApprove && !runsBeforeSave && !pendingAction ? "text-success" : "text-muted-foreground"}`}
+      className={`flex flex-wrap items-center gap-1.5 text-xs ${verified ? "text-success-foreground" : "text-muted-foreground"}`}
       role="status"
       aria-label="Recording status"
       title={
-        canApprove && !runsBeforeSave
+        verified
           ? `${verificationSource === "recording" ? "Recording" : "Replay"} verified on ${deviceName}. Ready to save.`
           : undefined
       }
     >
-      {canApprove && !runsBeforeSave && !pendingAction ? (
-        <CheckCircle2 className="size-3.5" aria-hidden="true" />
-      ) : null}
+      {verified ? <CheckCircle2 className="size-3.5" aria-hidden="true" /> : null}
       <span>{label}</span>
-      {canApprove && !runsBeforeSave && !pendingAction && stepNumber && stepCount > 1 ? (
+      {verified && stepNumber && stepCount > 1 ? (
         <span className="whitespace-nowrap text-muted-foreground">
           {` · Step ${stepNumber} of ${stepCount}`}
         </span>

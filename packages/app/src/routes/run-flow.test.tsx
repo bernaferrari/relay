@@ -583,7 +583,7 @@ describe("recorded test destinations", () => {
       }),
     });
     await renderRun("/tests/test-1", fake.service, storage.platform, undefined, editor);
-    expect(button("Run settings menu").textContent).toContain("Run on1 configuration");
+    expect(button("Run settings").textContent).toContain("Run on1 configuration");
     await openRunSettings();
     expect(document.body.textContent).toContain("This saved workspace uses browsers");
     expect(button("Run now").disabled).toBe(true);
@@ -662,7 +662,7 @@ function button(label: string): HTMLButtonElement {
     (candidate) =>
       candidate.textContent?.trim() === label ||
       candidate.getAttribute("aria-label") === label ||
-      (label === "Run settings menu" &&
+      (label === "Run settings" &&
         candidate.getAttribute("aria-label")?.startsWith("Run settings:")),
   );
   if (!(result instanceof HTMLButtonElement)) throw new Error(`Button not found: ${label}`);
@@ -690,9 +690,9 @@ async function click(element: HTMLElement) {
 }
 
 async function openRunSettings() {
-  await click(button("Run settings menu"));
+  await click(button("Run settings"));
   expect(document.querySelector('[role="menuitem"]')).toBeNull();
-  expect(document.querySelector('[aria-label="Run settings"]')).not.toBeNull();
+  expect(document.querySelector('[role="dialog"][aria-label="Run settings"]')).not.toBeNull();
 }
 
 async function selectOption(label: string, option: string) {
@@ -1170,7 +1170,7 @@ describe("Run and report", () => {
     );
     if (!cold) throw new Error("Cold-start selector not found");
     await click(cold.closest("label") ?? cold);
-    expect(button("Run settings menu").textContent).toContain(
+    expect(button("Run settings").textContent).toContain(
       "Run onCheckout browser · Android QA · Restart app",
     );
     await click(button("Run now"));
@@ -1204,7 +1204,7 @@ describe("Run and report", () => {
   it("returns run setup focus to the header control that opened it", async () => {
     const fake = fakeRunService();
     await renderRun("/tests/test-1", fake.service, platformWithStorage().platform);
-    const trigger = button("Run settings menu");
+    const trigger = button("Run settings");
     expect(
       document.querySelector('button[aria-label="Run configuration — opens run setup"]'),
     ).toBeNull();
@@ -1253,12 +1253,10 @@ describe("Run and report", () => {
 
     // The destination and account must be visible before opening settings;
     // title attributes alone do not establish a useful Run context.
-    expect(button("Run settings menu").textContent).toContain("Run onMember · Checkout browser");
+    expect(button("Run settings").textContent).toContain("Run onMember · Checkout browser");
     expect(document.querySelector('[role="dialog"][aria-label="Run settings"]')).toBeNull();
     expect(button("Run").title).toContain("Checkout browser · Member · Current build");
-    expect(button("Run settings menu").title).toContain(
-      "Checkout browser · Member · Current build",
-    );
+    expect(button("Run settings").title).toContain("Checkout browser · Member · Current build");
     await openRunSettings();
 
     // Account repair happens in context and returns to this Test's run setup.
@@ -1292,11 +1290,11 @@ describe("Run and report", () => {
       fake.service,
       platformWithStorage().platform,
     );
-    expect(button("Run settings menu").textContent).toContain("Admin · Checkout browser");
-    expect(button("Run settings menu").getAttribute("aria-label")).toBe(
+    expect(button("Run settings").textContent).toContain("Admin · Checkout browser");
+    expect(button("Run settings").getAttribute("aria-label")).toBe(
       "Run settings: Admin · Checkout browser",
     );
-    expect(button("Run settings menu").getAttribute("aria-description")).toContain(
+    expect(button("Run settings").getAttribute("aria-description")).toContain(
       "Run settings: Checkout browser · Admin",
     );
     expect(button("Run").getAttribute("aria-description")).toContain("Admin");
@@ -1334,7 +1332,7 @@ describe("Run and report", () => {
         }),
       });
       await renderRun("/tests/test-1?target=browser-golden", fake.service, storage.platform);
-      const visible = button("Run settings menu").textContent;
+      const visible = button("Run settings").textContent;
       expect(visible).toContain(
         chosen ? "Run onCheckout review setup · Checkout browser" : "Run onCheckout browser",
       );
@@ -1394,9 +1392,10 @@ describe("Run and report", () => {
     const { history } = await renderRun("/tests/test-1", fake.service, storage.platform);
 
     expect(button("Run").disabled).toBe(false);
+    expect(button("Run settings").getAttribute("aria-label")).toBe("Run settings");
     expect(
       document.querySelectorAll(
-        'button[aria-label="More test actions"], button[aria-label^="Run settings:"]',
+        'button[aria-label="More test actions"], button[aria-label^="Run settings"]',
       ),
     ).toHaveLength(2);
     await openRunSettings();
@@ -1829,7 +1828,7 @@ describe("Run and report", () => {
     expect(document.body.textContent).not.toContain("Checking Language");
     expect(
       document.querySelector(
-        'button[aria-label="More test actions"], button[aria-label^="Run settings:"]',
+        'button[aria-label="More test actions"], button[aria-label^="Run settings"]',
       ),
     ).not.toBeNull();
 
@@ -2000,7 +1999,7 @@ describe("Run and report", () => {
     ).toBe(true);
     expect(
       document.querySelector(
-        'button[aria-label="More test actions"], button[aria-label^="Run settings:"]',
+        'button[aria-label="More test actions"], button[aria-label^="Run settings"]',
       ),
     ).not.toBeNull();
   });

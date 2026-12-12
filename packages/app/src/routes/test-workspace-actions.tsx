@@ -64,6 +64,7 @@ export function TestWorkspaceActions({
 }) {
   const { testEditorService } = useRouteContext({ from: "__root__" });
   const [copied, setCopied] = useState<"copied" | "failed">();
+  const hasTargetName = configurationName !== "Run settings";
   // A Test is also a small file people keep in their repo and agents edit.
   async function copyFile() {
     try {
@@ -134,31 +135,29 @@ export function TestWorkspaceActions({
               {testPresent ? (
                 <Popover open={settingsOpen} onOpenChange={onSettingsOpen}>
                   <PopoverTrigger
-                    // Icon-only: one filled split button with a hairline divider.
-                    // With the target named: outline, so Run stays the one filled action.
+                    // Switch both colors together when the target loads. Interpolating
+                    // from white-on-blue to dark-on-white briefly hides the label.
                     render={
-                      configurationName !== "Run settings" ? (
-                        <Button
-                          ref={configurationTriggerRef}
-                          size="sm"
-                          variant="outline"
-                          segment="end"
-                          className="-ml-px"
-                        />
-                      ) : (
-                        <Button
-                          ref={configurationTriggerRef}
-                          size="icon-sm"
-                          segment="end-primary"
-                        />
-                      )
+                      <Button
+                        ref={configurationTriggerRef}
+                        size={hasTargetName ? "sm" : "icon-sm"}
+                        variant={hasTargetName ? "outline" : "default"}
+                        segment={hasTargetName ? "end" : "end-primary"}
+                        className={
+                          hasTargetName
+                            ? "-ml-px text-foreground transition-shadow"
+                            : "transition-shadow"
+                        }
+                      />
                     }
-                    aria-label={`Run settings: ${configurationName}`}
+                    aria-label={
+                      hasTargetName ? `Run settings: ${configurationName}` : "Run settings"
+                    }
                     aria-description={`Run settings: ${configurationLabel}`}
                     title={configurationLabel}
                   >
                     {/* Where it runs stays visible: the target is part of the decision. */}
-                    {configurationName !== "Run settings" ? (
+                    {hasTargetName ? (
                       <>
                         <span className="sr-only">Run on</span>
                         <span className="max-w-56 truncate font-normal opacity-90">
