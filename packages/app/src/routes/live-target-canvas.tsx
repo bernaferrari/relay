@@ -317,7 +317,7 @@ export function LiveTargetCanvas({
           data-slot="capture-live-target"
           className={
             directBrowser && !expandedBrowser && browserFit === "width"
-              ? "my-auto block h-auto w-full shrink-0 rounded-lg shadow-md ring-1 ring-border outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              ? `my-auto block h-auto ${recording ? "w-auto max-h-full max-w-full" : "w-full"} shrink-0 rounded-lg shadow-md ring-1 ring-border outline-none focus-visible:ring-2 focus-visible:ring-ring`
               : "h-full max-h-full max-w-full min-h-0 min-w-0 touch-none object-contain"
           }
           aria-label={`Interactive Device: ${targetTitle}`}

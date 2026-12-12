@@ -14,6 +14,7 @@ import type { ReviewAction } from "./recording-review-presentation";
 type RecordingRecovery = ComponentProps<typeof RecordingProblem>["recovery"];
 
 export function RecordingTimelineSidebar({
+  supportsChecks,
   captureReady,
   recoveryKind,
   liveIssue,
@@ -30,6 +31,7 @@ export function RecordingTimelineSidebar({
   checking,
   recordedActions,
 }: {
+  supportsChecks: boolean;
   captureReady: boolean;
   recoveryKind: RecordingInputOutcome["kind"];
   liveIssue?: string;
@@ -100,7 +102,7 @@ export function RecordingTimelineSidebar({
       {recordedActions.length ? (
         <ScrollArea className="min-h-0">
           <RecordingActionList actions={recordedActions} />
-          {captureReady && recordedActions.length === 1 ? (
+          {supportsChecks && captureReady && recordedActions.length === 1 ? (
             <p className="px-3 py-2 text-sm text-muted-foreground">
               Use <strong className="font-medium text-foreground">Wait or check</strong> to verify
               the result before you stop.
@@ -112,10 +114,12 @@ export function RecordingTimelineSidebar({
           {captureReady ? (
             <div className="grid max-w-60 gap-2">
               <p className="font-medium text-foreground">Taps and typing appear here.</p>
-              <p>
-                When you see the result you expect, choose{" "}
-                <strong className="font-medium">Wait or check</strong> to verify it.
-              </p>
+              {supportsChecks ? (
+                <p>
+                  When you see the result you expect, choose{" "}
+                  <strong className="font-medium">Wait or check</strong> to verify it.
+                </p>
+              ) : null}
             </div>
           ) : (
             <p>No recorded steps yet.</p>

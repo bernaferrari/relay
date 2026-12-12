@@ -80,7 +80,7 @@ export function RecordingStepTitleField({
     <Input
       id="review-action-intent"
       aria-label="What this step does"
-      title="Rename this step"
+      title={value || "Rename this step"}
       value={value}
       maxLength={240}
       disabled={!canEdit}
@@ -99,7 +99,7 @@ export function RecordingStepTitleField({
         }
       }}
       // Reads as the step's title until you point at it; then it shows it can be typed in.
-      className="-my-1 -ml-2 h-8 border-transparent bg-transparent px-2 font-medium shadow-none hover:border-input disabled:bg-transparent dark:bg-transparent"
+      className="-my-1 -ml-2 h-8 truncate border-transparent bg-transparent px-2 font-medium shadow-none hover:border-input disabled:bg-transparent dark:bg-transparent"
     />
   );
 }

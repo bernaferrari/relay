@@ -563,6 +563,7 @@ function RecordingWorkspace({ workflowId }: { workflowId: string }) {
           <AuthoringWorkspace
             tools={
               <RecordingTimelineSidebar
+                supportsChecks={Boolean(productService.recordCondition)}
                 captureReady={captureReady}
                 recoveryKind={recoveryKind}
                 liveIssue={liveIssue}
