@@ -36,7 +36,7 @@ const report = {
     {
       id: "t1",
       index: 1,
-      title: "Confirm the total",
+      title: "Click “Pay now”",
       state: "failed",
       durationMs: 2_000,
       observed: "the total is $25",
@@ -53,7 +53,7 @@ async function render(runId: string) {
   await act(async () =>
     root!.render(
       <StepOutcomesProvider runId={runId} report={report}>
-        <LatestRunBanner stepTitle={(id) => (id === "total" ? "Confirm the total" : undefined)} />
+        <LatestRunBanner stepTitle={(id) => (id === "total" ? "Click “Pay now”" : undefined)} />
         <div data-step="open">
           <StepOutcomeMark stepId="open" />
         </div>
@@ -72,7 +72,9 @@ it("puts the latest run's outcome on each step and explains a failure once", asy
     host.querySelector('[data-step="open"] [aria-label="Last run: passed"]')?.textContent,
   ).toBe("1.1s");
   expect(host.querySelector('[data-step="total"] [aria-label="Last run: failed"]')).not.toBeNull();
-  expect(host.textContent).toContain("Last run failed at “Confirm the total”");
+  expect(host.querySelector('[role="status"] p')?.textContent).toBe(
+    "Last run failed · Click “Pay now”",
+  );
   expect(host.textContent).toContain("The total is $25");
   expect(host.textContent).toContain("Open report");
 });

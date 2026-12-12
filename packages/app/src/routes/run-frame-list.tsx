@@ -40,7 +40,7 @@ export function RunFrameList({
           ? "No planned screenshots were captured. These images were saved during the run."
           : "All screenshots saved during this run."}
       </p>
-      {failureFrame >= 0 && missing ? (
+      {failureFrame >= 0 && failureFrame !== selectedCapture && missing ? (
         <Button variant="ghost" size="sm" onClick={() => setSelectedCapture(failureFrame)}>
           Show failure screenshot
         </Button>

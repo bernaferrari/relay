@@ -119,7 +119,7 @@ export function LatestRunBanner({ stepTitle }: { stepTitle(stepId: string): stri
         {latest.couldNotRun
           ? "The last run couldn’t finish"
           : step
-            ? `Last run failed at “${step}”`
+            ? `Last run failed · ${step}`
             : "The last run failed"}
       </p>
       {latest.reason ? (

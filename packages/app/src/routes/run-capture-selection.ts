@@ -2,7 +2,10 @@ import { destIdentityReviewItems } from "@relay/protocol";
 import type { ProductRunReportOverview } from "../data/run-product-service";
 
 /** Keep destination evidence separate from incidental frames after the checkpoint. */
-export function selectRunCaptureFrames(report: ProductRunReportOverview, requestedCapture: number) {
+export function selectRunCaptureFrames(
+  report: ProductRunReportOverview,
+  requestedCapture?: number,
+) {
   const allFrames =
     report.evidence
       .find((section) => section.id === "screenshot")
@@ -20,7 +23,14 @@ export function selectRunCaptureFrames(report: ProductRunReportOverview, request
       destFrames: [],
       listedFrames: allFrames,
       reviewMode: false,
-      selectedCapture: Math.min(requestedCapture, allFrames.length - 1),
+      selectedCapture: Math.min(
+        requestedCapture ??
+          Math.max(
+            0,
+            allFrames.findIndex((item) => item.tone === "critical"),
+          ),
+        allFrames.length - 1,
+      ),
       selectedReview: undefined,
     };
   }
@@ -48,7 +58,7 @@ export function selectRunCaptureFrames(report: ProductRunReportOverview, request
     : allFrames;
   const reviewMode = reviewItems.length > 0;
   const selectedCapture = Math.min(
-    requestedCapture,
+    requestedCapture ?? 0,
     Math.max(0, (reviewMode ? reviewItems.length : listedFrames.length) - 1),
   );
   const selectedReview = reviewItems[selectedCapture];

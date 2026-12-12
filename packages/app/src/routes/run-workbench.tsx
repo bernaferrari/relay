@@ -72,7 +72,7 @@ export function RunWorkbench({
     setRequestedPanel(value);
     onViewChange?.(value);
   };
-  const [localCapture, setLocalCapture] = useState(0);
+  const [localCapture, setLocalCapture] = useState<number>();
   const [showMasks, setShowMasks] = useState(false);
   const [reviewBusy, setReviewBusy] = useState(false);
   const reviewInFlight = useRef(false);
