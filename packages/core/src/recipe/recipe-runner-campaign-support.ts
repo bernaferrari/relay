@@ -118,10 +118,25 @@ export async function captureCampaignRecoveryIntervention(
     }));
   const recovery = check.recovery;
   const prior = ctx.runtime?.campaignTransitionProofs?.[transitionId];
+  // A failed action and the check on its destination have distinct transitions.
+  const deferred = ctx.runtime?.deferredCampaignChecks?.at(-1);
+  const leaf = deferred?.check.transitionDependencies?.at(-1);
+  const blocked =
+    leaf &&
+    deferred?.error.includes("named target ") &&
+    (check.transitionDependencies?.some(
+      (dep) =>
+        dep.connectionId === leaf.connectionId ||
+        (leaf.destination?.kind === "screen" && dep.originScreenId === leaf.destination.screenId),
+    ) ||
+      (leaf.destination?.kind === "screen" &&
+        check.warmSourceScreenId === leaf.destination.screenId))
+      ? deferred.error
+      : undefined;
   const cause =
     prior?.status === "needs-confirmation" && prior.reason?.includes("named target ")
       ? prior.reason
-      : reason;
+      : (blocked ?? reason);
   const issue = /expect-screen: on |named target (?:absent|ambiguous|unhittable) /u.test(cause)
     ? plainRunReason(cause)
     : undefined;

@@ -456,6 +456,7 @@ export function observeScreenIdentity(
         {
           node: {
             role,
+            ...(node.browserScope ? { browserScope: node.browserScope } : {}),
             ...(node.browserRegion ? { browserRegion: node.browserRegion } : {}),
             ...(label.value ? { label: label.value } : {}),
             ...(value.value ? { value: value.value } : {}),

@@ -559,10 +559,46 @@ test("the pause explains the original blocked action when its recovery screen is
   );
 });
 
+test("a destination check explains its deferred incoming action", async () => {
+  const compiled = compile();
+  const { device, job, ctx } = execution(compiled);
+  ctx.runtime!.deferredCampaignChecks = [
+    {
+      check: {
+        ...compiled.checkMetadata,
+        transitionDependencies: [
+          {
+            connectionId: "pay",
+            originScreenId: "checkout",
+            destination: { kind: "screen", screenId: "receipt" },
+          },
+        ],
+      },
+      error:
+        'tap failed: named target unhittable in current browser accessibility tree: no bounds (label "Pay now")',
+      startedAt: 1,
+      deferredAt: 2,
+    },
+  ];
+  await captureCampaignRecoveryIntervention(
+    device,
+    { ...compiled.checkMetadata, warmSourceScreenId: "receipt" },
+    ctx,
+    "verify",
+    "expect-screen: on “unknown”, not “Checkout”",
+  );
+  const intervention = job.artifacts.find((item) => item.kind === "human-intervention-requested");
+  assert.ok(intervention);
+  assert.match(
+    (intervention.data as { message: string }).message,
+    /found “Pay now” but couldn’t activate it/u,
+  );
+});
+
 test("recorded web checks distinguish current content from earlier results in a sidebar", async () => {
   const compiled = compile();
   const saved = observeScreenIdentity([
-    { role: "heading", label: "Home", browserRegion: "content" },
+    { role: "heading", label: "Home", browserRegion: "content", browserScope: "root" },
   ]);
   const destination: RecipeStep = {
     kind: "expect-screen",
@@ -581,13 +617,13 @@ test("recorded web checks distinguish current content from earlier results in a 
   const { ctx, job } = execution(compiled);
   job.artifacts.push({ kind: "app-map-test-plan", capturedAt: 1, data: compiled.plan });
   ctx.observeVisualFingerprint = async () => "other";
-  const run = (region: "content" | "complementary") =>
+  const run = (region: "content" | "complementary", browserScope?: string) =>
     runWithTargetContext(job.targetContext!, () =>
       runRecipeStep(
         deviceTestDouble({
           capture: {
             snapshot: async () => ({
-              nodes: [{ role: "heading", label: "Home", browserRegion: region }],
+              nodes: [{ role: "heading", label: "Home", browserRegion: region, browserScope }],
             }),
           },
         }),
@@ -596,5 +632,7 @@ test("recorded web checks distinguish current content from earlier results in a 
       ),
     );
   await assert.rejects(run("complementary"), /found it only in a sidebar/);
+  await assert.rejects(run("content", "history"), /different section/);
+  await run("content", "root");
   await run("content");
 });

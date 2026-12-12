@@ -19,6 +19,7 @@
  * - frames whose element box cannot be measured (detached, not rendered) are
  *   skipped rather than emitted with wrong coordinates.
  */
+import { createHash } from "node:crypto";
 import type { Frame, Page } from "playwright-core";
 import type { SnapshotNode } from "../device/device.js";
 /** Cross-origin taps destroy the page's JS world before the after-snapshot. */
@@ -41,6 +42,7 @@ const MAX_VISITED_ELEMENTS = 25_000;
 type FrameCollectedNode = {
   /** Pre-order collection sequence inside this frame; parent links use it. */
   order: number;
+  browserScope: string;
   browserRegion: "content" | "complementary";
   /** Nearest collected composed ancestor's order, when one exists. */
   parentOrder?: number;
@@ -110,6 +112,26 @@ function collectFrameNodesInPage(options: {
       if (element.parentElement) return element.parentElement;
       const root = element.getRootNode();
       return root instanceof ShadowRoot ? root.host : null;
+    },
+
+    // Ignore layout wrappers. Use the nearest named group or introductory
+    // text, excluding the checked element itself and page-wide headings.
+    scope(element: Element): string {
+      let child = element;
+      for (let depth = 0; depth < 16; depth++) {
+        const parent = h.composedParent(child);
+        if (!parent || parent === document.body || parent === document.documentElement) break;
+        const previous = child.previousSibling;
+        const introduction =
+          previous?.nodeType === Node.TEXT_NODE ? previous.textContent?.trim() : "";
+        const name =
+          parent.getAttribute("data-testid") ||
+          parent.getAttribute("aria-label") ||
+          (parent.matches("main, [role=main]") ? "" : introduction);
+        if (name) return name.trim().replace(/\s+/gu, " ").toLowerCase().slice(0, 256);
+        child = parent;
+      }
+      return "";
     },
 
     /** Hit-test one frame-viewport point: is the element itself (or its own
@@ -252,6 +274,7 @@ function collectFrameNodesInPage(options: {
     emittedOrder.set(element, nodeOrder);
     nodes.push({
       order: nodeOrder,
+      browserScope: h.scope(element),
       browserRegion: element.closest('aside, [role="complementary"]') ? "complementary" : "content",
       ...(parentOrder !== undefined ? { parentOrder } : {}),
       rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
@@ -407,6 +430,9 @@ async function collectBrowserSnapshotNodesImpl(
     return {
       index,
       ...(parentIndex !== undefined && parentIndex !== index ? { parentIndex } : {}),
+      browserScope: node.browserScope
+        ? createHash("sha256").update(node.browserScope).digest("hex").slice(0, 24)
+        : "root",
       browserRegion: node.browserRegion,
       role: node.role,
       type: node.role,

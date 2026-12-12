@@ -125,11 +125,20 @@ export function browserCheckRegionMismatch(
     const region = saved[0]?.browserRegion;
     if (!region || saved.some((node) => node.browserRegion !== region)) continue;
     const live = nodes.filter(matches);
+    const item = ctx.job.sensitiveInputNames?.length ? "the checked text" : `“${label}”`;
     if (live.length && live.every((node) => node.browserRegion && node.browserRegion !== region)) {
-      const item = ctx.job.sensitiveInputNames?.length ? "the checked text" : `“${label}”`;
       return region === "content"
         ? `expect: Expected ${item} in the page content, but found it only in a sidebar.`
         : `expect: Expected ${item} in a sidebar, but found it only in the page content.`;
+    }
+    const scope = saved[0]?.browserScope;
+    if (
+      scope &&
+      saved.every((node) => node.browserScope === scope) &&
+      live.length &&
+      live.every((node) => node.browserScope && node.browserScope !== scope)
+    ) {
+      return `expect: Expected ${item} in the recorded section, but found it only in a different section.`;
     }
   }
 }

@@ -74,6 +74,11 @@ Choose **New test**, pick a website or a phone, and use your app. Taps, typing, 
 become steps you can read and edit. Add a check for whatever has to stay true. Recorded interactions
 replay exactly, without a model.
 
+For a checkout, check a receipt number or a message unique to the current order. A visibility
+check for “Confirmed” alone can also match an earlier order. New browser recordings remember
+the sidebar or page content and nearby group labels when available. If the page gives two
+orders the same context, Relay cannot tell them apart by text alone.
+
 Prefer to write it? Author the Test as plain-English YAML in Git, or write _"Creating an API key
 shows it in the list"_ and let Relay draft the steps. Description-based steps use a model unless
 their interactions have been recorded or otherwise made exact: add a model key in

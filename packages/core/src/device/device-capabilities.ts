@@ -79,6 +79,7 @@ export type Device = {
 };
 
 export type SnapshotNode = {
+  browserScope?: string;
   browserRegion?: "content" | "complementary";
   label?: string;
   value?: string;

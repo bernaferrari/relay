@@ -30,7 +30,7 @@ const fixture = createServer((_request, response) => {
   // A small change near the top left should still produce distinct saved screens.
   if (result === "History") {
     response.end(
-      `<button onclick="document.body.innerHTML='<aside>Previous order<button>Done</button></aside>'">Pay now</button>`,
+      `<button onclick="document.body.innerHTML='<section>Previous order<button>Done</button></section>'">Pay now</button>`,
     );
     return;
   }
