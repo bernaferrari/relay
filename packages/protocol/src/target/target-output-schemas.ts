@@ -494,6 +494,7 @@ export const normalizedSemanticNodeOutputSchema = z
     selected: z.boolean().optional(),
     focused: z.boolean().optional(),
     hittable: z.boolean().optional(),
+    browserRegion: z.enum(["content", "complementary"]).optional(),
     depth: z.number().optional(),
   })
   .strict();
@@ -534,6 +535,7 @@ export const semanticNodeOutputSchema = z
     focused: z.boolean().optional(),
     visibleToUser: z.boolean().optional(),
     hittable: z.boolean().optional(),
+    browserRegion: z.enum(["content", "complementary"]).optional(),
     rect: z
       .object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() })
       .strict()

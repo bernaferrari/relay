@@ -28,6 +28,12 @@ const fixture = createServer((_request, response) => {
     Connection: "close",
   });
   // A small change near the top left should still produce distinct saved screens.
+  if (result === "History") {
+    response.end(
+      `<button onclick="document.body.innerHTML='<aside>Previous order<button>Done</button></aside>'">Pay now</button>`,
+    );
+    return;
+  }
   response.end(`<button onclick="this.textContent='${result}'">Pay now</button>`);
 });
 let service, renderer, browser, page;
@@ -107,6 +113,8 @@ try {
   const reports = new Set();
   let failedReport;
   for (const [value, verdict] of [
+    ["Done", "Passed"],
+    ["History", "Failed"],
     ["Done", "Passed"],
     ["Declined", "Failed"],
     ["Done", "Passed"],

@@ -524,15 +524,77 @@ test("cancelling recovery preserves the cancellation and identifies the actual m
     );
     assert.match(String(prompt), /Expected the “Checkout” screen/u);
     assert.equal(job.waitingFor, undefined);
-    assert.equal(
-      (
-        job.artifacts.find((item) => item.kind === "human-intervention-requested")?.data as {
-          message: string;
-        }
-      ).message,
-      prompt,
-    );
+    const intervention = job.artifacts.find((item) => item.kind === "human-intervention-requested");
+    assert.ok(intervention);
+    assert.equal((intervention.data as { message: string }).message, prompt);
   } finally {
     clearControl(job.id);
   }
+});
+
+test("the pause explains the original blocked action when its recovery screen is unknown", async () => {
+  const compiled = compile();
+  const { device, job, ctx } = execution(compiled);
+  ctx.runtime!.campaignTransitionProofs = {
+    transition: {
+      status: "needs-confirmation",
+      checkId: "pay",
+      updatedAt: 1,
+      reason:
+        'tap failed: named target unhittable in current browser accessibility tree: no bounds (label "Pay now")',
+    },
+  };
+  await captureCampaignRecoveryIntervention(
+    device,
+    compiled.checkMetadata,
+    ctx,
+    "transition",
+    "expect-screen: on “unknown”, not “Checkout”",
+  );
+  const intervention = job.artifacts.find((item) => item.kind === "human-intervention-requested");
+  assert.ok(intervention);
+  assert.match(
+    (intervention.data as { message: string }).message,
+    /found “Pay now” but couldn’t activate it/u,
+  );
+});
+
+test("recorded web checks distinguish current content from earlier results in a sidebar", async () => {
+  const compiled = compile();
+  const saved = observeScreenIdentity([
+    { role: "heading", label: "Home", browserRegion: "content" },
+  ]);
+  const destination: RecipeStep = {
+    kind: "expect-screen",
+    screenId: "receipt",
+    screenTitle: "Receipt",
+    fingerprint: saved.fingerprint,
+    observations: [saved],
+    evidenceSurface: "ordinary",
+    timeoutMs: 0,
+  };
+  compiled.graph.receipt = {
+    ...compiled.root,
+    id: "receipt",
+    steps: [destination, { kind: "expect", condition: "visible", target: { text: "Home" } }],
+  };
+  const { ctx, job } = execution(compiled);
+  job.artifacts.push({ kind: "app-map-test-plan", capturedAt: 1, data: compiled.plan });
+  ctx.observeVisualFingerprint = async () => "other";
+  const run = (region: "content" | "complementary") =>
+    runWithTargetContext(job.targetContext!, () =>
+      runRecipeStep(
+        deviceTestDouble({
+          capture: {
+            snapshot: async () => ({
+              nodes: [{ role: "heading", label: "Home", browserRegion: region }],
+            }),
+          },
+        }),
+        destination,
+        ctx,
+      ),
+    );
+  await assert.rejects(run("complementary"), /found it only in a sidebar/);
+  await run("content");
 });

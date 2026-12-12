@@ -117,8 +117,13 @@ export async function captureCampaignRecoveryIntervention(
       data: artifact.data,
     }));
   const recovery = check.recovery;
-  const issue = /expect-screen: on |named target (?:absent|ambiguous|unhittable) /u.test(reason)
-    ? plainRunReason(reason)
+  const prior = ctx.runtime?.campaignTransitionProofs?.[transitionId];
+  const cause =
+    prior?.status === "needs-confirmation" && prior.reason?.includes("named target ")
+      ? prior.reason
+      : reason;
+  const issue = /expect-screen: on |named target (?:absent|ambiguous|unhittable) /u.test(cause)
+    ? plainRunReason(cause)
     : undefined;
   const message = issue
     ? `${issue} Check the screen, then resume when it’s ready.`

@@ -41,6 +41,7 @@ const MAX_VISITED_ELEMENTS = 25_000;
 type FrameCollectedNode = {
   /** Pre-order collection sequence inside this frame; parent links use it. */
   order: number;
+  browserRegion: "content" | "complementary";
   /** Nearest collected composed ancestor's order, when one exists. */
   parentOrder?: number;
   rect: { x: number; y: number; width: number; height: number };
@@ -251,6 +252,7 @@ function collectFrameNodesInPage(options: {
     emittedOrder.set(element, nodeOrder);
     nodes.push({
       order: nodeOrder,
+      browserRegion: element.closest('aside, [role="complementary"]') ? "complementary" : "content",
       ...(parentOrder !== undefined ? { parentOrder } : {}),
       rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
       role,
@@ -405,6 +407,7 @@ async function collectBrowserSnapshotNodesImpl(
     return {
       index,
       ...(parentIndex !== undefined && parentIndex !== index ? { parentIndex } : {}),
+      browserRegion: node.browserRegion,
       role: node.role,
       type: node.role,
       label: node.label,

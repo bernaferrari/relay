@@ -92,3 +92,44 @@ export function browserLabelMismatch(
   }
   return `expect: Expected “${expected}”, but saw “${observed}”.`;
 }
+
+/** A receipt in the main flow cannot be proved by a previous order in a
+ * sidebar. Only enforce the region for a recorded, explicit visible check.
+ * Legacy recordings without region evidence keep their original semantics. */
+export function browserCheckRegionMismatch(
+  ctx: RecipeStepContext,
+  step: Extract<RecipeStep, { kind: "expect-screen" }>,
+  nodes: readonly SnapshotNode[],
+): string | undefined {
+  if (
+    !step.evidenceSurface ||
+    ctx.job?.targetContext?.kind !== "browser" ||
+    !step.observations?.length
+  )
+    return;
+  const normalize = (value?: string) => value?.trim().replace(/\s+/gu, " ").toLowerCase();
+  for (const recipe of Object.values(ctx.recipeGraph ?? {})) {
+    const [source, check] = recipe.steps;
+    if (
+      source?.kind !== "expect-screen" ||
+      source.screenId !== step.screenId ||
+      check?.kind !== "expect" ||
+      check.condition !== "visible"
+    )
+      continue;
+    const label = check.target.text ?? check.target.label;
+    if (!label) continue;
+    const matches = (node: SnapshotNode) =>
+      node.visibleToUser !== false && normalize(node.label) === normalize(label);
+    const saved = step.observations.flatMap((observation) => observation.nodes.filter(matches));
+    const region = saved[0]?.browserRegion;
+    if (!region || saved.some((node) => node.browserRegion !== region)) continue;
+    const live = nodes.filter(matches);
+    if (live.length && live.every((node) => node.browserRegion && node.browserRegion !== region)) {
+      const item = ctx.job.sensitiveInputNames?.length ? "the checked text" : `“${label}”`;
+      return region === "content"
+        ? `expect: Expected ${item} in the page content, but found it only in a sidebar.`
+        : `expect: Expected ${item} in a sidebar, but found it only in the page content.`;
+    }
+  }
+}

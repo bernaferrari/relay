@@ -69,6 +69,7 @@ export const normalizedSemanticNodeSchema = z
     selected: z.boolean().optional(),
     focused: z.boolean().optional(),
     hittable: z.boolean().optional(),
+    browserRegion: z.enum(["content", "complementary"]).optional(),
     depth: z.number().optional(),
   })
   .strict();

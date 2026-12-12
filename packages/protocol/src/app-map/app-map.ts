@@ -112,6 +112,7 @@ export type VolatileSemanticSignal = {
 };
 
 export type NormalizedSemanticNode = {
+  browserRegion?: "content" | "complementary";
   role: string;
   label?: string;
   value?: string;

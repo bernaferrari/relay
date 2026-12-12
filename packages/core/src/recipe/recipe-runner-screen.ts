@@ -80,7 +80,11 @@ import {
   frozenScreenIdentityObservations,
   matchesRecordedUnmaskedScreen,
 } from "./recipe-screen-frozen-identity.js";
-import { browserLabelMismatch, retainScreenMismatch } from "./recipe-screen-mismatch.js";
+import {
+  browserCheckRegionMismatch,
+  browserLabelMismatch,
+  retainScreenMismatch,
+} from "./recipe-screen-mismatch.js";
 import { nativeWorkspaceIdentityNodes } from "../screen/screen-identity-native-workspace.js";
 import { nativePendingModelSelection } from "./recipe-native-model-entry.js";
 import {
@@ -486,6 +490,7 @@ export async function runExpectScreenStep(
   // Retained from the final attempt so a terminal mismatch can describe what
   // the device actually showed in its repair hint.
   let mismatchObservedFingerprint: string | undefined;
+  let regionMismatch: string | undefined;
   let mismatchNodes: SnapshotNode[] | undefined;
   let mismatchObservedAt: number | undefined;
   let mismatchNodeCount = 0;
@@ -585,7 +590,9 @@ export async function runExpectScreenStep(
           );
       }
     }
+    regionMismatch = browserCheckRegionMismatch(ctx, step, nodes);
     if (
+      !regionMismatch &&
       !inspection &&
       (screenIdentityMatches(expected, observed.fingerprint) ||
         exactUnmaskedMatch ||
@@ -658,6 +665,7 @@ export async function runExpectScreenStep(
     if (
       !exactNativeWorkspace &&
       !inspection &&
+      !regionMismatch &&
       screenIdentityMatches(expected, observed.fingerprint, visualFingerprint)
     ) {
       reached = true;
@@ -742,7 +750,8 @@ export async function runExpectScreenStep(
         : undefined;
     const Failure = step.evidenceSurface ? RecipeAssertionError : Error;
     throw new Failure(
-      mismatch ??
+      regionMismatch ??
+        mismatch ??
         (stillScreenElapsedMs !== undefined
           ? stillScreenTimeoutMessage({
               kind: "expect-screen",

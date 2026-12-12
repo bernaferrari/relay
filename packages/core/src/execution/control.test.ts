@@ -4,6 +4,8 @@ import {
   armCompensatingCleanup,
   compensatingCleanupIsArmed,
   JobCancelledError,
+  HumanCheckpointTimeoutError,
+  cooperativeCheckpointWithTimeout,
   clearControl,
   debugWaiterCount,
   disarmCompensatingCleanup,
@@ -75,6 +77,19 @@ describe("job control", () => {
     await assert.rejects(() => raceCancel(slow, "j2"), JobCancelledError);
     clearControl("j2");
     setExecutingJobId(null);
+  });
+
+  it("only reports an expired checkpoint when the deadline wins", async () => {
+    const id = "timed-pause";
+    requestPause(id);
+    try {
+      await assert.rejects(cooperativeCheckpointWithTimeout(id, 5), HumanCheckpointTimeoutError);
+      requestCancel(id);
+      await assert.rejects(cooperativeCheckpointWithTimeout(id, 500), JobCancelledError);
+    } finally {
+      requestResume(id);
+      clearControl(id);
+    }
   });
 
   it("pause blocks checkpoint until resume", async () => {

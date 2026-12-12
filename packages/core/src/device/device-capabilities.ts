@@ -79,6 +79,7 @@ export type Device = {
 };
 
 export type SnapshotNode = {
+  browserRegion?: "content" | "complementary";
   label?: string;
   value?: string;
   /** Rendered browser text, separate from an accessible name in `label`. */
