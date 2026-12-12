@@ -23,6 +23,7 @@ import {
   persistCapturedAuthoringObservation,
   type CapturedAuthoringObservation,
 } from "./authoring-observation-capture.js";
+import { fieldEntryLabel } from "./authoring-field-label.js";
 import { readAuthoringEvidence } from "./authoring-evidence.js";
 import { nativeCaptureTargetProfile } from "../native/native-target-profile.js";
 import { recordedActions } from "../app-map/recording-actions.js";
@@ -851,7 +852,14 @@ test("browser typing keeps one replayable value per field and every redacted dis
         now: () => ++tick,
         async persistObservation(key) {
           const frame = observation(key, tick);
-          frame.nodes = [{ identifier: field, focused: true }];
+          frame.nodes = [
+            {
+              role: "input",
+              identifier: field,
+              focused: true,
+              ...(field === "code" ? { label: "Postal code" } : {}),
+            },
+          ];
           return { observation: frame, evidence: [evidence(frame.evidenceIds[0]!, tick)] };
         },
         async persistEvidence() {
@@ -873,6 +881,9 @@ test("browser typing keeps one replayable value per field and every redacted dis
     actions.map(({ steps }) => (steps[0]?.kind === "type" ? steps[0].text : steps[0]?.kind)),
     ["tap", "a@b.co", "press-key", "12", "3"],
   );
+  assert.equal(actions[1]!.label, "Type in Email");
+  assert.equal(actions[3]!.label, "Type in Postal code");
+  assert.equal(actions[4]!.label, "Type in Next");
   assert.equal(actions[1]!.entranceObservationId, actions[0]!.exitObservationId);
   assert.equal(actions[1]!.exitObservationId, actions[2]!.entranceObservationId);
   assert.equal(revision.observations?.length, dispatched.length + 1);
@@ -899,4 +910,29 @@ test("browser typing keeps one replayable value per field and every redacted dis
     .actions.slice(-3)
     .map(({ steps }) => (steps[0]?.kind === "type" ? steps[0].text : undefined));
   assert.deepEqual(values, ["secret:", "inbox.code{", "{name}}"]);
+});
+
+test("typing labels use a unique focused field and never fall back to entered text", () => {
+  const field = {
+    focused: true,
+    role: "input",
+    value: "private",
+    content: "private",
+    text: "private",
+  };
+  const describe = (...nodes: Record<string, unknown>[]) =>
+    fieldEntryLabel({ ...observation("before", 1), nodes });
+  assert.equal(describe({ ...field, label: " Postal  code: * " }), "Type in Postal code");
+  assert.equal(
+    describe({ ...field, identifier: "shippingAddressInput" }),
+    "Type in Shipping Address",
+  );
+  assert.equal(describe({ ...field, label: "Número do pedido" }), "Type in Número do pedido");
+  assert.equal(describe(field), undefined);
+  assert.equal(describe({ ...field, label: "Notes", focused: false }), undefined);
+  assert.equal(describe({ ...field, label: "Notes" }, field), undefined);
+  assert.equal(describe({ ...field, label: "Search private" }), undefined);
+  assert.equal(describe({ ...field, label: "alex@example.com" }), undefined);
+  assert.equal(describe({ ...field, label: "Checkout", role: "button" }), undefined);
+  assert.equal(describe({ ...field, identifier: "id_3832123" }), undefined);
 });

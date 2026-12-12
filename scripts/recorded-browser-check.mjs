@@ -113,7 +113,7 @@ try {
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Fullscreen recording" }).waitFor();
   await text("Click “Pay now”").waitFor();
-  await page.getByRole("button", { name: "Wait or check", exact: true }).click();
+  await page.getByRole("button", { name: "Add check or wait", exact: true }).click();
   await click("Check it is on screen");
   await click("Done");
   await click("Add step");

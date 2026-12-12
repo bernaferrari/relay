@@ -10,6 +10,7 @@ import type {
   AuthoringSession,
   AuthoringTakeRevision,
 } from "@relay/protocol";
+import { fieldEntryLabel } from "./authoring-field-label.js";
 import { actionSource, stepsForInteraction } from "./authoring-action-steps.js";
 import { currentRevision } from "./authoring-session-screen-proof.js";
 import { AuthoringStateError } from "./authoring-session-state.js";
@@ -416,7 +417,11 @@ export async function recordAuthoringInteraction<Captured>(
   const finishedAt = now();
   const actionId = `action-${randomUUID()}`;
   const steps = stepsForInteraction(executable, actionId, session.group);
-  const label = fullPage?.label ?? interactionLabel(interaction, session.target.kind, targetName);
+  const label =
+    fullPage?.label ??
+    (session.target.kind === "browser" && interaction.kind === "type" && !interaction.target
+      ? fieldEntryLabel(entrance)
+      : interactionLabel(interaction, session.target.kind, targetName));
   const action: AuthoringAction = {
     id: actionId,
     source: actionSource(interaction),

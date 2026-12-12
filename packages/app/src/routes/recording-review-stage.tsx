@@ -55,6 +55,7 @@ export function RecordingReviewStage({
   return (
     <RecordingEvidencePanel
       {...capture}
+      browser={target?.kind === "browser"}
       exactMoment={Boolean(evidence.matchingEvidence)}
       controls={evidence.evidencePreview.data?.controls ?? []}
       previewUrl={evidence.evidenceUrl}

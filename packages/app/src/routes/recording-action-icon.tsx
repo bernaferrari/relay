@@ -1,6 +1,7 @@
 import {
   ArrowLeft,
   Camera,
+  CircleCheck,
   Clock,
   Hand,
   Keyboard,
@@ -12,46 +13,40 @@ import {
 } from "lucide-react";
 import type { ReviewAction } from "./recording-review-presentation";
 
+function actionIcon(action: ReviewAction): readonly [typeof Keyboard, string] {
+  if (action.stepCount === 0) return [Camera, "Check (screenshot only)"];
+  switch (action.kind) {
+    case "expect":
+      return [CircleCheck, "Check"];
+    case "tap":
+      return [Hand, "Tap"];
+    case "swipe":
+      return [MoveUpRight, "Swipe"];
+    case "type":
+      return [Keyboard, "Text entry"];
+    case "press-key":
+      return [Keyboard, "Press a key"];
+    case "key": {
+      const icon = /back/iu.test(action.intent)
+        ? ArrowLeft
+        : /recent/iu.test(action.intent)
+          ? Square
+          : /home/iu.test(action.intent)
+            ? Circle
+            : Keyboard;
+      return [icon, "Press a key"];
+    }
+    case "wait-for":
+      return [Clock, "Wait"];
+    default:
+      return action.kind === "mixed" || action.stepCount > 1
+        ? [Layers, `${action.stepCount} actions in one step`]
+        : [CircleDot, "Action"];
+  }
+}
+
 export function RecordingActionIcon({ action }: { action: ReviewAction }) {
-  const Icon =
-    action.stepCount === 0
-      ? Camera
-      : action.kind === "tap"
-        ? Hand
-        : action.kind === "swipe"
-          ? MoveUpRight
-          : action.kind === "type"
-            ? Keyboard
-            : action.kind === "key" && /back/iu.test(action.intent)
-              ? ArrowLeft
-              : action.kind === "key" && /recent/iu.test(action.intent)
-                ? Square
-                : action.kind === "key" && /home/iu.test(action.intent)
-                  ? Circle
-                  : action.kind === "key"
-                    ? Keyboard
-                    : action.kind === "wait-for"
-                      ? Clock
-                      : action.kind === "mixed" || action.stepCount > 1
-                        ? Layers
-                        : CircleDot;
-  // The row text says what the step does; hovering the icon names what kind of step it is.
-  const kind =
-    action.stepCount === 0
-      ? "Check (screenshot only)"
-      : action.kind === "tap"
-        ? "Tap"
-        : action.kind === "swipe"
-          ? "Swipe"
-          : action.kind === "type"
-            ? "Type text"
-            : action.kind === "key"
-              ? "Press a key"
-              : action.kind === "wait-for"
-                ? "Wait"
-                : action.kind === "mixed" || action.stepCount > 1
-                  ? `${action.stepCount} actions in one step`
-                  : "Action";
+  const [Icon, kind] = actionIcon(action);
   return (
     <span title={kind} className="inline-flex shrink-0">
       <Icon className="size-4 text-muted-foreground" aria-hidden="true" />

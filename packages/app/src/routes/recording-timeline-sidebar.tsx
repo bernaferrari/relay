@@ -104,8 +104,8 @@ export function RecordingTimelineSidebar({
           <RecordingActionList actions={recordedActions} />
           {supportsChecks && captureReady && recordedActions.length === 1 ? (
             <p className="px-3 py-2 text-sm text-muted-foreground">
-              Use <strong className="font-medium text-foreground">Wait or check</strong> to verify
-              the result before you stop.
+              Choose <strong className="font-medium text-foreground">Add check or wait</strong> to
+              verify the result before you stop.
             </p>
           ) : null}
         </ScrollArea>
@@ -117,7 +117,7 @@ export function RecordingTimelineSidebar({
               {supportsChecks ? (
                 <p>
                   When you see the result you expect, choose{" "}
-                  <strong className="font-medium">Wait or check</strong> to verify it.
+                  <strong className="font-medium">Add check or wait</strong> to verify it.
                 </p>
               ) : null}
             </div>

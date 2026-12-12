@@ -7,6 +7,7 @@ import type {
 import { ScrollArea } from "@relay/ui-react/components/scroll-area";
 import { Checkbox } from "@relay/ui-react/components/checkbox";
 import { Button } from "@relay/ui-react/components/button";
+import { ScreenshotInspector } from "../components/evidence-image-viewer";
 import { ScreenshotMomentSwitch } from "../components/screenshot-moment-switch";
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
@@ -28,6 +29,7 @@ type OptimizationSuggestion = NonNullable<
 >["suggestions"][number];
 
 export function RecordingEvidencePanel({
+  browser,
   action,
   stepNumber,
   evidenceRole,
@@ -42,6 +44,7 @@ export function RecordingEvidencePanel({
   showingReplayFailure = false,
   onShowReplayFailure,
 }: {
+  browser?: boolean;
   failureEvidence?: boolean;
   showingReplayFailure?: boolean;
   onShowReplayFailure?(): void;
@@ -151,11 +154,11 @@ export function RecordingEvidencePanel({
           <div
             role="status"
             aria-label="Loading screenshot"
-            className="pointer-events-none aspect-[9/19.5] h-full max-w-full rounded-2xl bg-muted/30 ring-1 ring-border/40"
+            className={`pointer-events-none max-w-full rounded-2xl bg-muted/30 ring-1 ring-border/40 ${browser ? "aspect-[8/5] w-full max-h-(--capture-height)" : "aspect-[9/19.5] h-full"}`}
           />
         ) : previewUrl ? (
           <div
-            className="relative max-h-full max-w-full shrink-0"
+            className="group/preview relative max-h-full max-w-full shrink-0"
             onPointerLeave={() => setHovered(undefined)}
             onPointerMove={(event) => {
               const img = event.currentTarget.querySelector("img");
@@ -217,6 +220,19 @@ export function RecordingEvidencePanel({
                 ) : null}
               </div>
             ))}
+            <div
+              className={`absolute right-2 top-2 ${imageSize.width > imageSize.height ? "" : "opacity-0 group-hover/preview:opacity-100 focus-within:opacity-100"}`}
+            >
+              <ScreenshotInspector
+                key={previewUrl}
+                frame={{
+                  id: previewUrl,
+                  title: `${showingReplayFailure ? "At failure" : evidenceRole === "entrance" ? "Before" : "After"} · ${action ? reviewActionCopy(action).title : "Recorded step"}`,
+                  media: { kind: "image", src: previewUrl },
+                }}
+                imageWidth={imageSize.width > 1 ? imageSize.width : undefined}
+              />
+            </div>
             {showElements && !controls.length ? (
               <span className="absolute inset-x-2 bottom-2 rounded-md bg-popover p-2 text-center text-xs text-muted-foreground">
                 Relay didn’t record any tappable areas with this screenshot.

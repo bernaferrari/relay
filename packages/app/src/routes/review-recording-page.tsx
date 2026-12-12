@@ -374,6 +374,8 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
 
   const reviewStatus = (
     <RecordingReviewStatus
+      stepNumber={selectedIndex >= 0 ? selectedIndex + 1 : undefined}
+      stepCount={actions.length}
       canApprove={canApprove}
       runsBeforeSave={runsOnSave}
       pendingAction={transition.isPending ? transition.variables?.action : undefined}

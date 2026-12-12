@@ -18,7 +18,7 @@ export function SavedRecordingPreview({
 }) {
   const { catalogService } = useRouteContext({ from: "__root__" });
   const [failedUri, setFailedUri] = useState<string>();
-  const [selected, setSelected] = useState(frames.length - 1);
+  const [selected, setSelected] = useState(0);
   const selectedIndex = Math.min(selected, frames.length - 1);
   const frame = frames[selectedIndex]!;
   const preview = useQuery({
@@ -116,17 +116,6 @@ export function SavedRecordingPreview({
             </Button>
           </div>
         ) : null}
-        {frames.length > 1 ? (
-          <ScreenshotMomentSwitch
-            label="Recording screenshots"
-            value={String(selectedIndex)}
-            items={[
-              { value: "0", label: "Before" },
-              { value: String(frames.length - 1), label: "After" },
-            ]}
-            onChange={(value) => setSelected(Number(value))}
-          />
-        ) : null}
       </header>
       <div className="relative flex min-h-0 flex-1 items-center justify-center" aria-busy={loading}>
         {candidate && !failed && candidate.uri === frame.uri && candidate.url !== image?.url ? (
@@ -198,6 +187,19 @@ export function SavedRecordingPreview({
           </p>
         ) : null}
       </div>
+      {frames.length > 1 ? (
+        <div className="flex shrink-0 justify-center">
+          <ScreenshotMomentSwitch
+            label="Recording screenshots"
+            value={String(selectedIndex)}
+            items={[
+              { value: "0", label: "Before" },
+              { value: String(frames.length - 1), label: "After" },
+            ]}
+            onChange={(value) => setSelected(Number(value))}
+          />
+        </div>
+      ) : null}
     </section>
   );
 }

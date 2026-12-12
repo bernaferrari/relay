@@ -36,7 +36,7 @@ import {
 export function AppShell({ platform, children }: { platform: Platform; children?: ReactNode }) {
   const [commandOpen, setCommandOpen] = useState(false);
   const [regularOpen, setRegularOpen] = useState(true);
-  const [recordingOpen, setRecordingOpen] = useState(false);
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [narrow, setNarrow] = useState(() => window.matchMedia("(width < 1160px)").matches);
   useEffect(() => {
     const query = window.matchMedia("(width < 1160px)");
@@ -53,13 +53,16 @@ export function AppShell({ platform, children }: { platform: Platform; children?
     setCommandOpen(open);
   }, []);
   const location = useLocation();
-  const compactRecording = narrow && /^\/recordings\/[^/]+$/.test(location.pathname);
-  const navigationOpen = compactRecording ? recordingOpen : regularOpen;
-  const setNavigationOpen = compactRecording ? setRecordingOpen : setRegularOpen;
+  const routeContract = routeContractForPath(location.pathname);
+  const compactWorkspace =
+    narrow &&
+    (/^\/recordings\/[^/]+(?:\/review)?$/.test(location.pathname) ||
+      routeContract?.path === "/tests/$testId");
+  const navigationOpen = compactWorkspace ? workspaceOpen : regularOpen;
+  const setNavigationOpen = compactWorkspace ? setWorkspaceOpen : setRegularOpen;
   const navigate = useNavigate();
   const router = useRouter();
   const historyAvailability = useHistoryAvailability(router.history);
-  const routeContract = routeContractForPath(location.pathname);
   const immersive =
     routeContract && "chrome" in routeContract && routeContract.chrome === "immersive";
   const runWorkspace = /^\/runs\/[^/]+$/.test(location.pathname);

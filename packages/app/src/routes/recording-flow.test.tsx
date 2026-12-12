@@ -479,17 +479,16 @@ describe("record, review, replay, and save", () => {
         )
         .mockResolvedValueOnce(initial);
       await renderJourney("/recordings/workflow-1", fake.service, platformWithStorage().platform);
-      await click(button("Wait or check"));
-      if (kind === "check") {
-        for (const label of ["Wait until it appears", "Wait until it’s gone"]) {
-          await act(async () => {
-            button(label).dispatchEvent(
-              new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
-            );
-          });
-        }
-        expect(document.activeElement).toBe(button("Check it is on screen"));
-        expect(button("Check it is on screen").getAttribute("aria-checked")).toBe("true");
+      await click(button("Add check or wait"));
+      expect(button("Check it is on screen").getAttribute("aria-checked")).toBe("true");
+      if (kind === "wait") {
+        await act(async () => {
+          button("Check it is on screen").dispatchEvent(
+            new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+          );
+        });
+        expect(document.activeElement).toBe(button("Wait until it appears"));
+        expect(button("Wait until it appears").getAttribute("aria-checked")).toBe("true");
       }
       await fill(document.querySelector<HTMLInputElement>("#condition-text")!, "Account: member");
       await click(button("Add step"));
@@ -543,7 +542,7 @@ describe("record, review, replay, and save", () => {
         timeoutMs: kind === "check" ? 10_000 : 60_000,
       });
       expect(document.querySelector('[role="dialog"]')).toBeNull();
-      await click(button("Wait or check"));
+      await click(button("Add check or wait"));
       expect(document.querySelector<HTMLInputElement>("#condition-text")?.value).toBe("");
       expect(button("Add step").disabled).toBe(true);
     },
@@ -563,7 +562,8 @@ describe("record, review, replay, and save", () => {
       },
     }));
     await renderJourney("/recordings/workflow-1", fake.service, platformWithStorage().platform);
-    await click(button("Wait or check"));
+    await click(button("Add check or wait"));
+    await click(button("Wait until it appears"));
     await fill(document.querySelector<HTMLInputElement>("#condition-text")!, "Copy");
     await click(button("Add step"));
     await settle();
@@ -659,7 +659,7 @@ describe("record, review, replay, and save", () => {
       platformWithStorage().platform,
     );
     expect(document.querySelector('[aria-label="Recording status"]')?.textContent).toBe(
-      "Recording verified",
+      "Recording verified · Step 1 of 2",
     );
     expect(
       document.querySelector('[aria-label="Recording status"]')?.getAttribute("title"),
@@ -745,7 +745,7 @@ describe("record, review, replay, and save", () => {
       fake.service,
       platformWithStorage().platform,
     );
-    const tools = ["Full page", "Wait or check", "Save screenshot", "Inspect elements"];
+    const tools = ["Full page", "Add check or wait", "Save screenshot", "Inspect elements"];
     for (const label of tools) expect(button(label).disabled).toBe(false);
 
     for (const status of ["offline", "degraded", "connecting"] as const) {
@@ -768,7 +768,7 @@ describe("record, review, replay, and save", () => {
     fake.service.captureFullPage = vi.fn(async () => state("recording", []));
     fake.service.recordCondition = vi.fn(async () => state("recording", []));
     await renderJourney("/recordings/workflow-1", fake.service, platformWithStorage().platform);
-    for (const label of ["Full page", "Wait or check", "Save screenshot"])
+    for (const label of ["Full page", "Add check or wait", "Save screenshot"])
       expect(button(label).disabled).toBe(true);
     expect(button("Android Back").disabled).toBe(true);
     expect(button("Stop and review").disabled).toBe(false);
@@ -793,7 +793,7 @@ describe("record, review, replay, and save", () => {
         };
       };
       await renderJourney("/recordings/workflow-1", fake.service, platformWithStorage().platform);
-      await click(button(kind === "condition" ? "Wait or check" : "Save screenshot"));
+      await click(button(kind === "condition" ? "Add check or wait" : "Save screenshot"));
       const input = document.querySelector<HTMLInputElement>(
         kind === "condition" ? "#condition-text" : "#checkpoint-label",
       )!;
@@ -2114,7 +2114,7 @@ describe("record, review, replay, and save", () => {
 
     await fill(document.querySelector<HTMLInputElement>("#review-test-name")!, "Language tour");
     expect(document.querySelector('[aria-label="Recording status"]')?.textContent).toBe(
-      "Replay passed",
+      "Replay passed · Step 1 of 2",
     );
     await click(button("Save test"));
     expect(history.location.pathname).toBe("/tests/test-1");

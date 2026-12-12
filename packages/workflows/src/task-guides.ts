@@ -322,7 +322,7 @@ available. An old result already on screen is insufficient.
 
 Recording can infer a bounded completion wait when it observes an unambiguous
 busy-to-ready transition in the same app. When that evidence is unavailable,
-add a Wait or check manually with the required control and a timeout.
+choose Add check or wait with the required control and a timeout.
 This uses the same runner and works without an agent or model.
 
 A timeout is the maximum wait, not a sleep. Reaching it fails the condition.

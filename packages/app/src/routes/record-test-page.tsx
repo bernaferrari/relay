@@ -264,7 +264,7 @@ function RecordingWorkspace({ workflowId }: { workflowId: string }) {
     enabled: previewAvailable,
     selectedTarget,
     createLiveTarget: productService.liveTarget,
-    inspectAccessibility: talkBack.on,
+    inspectAccessibility: talkBack.on && !liveInputBusy && !action.isPending,
   });
   const liveToolsDisabled =
     liveStatus !== "streaming" ||

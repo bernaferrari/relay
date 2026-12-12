@@ -11,7 +11,7 @@ import {
 import { Button } from "@relay/ui-react/components/button";
 import { Field, FieldLabel } from "@relay/ui-react/components/field";
 import { Input } from "@relay/ui-react/components/input";
-import { Hourglass } from "lucide-react";
+import { ListChecks } from "lucide-react";
 import { projectError } from "@relay/product/errors";
 import type { RecordingCondition as Condition } from "../data/recording-product-service";
 
@@ -74,7 +74,7 @@ export function RecordingCondition({
   /** Text visible on the page right now. */
   suggestions?: readonly string[];
 }) {
-  const [kind, setKind] = useState<Condition["kind"]>("wait");
+  const [kind, setKind] = useState<Condition["kind"]>("check");
   const [text, setText] = useState("");
   const [seconds, setSeconds] = useState<number>(60);
   const [pause, setPause] = useState<number>(10);
@@ -102,7 +102,7 @@ export function RecordingCondition({
         if (pending) return;
         if (next && !error) {
           setText("");
-          setKind("wait");
+          setKind("check");
           setSeconds(60);
           setPause(10);
         }
@@ -115,14 +115,14 @@ export function RecordingCondition({
             variant="ghost"
             size="sm"
             disabled={disabled}
-            title="Wait for something or check it"
+            title="Check a result or wait for a change"
           >
-            <Hourglass aria-hidden="true" /> Wait or check
+            <ListChecks aria-hidden="true" /> Add check or wait
           </Button>
         }
       />
       <DialogContent showCloseButton={false}>
-        <DialogTitle>Wait or check</DialogTitle>
+        <DialogTitle>Add check or wait</DialogTitle>
         <DialogDescription>
           {kind === "check"
             ? "Relay checks that the text is visible now and every time the test runs."
@@ -141,9 +141,9 @@ export function RecordingCondition({
           >
             {(
               [
+                ["check", "Check it is on screen"],
                 ["wait", "Wait until it appears"],
                 ["gone", "Wait until it’s gone"],
-                ["check", "Check it is on screen"],
                 ["pause", "Just wait"],
               ] as const
             ).map(([value, label]) => (

@@ -53,12 +53,12 @@ async function render() {
 
 describe("saved recording evidence", () => {
   it("inspects the displayed frame while another moment loads, then closes when that frame changes", async () => {
-    let resolveBefore!: (value: ReturnType<typeof bytes>) => void;
+    let resolveAfter!: (value: ReturnType<typeof bytes>) => void;
     service.getRecordingFrame.mockImplementation((uri) =>
-      uri === "after.png"
+      uri === "before.png"
         ? Promise.resolve(bytes())
         : new Promise((resolve) => {
-            resolveBefore = resolve;
+            resolveAfter = resolve;
           }),
     );
     const host = await render();
@@ -68,7 +68,7 @@ describe("saved recording evidence", () => {
     await act(async () => displayed.dispatchEvent(new Event("load")));
     await act(async () =>
       [...host.querySelectorAll("button")]
-        .find((button) => button.textContent === "Before")!
+        .find((button) => button.textContent === "After")!
         .click(),
     );
     const inspect = host.querySelector<HTMLButtonElement>('[aria-label="Inspect screenshot"]');
@@ -77,58 +77,58 @@ describe("saved recording evidence", () => {
     await act(async () => inspect!.click());
     const dialog = document.querySelector('[role="dialog"]')!;
     expect(dialog.querySelector("img")?.src).toBe(previous);
-    expect(dialog.querySelector("img")?.alt).toBe("After: Open Settings");
+    expect(dialog.querySelector("img")?.alt).toBe("Before: Open Settings");
     await act(async () =>
       dialog.querySelector<HTMLButtonElement>('[aria-label="Zoom in"]')!.click(),
     );
     expect(dialog.querySelector("img")?.style.getPropertyValue("--zoom-width")).toBe("1080px");
     expect(dialog.querySelector("img")?.src).toBe(previous);
     expect(URL.revokeObjectURL).not.toHaveBeenCalledWith(previous);
-    await act(async () => resolveBefore(bytes()));
+    await act(async () => resolveAfter(bytes()));
     await settle();
-    expect(dialog.querySelector("img")?.alt).toBe("After: Open Settings");
+    expect(dialog.querySelector("img")?.alt).toBe("Before: Open Settings");
     await act(async () =>
       host.querySelector('img[aria-hidden="true"]')!.dispatchEvent(new Event("load")),
     );
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    expect(host.querySelector("img")?.alt).toBe("Before: Open Settings");
+    expect(host.querySelector("img")?.alt).toBe("After: Open Settings");
     expect(URL.revokeObjectURL).toHaveBeenCalledWith(previous);
   });
 
   it("keeps the displayed screenshot alive while another moment loads and never deselects it", async () => {
-    let resolveBefore!: (value: ReturnType<typeof bytes>) => void;
+    let resolveAfter!: (value: ReturnType<typeof bytes>) => void;
     service.getRecordingFrame.mockImplementation((uri) =>
-      uri === "after.png"
+      uri === "before.png"
         ? Promise.resolve(bytes())
         : new Promise((resolve) => {
-            resolveBefore = resolve;
+            resolveAfter = resolve;
           }),
     );
     const host = await render();
     const previous = host.querySelector("img")!.src;
-    const before = [...host.querySelectorAll("button")].find(
-      (button) => button.textContent === "Before",
+    const after = [...host.querySelectorAll("button")].find(
+      (button) => button.textContent === "After",
     )!;
-    await act(async () => before.click());
-    expect(before.getAttribute("aria-pressed")).toBe("true");
-    await act(async () => before.click());
-    expect(before.getAttribute("aria-pressed")).toBe("true");
+    await act(async () => after.click());
+    expect(after.getAttribute("aria-pressed")).toBe("true");
+    await act(async () => after.click());
+    expect(after.getAttribute("aria-pressed")).toBe("true");
     expect(host.querySelector("img")?.src).toBe(previous);
-    expect(host.querySelector("img")?.alt).toBe("After: Open Settings");
+    expect(host.querySelector("img")?.alt).toBe("Before: Open Settings");
     expect(host.querySelector('[aria-busy="true"]')).not.toBeNull();
-    expect(host.textContent).not.toContain("Loading Before");
+    expect(host.textContent).not.toContain("Loading After");
     expect(URL.revokeObjectURL).not.toHaveBeenCalledWith(previous);
     await act(async () => new Promise((resolve) => setTimeout(resolve, 275)));
-    expect(host.textContent).toContain("Loading Before… Showing After.");
-    await act(async () => resolveBefore(bytes()));
+    expect(host.textContent).toContain("Loading After… Showing Before.");
+    await act(async () => resolveAfter(bytes()));
     await settle();
     expect(host.querySelector<HTMLImageElement>("img:not([aria-hidden])")?.alt).toBe(
-      "After: Open Settings",
+      "Before: Open Settings",
     );
     await act(async () =>
       host.querySelector('img[aria-hidden="true"]')!.dispatchEvent(new Event("load")),
     );
-    expect(host.querySelector("img")?.alt).toBe("Before: Open Settings");
+    expect(host.querySelector("img")?.alt).toBe("After: Open Settings");
     expect(host.querySelector('[aria-busy="true"]')).toBeNull();
     expect(URL.revokeObjectURL).toHaveBeenCalledWith(previous);
   });

@@ -2,6 +2,8 @@ import { CheckCircle2 } from "lucide-react";
 
 /** Show the consequence beside the work, including the frozen execution target. */
 export function RecordingReviewStatus({
+  stepCount,
+  stepNumber,
   canApprove,
   runsBeforeSave,
   pendingAction,
@@ -11,6 +13,8 @@ export function RecordingReviewStatus({
   replayOutcome,
   verificationSource,
 }: {
+  stepCount: number;
+  stepNumber?: number;
   canApprove: boolean;
   runsBeforeSave: boolean;
   pendingAction?: "replay" | "edit" | "approve";
@@ -54,6 +58,11 @@ export function RecordingReviewStatus({
         <CheckCircle2 className="size-3.5" aria-hidden="true" />
       ) : null}
       <span>{label}</span>
+      {canApprove && !runsBeforeSave && !pendingAction && stepNumber && stepCount > 1 ? (
+        <span className="whitespace-nowrap text-muted-foreground">
+          {` · Step ${stepNumber} of ${stepCount}`}
+        </span>
+      ) : null}
       {runsBeforeSave && deviceDetail && deviceDetail !== deviceName ? (
         <span>· {deviceDetail}</span>
       ) : null}
