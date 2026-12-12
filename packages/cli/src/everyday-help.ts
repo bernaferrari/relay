@@ -79,10 +79,14 @@ Saves test files (and every .yaml under a folder). A file looks like:
     - check: The new key is listed
 
 Plain text is an Action, check: is a Check. The same name (or id:) updates the
-Test in place and keeps recorded steps whose words did not change.`,
+test in place. Steps with a recorded field require the original workspace
+and unchanged action or check text. A missing recording stops the update.`,
   show: `relay show "<test name>" [--app <name>]
 
-Prints a Test as its file, ready to save in your repo.`,
+Prints a linear test as YAML. A recorded field points to a local step.
+The file does not include the recording itself. Use a URL and plain steps
+for a test you can share across workspaces. Edit branches, loops, manual
+steps and modules in the app.`,
   fix: `relay fix <runId> [<step>]
 
 Writes a ready-to-paste prompt for a coding agent (Claude Code, Cursor,

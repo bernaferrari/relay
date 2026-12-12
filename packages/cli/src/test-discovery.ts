@@ -86,10 +86,12 @@ export function discoveryForTest(map: AppMap, test: AppMapScenarioTest): Discove
       status: "needs-evidence",
       reason: `Capture the starting screen “${origin.title}” before running.`,
     };
-  if (routes.some((route) => route.status === "reviewed"))
-    return { ...context, status: "recorded" };
-  if (routes.some((route) => route.status === "blocked")) return { ...context, status: "blocked" };
+  const reviewed = routes.some((route) => route.status === "reviewed");
+  if (!reviewed && routes.some((route) => route.status === "blocked"))
+    return { ...context, status: "blocked" };
+  // A website URL makes a browser eligible, but does not record any steps.
   if (runsFromWords(test)) return { ...context, status: "needs-recording", runsFromText: true };
+  if (reviewed) return { ...context, status: "recorded" };
   return {
     ...context,
     status: "needs-recording",

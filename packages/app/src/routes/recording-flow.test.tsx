@@ -3177,6 +3177,9 @@ describe("record, review, replay, and save", () => {
     const storage = platformWithStorage();
     await renderJourney("/tests/new", fake.service, storage.platform);
     await beginRecording();
+    // The setup preview also has a canvas. Wait for the recording route
+    // before tapping so we exercise its receipt handling.
+    await vi.waitFor(() => expect(button("Stop and review").disabled).toBe(false));
     await tapLiveTarget();
     expect(document.body.textContent).toContain("Recording paused: Relay lost confirmation");
     await tapLiveTarget();

@@ -172,6 +172,9 @@ function evidenceItems(
       const media = frameImageMedia(frame);
       return {
         id: text(frame.path) ?? `screenshot-${index}`,
+        ...(/^failed:primary:/u.test(text(frame.caption) ?? "")
+          ? { tone: "critical" as const }
+          : {}),
         title: publicFrameCaption(frame.caption) ?? `Screenshot ${index + 1}`,
         ...((text(frame.caption) ?? "").startsWith("before ·")
           ? { phase: "before" as const }
@@ -624,6 +627,10 @@ function publicEvidenceText(value: unknown): string | undefined {
 function publicFrameCaption(value: unknown): string | undefined {
   const caption = publicEvidenceText(value);
   if (!caption || isCaptureReviewLeftoverCaption(caption)) return undefined;
+  const failure = /^failed:primary:(.+)$/u.exec(caption);
+  if (failure) return humanStepTitle(failure[1]) ?? "Failed step";
+  const phase = /^(before|after) · (.+)$/u.exec(caption);
+  if (phase) return humanStepTitle(phase[2]!.replace(/^Reach /u, ""));
   return humanStepTitle(caption);
 }
 

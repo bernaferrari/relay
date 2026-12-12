@@ -72,6 +72,7 @@ describe("saved recording evidence", () => {
         .click(),
     );
     const inspect = host.querySelector<HTMLButtonElement>('[aria-label="Inspect screenshot"]');
+    expect(host.querySelector("header")?.textContent).toContain("Original recording");
     expect(inspect).not.toBeNull();
     await act(async () => inspect!.click());
     const dialog = document.querySelector('[role="dialog"]')!;

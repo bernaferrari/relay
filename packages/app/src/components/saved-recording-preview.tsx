@@ -87,33 +87,36 @@ export function SavedRecordingPreview({
     <section className="flex h-full min-h-0 flex-col gap-3 p-4" aria-label="Saved recording">
       {/* Before = where the step started, After = where it ended. A step that bundles
           several actions has screens in between; step through those, never decode numbers. */}
-      {frames.length > 1 ? (
-        <header className="flex shrink-0 items-center justify-end gap-2">
-          {frames.length > 2 ? (
-            <div className="flex items-center gap-0.5 text-xs text-muted-foreground tabular-nums">
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label="Previous screen"
-                disabled={selectedIndex === 0}
-                onClick={() => setSelected(Math.max(0, selectedIndex - 1))}
-              >
-                <ChevronLeft aria-hidden="true" />
-              </Button>
-              <span aria-live="polite">
-                {selectedIndex + 1} of {frames.length}
-              </span>
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label="Next screen"
-                disabled={selectedIndex === frames.length - 1}
-                onClick={() => setSelected(Math.min(frames.length - 1, selectedIndex + 1))}
-              >
-                <ChevronRight aria-hidden="true" />
-              </Button>
-            </div>
-          ) : null}
+      <header className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+        <span className="mr-auto text-sm font-medium text-muted-foreground">
+          Original recording
+        </span>
+        {frames.length > 2 ? (
+          <div className="flex items-center gap-0.5 text-xs text-muted-foreground tabular-nums">
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Previous screen"
+              disabled={selectedIndex === 0}
+              onClick={() => setSelected(Math.max(0, selectedIndex - 1))}
+            >
+              <ChevronLeft aria-hidden="true" />
+            </Button>
+            <span aria-live="polite">
+              {selectedIndex + 1} of {frames.length}
+            </span>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Next screen"
+              disabled={selectedIndex === frames.length - 1}
+              onClick={() => setSelected(Math.min(frames.length - 1, selectedIndex + 1))}
+            >
+              <ChevronRight aria-hidden="true" />
+            </Button>
+          </div>
+        ) : null}
+        {frames.length > 1 ? (
           <ScreenshotMomentSwitch
             label="Recording screenshots"
             value={String(selectedIndex)}
@@ -123,8 +126,8 @@ export function SavedRecordingPreview({
             ]}
             onChange={(value) => setSelected(Number(value))}
           />
-        </header>
-      ) : null}
+        ) : null}
+      </header>
       <div className="relative flex min-h-0 flex-1 items-center justify-center" aria-busy={loading}>
         {candidate && !failed && candidate.uri === frame.uri && candidate.url !== image?.url ? (
           <img

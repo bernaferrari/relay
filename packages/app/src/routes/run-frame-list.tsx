@@ -19,14 +19,20 @@ export function RunFrameList({
   setSelectedCapture(index: number): void;
   missing: boolean;
 }) {
-  const failed = report.timeline.find((step) => step.state === "failed");
-  const paths = failed ? framePathsForTraceStep(report.stepEvidence, failed.id, failed.index) : [];
-  const evidence = paths.length ? paths : (failed?.framePaths ?? []);
+  const failurePaths = report.timeline
+    .filter((step) => step.state === "failed")
+    .flatMap((step) => {
+      const paths = framePathsForTraceStep(report.stepEvidence, step.id, step.index);
+      return paths.length ? paths : (step.framePaths ?? []);
+    });
+  const primary = listedFrames.findIndex((item) => item.tone === "critical");
   const failureFrame =
-    [...evidence]
-      .reverse()
-      .map((id) => listedFrames.findIndex((frame) => frame.id === id))
-      .find((index) => index >= 0) ?? -1;
+    primary >= 0
+      ? primary
+      : (failurePaths
+          .reverse()
+          .map((id) => listedFrames.findIndex((frame) => frame.id === id))
+          .find((index) => index >= 0) ?? -1);
   return (
     <div className="p-2">
       <p className="px-3 py-2 text-xs text-muted-foreground">
@@ -58,7 +64,15 @@ export function RunFrameList({
               ) : null}
               <span className="grid min-w-0 gap-1">
                 <span className="text-sm font-medium">{item.title}</span>
-                <span className="text-xs text-foreground">Capture {index + 1}</span>
+                <span className="text-xs text-foreground">
+                  {index === failureFrame
+                    ? "At failure"
+                    : item.phase === "before"
+                      ? "Before step"
+                      : item.phase === "after"
+                        ? "After step"
+                        : `Capture ${index + 1}`}
+                </span>
               </span>
             </button>
           </li>

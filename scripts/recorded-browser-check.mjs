@@ -131,6 +131,11 @@ try {
     await text("Loading app").waitFor({ state: "hidden" });
     await page.screenshot({ path: process.env.RELAY_CHECK_SCREENSHOT });
   }
+  await click("Screenshots");
+  await click("Show failure screenshot");
+  await text("At failure").waitFor();
+  assert.doesNotMatch(await page.locator("body").innerText(), /failed:primary:/u);
+  console.log("Screenshots show the failure image without internal labels");
 } catch (error) {
   if (page)
     console.error(

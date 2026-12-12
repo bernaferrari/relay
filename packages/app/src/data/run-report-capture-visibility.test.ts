@@ -59,3 +59,20 @@ it("keeps leftover navigation images out of the destination review", () => {
     report.evidence.find((section) => section.id === "screenshot")?.items.map((item) => item.id),
   ).toEqual(["frames/002.png"]);
 });
+
+it("keeps the primary failure marker without leaking internal frame labels", () => {
+  const frames = [
+    { path: "frames/001.png", caption: "after · Reach Checkout", mime: "image/png" },
+    { path: "frames/002.png", caption: "failed:primary:Click “Pay now”", mime: "image/png" },
+  ];
+  const report = projectRunReport(
+    "run",
+    { frames },
+    { channels: { screenshot: { channel: "screenshot", status: "captured", entries: 2 } } },
+  );
+  const items = report.evidence.find((section) => section.id === "screenshot")?.items;
+  expect(items).toMatchObject([
+    { title: "Checkout", phase: "after" },
+    { title: "Click “Pay now”", tone: "critical" },
+  ]);
+});
