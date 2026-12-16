@@ -64,21 +64,25 @@ control a browser or device on the documentation site.
 `packages/desktop/resources/Relay.icon/Assets/relay-loop.png`. It supplies the header,
 favicon, and Apple touch icon; do not replace it with a hand-drawn approximation.
 
-The Run, Review, and Map screenshots under `public/images/` were captured from the
-production Relay UI on October 13, 2026, using an isolated, owned browser demo workspace.
-The demo website was styled for presentation; the Relay interface, outcomes, and review
-controls were not altered. The review image shows a pending visual change from an earlier
-demo run. These are static product screenshots, not a live browser, and contain no user
-accounts, API keys, or shared-report capability URLs.
-
-Keep the three screenshots at the same 1280 × 900 aspect ratio for stable view switching.
-They are lossless WebP exports, loaded eagerly for instant view switching. Use the full-size link
-to inspect details on smaller screens. Regenerate the social preview after updating them:
+Regenerate the social preview after changing the brand artwork.
 
 ```bash
 node packages/site/scripts/prepare-brand-assets.mjs
 node packages/site/scripts/prepare-social-image.mjs
 ```
 
-The README and first-test guides use separate `rail-*.webp` captures. Follow the
-[capture guide](../../assets/readme/README.md) to refresh them from the local example.
+## Refresh the Relay screenshots
+
+The [README](../../README.md) and the published guides share [the same captures](./public/images). Use the [first-test walkthrough](../../docs/FIRST_TEST.md) with a clean workspace and the local train example. Keep personal apps, test data, and browser profiles out of public screenshots.
+
+Capture the rendered app at 2× device scale. Use a 1010 × 625 viewport for the recorder and a 1130 × 726 viewport with the sidebar closed for reports. Leave the pointer outside the content. Save lossless WebP at the original pixel dimensions.
+
+| Filename                | Moment                                                              |
+| ----------------------- | ------------------------------------------------------------------- |
+| `rail-record.webp`      | After adding the confirmation check, before stopping                |
+| `rail-review.webp`      | First step selected, Before visible, test named Reserve train seats |
+| `rail-passed.webp`      | Passing report, Overview tab                                        |
+| `rail-screenshots.webp` | Passing report, Screenshots tab                                     |
+| `rail-failed.webp`      | Sold-out run, Screenshots tab, first step selected                  |
+
+Capture `rail-review`, `rail-failed`, and `rail-screenshots` again in dark mode with the suffix `-dark.webp`. Preview the README in both themes and open the images at full resolution. Run `pnpm check:docs` and the [site checks](#edit-content) after updating the guides.

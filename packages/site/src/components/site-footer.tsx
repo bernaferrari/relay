@@ -39,8 +39,10 @@ export function SiteFooter() {
   ];
   return (
     <footer className="border-t">
-      <div className={`${container} grid gap-10 py-14 sm:grid-cols-[1.4fr_repeat(3,1fr)]`}>
-        <div>
+      <div
+        className={`${container} grid grid-cols-2 gap-x-5 gap-y-9 py-12 sm:grid-cols-3 lg:grid-cols-[1.4fr_repeat(3,1fr)]`}
+      >
+        <div className="col-span-2 sm:col-span-3 lg:col-span-1">
           <Link href="/" aria-label="Relay home" className="inline-flex rounded-md">
             <RelayBrand />
           </Link>
@@ -56,7 +58,7 @@ export function SiteFooter() {
                 <li key={label}>
                   <a
                     href={href}
-                    className="inline-flex min-h-9 items-center text-foreground/80 hover:text-foreground"
+                    className="inline-flex min-h-11 items-center md:min-h-9 text-foreground/80 hover:text-foreground"
                   >
                     {label}
                   </a>

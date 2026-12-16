@@ -34,8 +34,6 @@
   --ribbon-violet: oklch(0.6 0.23 298);
   --ribbon-pink: oklch(0.67 0.22 355);
   --ribbon-orange: oklch(0.75 0.17 52);
-  --signal-pass: oklch(0.6 0.15 155);
-  --signal-fail: oklch(0.6 0.22 27);
   --ink: oklch(0.17 0.02 275);
   --ink-foreground: oklch(0.97 0.004 85);
 }
@@ -67,8 +65,6 @@
   --ribbon-violet: oklch(0.7 0.19 298);
   --ribbon-pink: oklch(0.74 0.18 355);
   --ribbon-orange: oklch(0.8 0.15 55);
-  --signal-pass: oklch(0.74 0.15 155);
-  --signal-fail: oklch(0.7 0.19 27);
   --ink: oklch(0.12 0.016 275);
   --ink-foreground: oklch(0.97 0.004 85);
 }
@@ -128,13 +124,16 @@ summary:focus-visible {
   --color-ribbon-violet: var(--ribbon-violet);
   --color-ribbon-pink: var(--ribbon-pink);
   --color-ribbon-orange: var(--ribbon-orange);
-  --color-pass: var(--signal-pass);
-  --color-fail: var(--signal-fail);
   --color-ink: var(--ink);
   --color-ink-foreground: var(--ink-foreground);
-  --color-showcase: oklch(0.16 0.01 270);
 
   /* Marketing type scale: size / line-height / tracking travel together. */
+  --text-landing: clamp(2.25rem, 11.5vw, 3.6rem);
+  --text-landing--line-height: 1.035;
+  --text-landing--letter-spacing: -0.027em;
+  --text-landing-wide: clamp(3.2rem, 6.05vw, 5.4rem);
+  --text-landing-wide--line-height: var(--text-landing--line-height);
+  --text-landing-wide--letter-spacing: var(--text-landing--letter-spacing);
   --text-hero: clamp(2.7rem, 10vw, 4rem);
   --text-hero--line-height: 0.98;
   --text-hero--letter-spacing: -0.034em;
@@ -161,15 +160,9 @@ summary:focus-visible {
   --text-quiet--line-height: 1.6;
   --text-step: 0.8rem;
   --text-step--line-height: 1.25rem;
-  --text-data: 0.72rem;
-  --text-data--line-height: 1.6;
   --text-eyebrow: 0.7rem;
   --text-eyebrow--line-height: 1rem;
   --text-eyebrow--letter-spacing: 0.14em;
-  --text-tiny: 0.65rem;
-  --text-tiny--line-height: 1rem;
-  --text-nano: 0.58rem;
-  --text-nano--line-height: 0.85rem;
   --tracking-display: -0.03em;
 
   --text-error-title: 2.6rem;
@@ -179,37 +172,15 @@ summary:focus-visible {
   --text-error-title-wide--line-height: 1.02;
   --text-error-title-wide--letter-spacing: -0.03em;
 
-  /* The simulated store keeps its own identity in either Relay theme. */
-  --color-store-background: #f5f3ef;
-  --color-store-foreground: #1c1917;
-  --color-store-chrome: #f6f6f4;
-  --color-store-brand: #c2410c;
-  --color-store-field: #faf9f7;
-  --color-store-code: #0f1220;
-  --color-store-removed: #ff5d5d;
-  --color-store-removed-text: #ff9b9b;
-  --color-store-added: #3ddc84;
-  --color-store-added-text: #8ff0b7;
-  --spacing-demo-pay-offset: 5.6rem;
+  --color-terminal-success: oklch(0.85 0.15 165);
+  --spacing-route: max(100vw, 78.75rem);
   --container-page: 1200px;
   --radius-banner: 2rem;
-  --blur-loop: 70px;
-  --blur-ambient: 120px;
-  --ease-snap: cubic-bezier(0.2, 0.8, 0.2, 1);
-
-  --shadow-reel:
-    0 1px 0 color-mix(in oklch, var(--foreground) 4%, transparent),
-    0 24px 60px -28px color-mix(in oklch, var(--ribbon-violet) 35%, transparent);
   --shadow-showcase: 0 30px 70px -35px color-mix(in oklch, var(--ribbon-blue) 45%, transparent);
   --shadow-terminal: 0 30px 70px -35px color-mix(in oklch, var(--ribbon-pink) 45%, transparent);
-  --shadow-console: 0 30px 80px -30px rgb(0 0 0 / 0.6);
-  --shadow-float: 0 8px 30px -12px rgb(0 0 0 / 0.25);
-  --shadow-gloss: inset 0 -2px 4px rgb(0 0 0 / 0.2), inset 0 2px 3px rgb(255 255 255 / 0.5);
   --drop-shadow-brand: 0 2px 6px color-mix(in oklch, var(--ribbon-violet) 28%, transparent);
 
   --animate-loop-drift: loop-drift 9s ease-in-out infinite;
-  --animate-reveal: reveal-step 360ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
-  --animate-reel-fill: reel-fill 4200ms linear both;
 }
 
 /* The loop, flattened: blue (people) twisting into orange (agents). */
@@ -224,40 +195,6 @@ summary:focus-visible {
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-}
-@utility ribbon-line {
-  background: linear-gradient(
-    90deg,
-    var(--ribbon-blue),
-    var(--ribbon-violet),
-    var(--ribbon-pink),
-    var(--ribbon-orange)
-  );
-}
-/* Artwork proportions stay independent of the surrounding text layout. */
-@utility loop-halo-inset {
-  inset: 14%;
-}
-@utility loop-tag-baseline {
-  bottom: 16%;
-}
-@utility ribbon-glow {
-  background: conic-gradient(
-    from 200deg,
-    var(--ribbon-blue),
-    var(--ribbon-violet),
-    var(--ribbon-pink),
-    var(--ribbon-orange),
-    var(--ribbon-blue)
-  );
-}
-@utility ember-glow {
-  background: radial-gradient(
-    closest-side,
-    var(--ribbon-orange),
-    var(--ribbon-pink) 45%,
-    transparent
-  );
 }
 @utility paper-grid {
   background-image:
@@ -276,10 +213,6 @@ summary:focus-visible {
 @utility fade-hero {
   mask-image: radial-gradient(ellipse 70% 60% at 70% 35%, black, transparent);
 }
-@utility fade-left {
-  mask-image: linear-gradient(to left, black, transparent 70%);
-}
-
 @keyframes loop-drift {
   0%,
   100% {
@@ -289,21 +222,6 @@ summary:focus-visible {
     transform: translateY(-10px) rotate(4deg);
   }
 }
-@keyframes reveal-step {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-}
-@keyframes reel-fill {
-  from {
-    transform: scaleX(0);
-  }
-  to {
-    transform: scaleX(1);
-  }
-}
-
 /* Docs share the site's display face for titles, so both feel like one product. */
 #nd-docs-layout article > header h1,
 #nd-docs-layout .prose :is(h2, h3) {
@@ -314,4 +232,23 @@ summary:focus-visible {
 #nd-docs-layout article > header h1 {
   font-size: 2.1em;
   letter-spacing: -0.032em;
+}
+
+.route-wash {
+  background:
+    radial-gradient(
+      ellipse 47% 40% at 14% 57%,
+      color-mix(in oklch, var(--ribbon-blue) 14%, transparent),
+      transparent
+    ),
+    radial-gradient(
+      ellipse 51% 36% at 88% 54%,
+      color-mix(in oklch, var(--ribbon-orange) 17%, transparent),
+      transparent
+    ),
+    radial-gradient(
+      ellipse 50% 46% at 51% 58%,
+      color-mix(in oklch, var(--ribbon-violet) 14%, transparent),
+      transparent
+    );
 }

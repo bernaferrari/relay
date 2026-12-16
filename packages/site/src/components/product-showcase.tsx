@@ -1,99 +1,85 @@
 "use client";
 
-import { useState } from "react";
 import Image from "next/image";
-import { GitBranch, Images, Play } from "lucide-react";
+import { CircleCheck, CircleX, Expand, MousePointerClick } from "lucide-react";
+import { useState } from "react";
 
 const views = [
   {
-    id: "run",
-    label: "Run",
-    icon: Play,
-    src: "/images/relay-run.webp",
-    alt: "A passing Relay run of a checkout test: saved steps and the screen each one reached",
-    title: "Follow every action.",
-    caption: "Each step, its timing, and the screen it reached, in order.",
+    image: "review",
+    label: "Recording",
+    icon: MousePointerClick,
+    color: "text-primary",
+    caption: "The test clicks “Reserve seats” and checks for “Booking confirmed.”",
+    alt: "Two recorded steps and the click location on the Zurich to Milan ticket",
   },
   {
-    id: "review",
-    label: "Review",
-    icon: Images,
-    src: "/images/relay-review.webp",
-    alt: "Relay's screenshot review with a captured checkout screen",
-    title: "Decide on every screen.",
-    caption: "Accept what looks right, flag what doesn't, and keep the decision.",
+    image: "failed",
+    label: "Failed run",
+    icon: CircleX,
+    color: "text-destructive",
+    caption: "The click worked, but the train sold out. The confirmation never appeared.",
+    alt: "Failed run with a sold-out ticket and a missing confirmation screenshot",
   },
   {
-    id: "map",
-    label: "Map",
-    icon: GitBranch,
-    src: "/images/relay-map.webp",
-    alt: "Relay's app map connecting a product page to checkout",
-    title: "See how screens connect.",
-    caption: "The screens your tests reached, and the paths between them.",
+    image: "screenshots",
+    label: "Passed run",
+    icon: CircleCheck,
+    color: "text-success-foreground",
+    caption: "Seats are available again. The same test passes with two screenshots to review.",
+    alt: "Passing run showing Booking confirmed on the ticket and both screenshots",
   },
-] as const;
+];
 
-/** Screens captured from the production UI against a sample store. */
 export function ProductShowcase() {
-  const [activeId, setActiveId] = useState<(typeof views)[number]["id"]>("run");
+  const [active, setActive] = useState(0);
+  const current = views[active]!;
   return (
-    <figure
-      id="workspace"
-      className="m-0 grid scroll-mt-24 gap-6 lg:grid-cols-[17rem_minmax(0,1fr)] lg:gap-10"
-    >
+    <figure id="workspace" className="relative mx-auto max-w-235">
       <div
         role="group"
-        aria-label="Workspace preview"
-        className="flex gap-1 rounded-xl border bg-muted/60 p-1 lg:flex-col lg:gap-2 lg:border-0 lg:bg-transparent lg:p-0"
+        aria-label="Explore a sample test"
+        className="mb-4 flex justify-center gap-1 sm:gap-3"
       >
-        {views.map(({ id, label, icon: Icon, title, caption }) => {
-          const active = activeId === id;
+        {views.map(({ label, icon: Icon, color }, index) => (
+          <button
+            key={label}
+            type="button"
+            aria-pressed={active === index}
+            onClick={() => setActive(index)}
+            className="flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-transparent px-2 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring aria-pressed:border-border aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm sm:gap-2 sm:px-4 sm:text-sm"
+          >
+            <Icon aria-hidden className={`hidden size-4 min-[360px]:block ${color}`} />
+            {label}
+          </button>
+        ))}
+      </div>
+      <div className="relative rounded-2xl border border-white/60 bg-white/50 p-1.5 shadow-showcase ring-1 ring-black/5 sm:rounded-3xl sm:p-2.5 dark:border-white/10 dark:bg-white/10">
+        {["", "-dark"].map((suffix) => {
+          const src = `/images/rail-${current.image}${suffix}.webp`;
           return (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={active}
-              onClick={() => setActiveId(id)}
-              className={`group flex-1 rounded-lg border px-3 py-2.5 text-left lg:rounded-xl lg:p-4 transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring lg:flex-none ${active ? "border-border bg-card shadow-sm" : "border-transparent hover:bg-muted"}`}
+            <a
+              key={suffix}
+              className={`group relative aspect-[113/73] cursor-zoom-in overflow-hidden rounded-xl bg-sidebar ring-1 dark:bg-ink ring-black/10 sm:rounded-2xl ${suffix ? "hidden dark:block" : "block dark:hidden"}`}
+              href={src}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={`Open full-size screenshot in a new tab. ${current.alt}`}
             >
-              <span
-                className={`flex items-center justify-center gap-2 text-sm font-medium lg:justify-start lg:text-xs ${active ? "text-foreground lg:text-muted-foreground" : "text-muted-foreground"}`}
-              >
-                <Icon className={`size-3.5 ${active ? "text-primary" : ""}`} />
-                {label}
+              <Image src={src} alt={current.alt} fill loading="lazy" className="object-contain" />
+              <span className="absolute bottom-2 left-2 rounded-lg border bg-card/95 p-2 shadow-sm transition-colors group-hover:text-primary sm:bottom-4 sm:left-4">
+                <Expand aria-hidden className="size-4" />
               </span>
-              <span className="mt-2 hidden text-sm font-semibold tracking-tight lg:block">
-                {title}
-              </span>
-              <span className="mt-1 hidden text-step leading-relaxed text-muted-foreground lg:block">
-                {caption}
-              </span>
-            </button>
+            </a>
           );
         })}
       </div>
-      <div>
-        <div className="overflow-hidden rounded-2xl border bg-showcase p-1.5 shadow-showcase">
-          {views.map((view, index) => (
-            <Image
-              key={view.id}
-              src={view.src}
-              alt={view.alt}
-              width={1280}
-              height={900}
-              sizes="(min-width: 1024px) 860px, 100vw"
-              priority={index === 0}
-              loading={index === 0 ? undefined : "eager"}
-              className={view.id === activeId ? "block h-auto w-full rounded-xl" : "hidden"}
-            />
-          ))}
-        </div>
-        <figcaption className="mt-3 flex justify-between gap-4 text-xs text-muted-foreground">
-          <span className="lg:hidden">{views.find((v) => v.id === activeId)!.caption}</span>
-          <span className="hidden lg:inline">Actual Relay UI, testing a sample store.</span>
-        </figcaption>
-      </div>
+      <figcaption
+        className="mt-5 flex min-h-12 items-start text-balance justify-center gap-2 px-2 text-center text-sm leading-relaxed text-muted-foreground sm:min-h-6"
+        aria-live="polite"
+      >
+        {current.caption}
+      </figcaption>
     </figure>
   );
 }

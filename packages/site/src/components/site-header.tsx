@@ -7,16 +7,12 @@ import { ThemeToggle } from "./site-controls";
 import { repositoryUrl } from "@/lib/site";
 
 const navLink =
-  "h-9 items-center rounded-md px-3 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
+  "h-11 items-center rounded-md px-2 sm:px-3 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
 
-/**
- * Full-bleed like the docs header: the lockup lands on the same pixel as the
- * docs sidebar/mobile header, so moving between the site and docs never jumps.
- */
 export function SiteHeader() {
   return (
     <header className="sticky top-0 z-40 border-b border-border/70 bg-background/80 backdrop-blur-md supports-[backdrop-filter]:bg-background/70">
-      <div className="flex h-14 items-center justify-between gap-3 ps-4 pe-2.5 md:h-17.25 md:ps-3.75 md:pe-4">
+      <div className="mx-auto flex h-16 max-w-page items-center justify-between gap-2 px-4 sm:h-18 sm:px-8">
         <Link href="/" aria-label="Relay home" className="flex rounded-md">
           <RelayBrand />
         </Link>
@@ -32,7 +28,7 @@ export function SiteHeader() {
           </Link>
           <a
             href={repositoryUrl}
-            className={`${navLink} inline-flex gap-2`}
+            className={`${navLink} hidden gap-2 min-[400px]:inline-flex`}
             aria-label="Relay on GitHub"
           >
             <GitHubMark />
@@ -43,10 +39,10 @@ export function SiteHeader() {
             href="/docs/getting-started/first-test"
             className={buttonVariants({
               className:
-                "ml-1 hidden h-9 rounded-full bg-ink px-4 text-ink-foreground hover:bg-ink/85 sm:inline-flex dark:bg-ink-foreground dark:text-ink dark:hover:bg-ink-foreground/90",
+                "ml-1 hidden min-[350px]:inline-flex h-10 rounded-full bg-ink px-3 sm:px-4 text-ink-foreground hover:bg-ink/85 dark:bg-ink-foreground dark:text-ink dark:hover:bg-ink-foreground/90",
             })}
           >
-            Get started <ArrowRight className="size-3.5" />
+            Get started <ArrowRight className="hidden size-3.5 sm:block" />
           </Link>
         </nav>
       </div>
