@@ -24,19 +24,19 @@ During execution, the Result view shows:
 The live preview is read-only during a run. Use **Stop** to cancel rather than manipulating the device out from under the runner.
 
 <DocScreenshot
-  src="/images/relay-run.webp"
+  src="/images/rail-passed.webp"
   alt="A completed Relay Run with saved steps, a passed check, and its screenshot"
-  caption="A Run keeps the steps and their evidence together. This checkout passed its recorded checks; human appearance review is a separate decision."
+  caption="The booking passed both steps. Two screenshots still need review."
 />
 
 ## Read the result
 
-| Result        | What to do                                                                                       |
-| ------------- | ------------------------------------------------------------------------------------------------ |
-| **Passed**    | Inspect the checks and retained evidence. Required human review may still be pending.            |
-| **Failed**    | Compare what the step expected with what it saw. Inspect that step's screenshot and diagnostics. |
-| **Blocked**   | Fix the reported prerequisite: target, sign-in, starting screen, saved control, or connection.   |
-| **Cancelled** | The execution stopped. Do not treat incomplete checks as passes.                                 |
+| Result            | What to do                                                                                       |
+| ----------------- | ------------------------------------------------------------------------------------------------ |
+| **Passed**        | Inspect the checks and retained evidence. Required human review may still be pending.            |
+| **Failed**        | Compare what the step expected with what it saw. Inspect that step's screenshot and diagnostics. |
+| **Could not run** | Fix the reported prerequisite: target, sign-in, starting screen, saved control, or connection.   |
+| **Cancelled**     | The execution stopped. Do not treat incomplete checks as passes.                                 |
 
 Open a step to inspect the evidence attributed to it. **Open report** shows the fuller result; **Screenshots** opens the captured images.
 
@@ -44,7 +44,7 @@ For plain-English steps, the machine-readable verdict also records whether the s
 
 ## Repeat without ambiguity
 
-Run the same saved Test again on the same configuration. Each execution gets its own Run and evidence. Choose **History** beside **Run** to see recent attempts. Choose **View all runs** to search the full history for this test. Select **Failed** to narrow the list. **Clear search** keeps the test and status filters in place.
+Run the same saved Test again on the same configuration. Each execution gets its own Run and evidence. Choose **Run history** beside **Run** to see recent attempts. Choose **View all runs** to search the full history for this test. Select **Failed** to narrow the list. **Clear search** keeps the test and status filters in place.
 
 A missing planned capture means Relay did not reach or save that specific screenshot. The report can still show a separate image from the moment of failure.
 

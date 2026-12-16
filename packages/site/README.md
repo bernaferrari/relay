@@ -80,8 +80,5 @@ node packages/site/scripts/prepare-brand-assets.mjs
 node packages/site/scripts/prepare-social-image.mjs
 ```
 
-The README banner variants referenced from the repository root are generated the same way:
-
-```bash
-node packages/site/scripts/prepare-readme-banner.mjs
-```
+The README and first-test guides use separate `rail-*.webp` captures. Follow the
+[capture guide](../../assets/readme/README.md) to refresh them from the local example.

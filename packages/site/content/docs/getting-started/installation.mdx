@@ -13,12 +13,22 @@ cd relay
 pnpm run agent-device:install
 pnpm run agent-device:build
 pnpm install --frozen-lockfile
+pnpm run doctor --web
 pnpm dev:web
 ```
 
 Open the local URL printed by the web launcher. Leave that terminal running. Next time, run only `pnpm dev:web` from the Relay folder.
 
-For the desktop app, use `pnpm dev:desktop` instead of `pnpm dev:web`. Both interfaces start or reuse the same local service. If setup fails, run `pnpm doctor -- --web` and address the prerequisites for your target.
+For the desktop app, use `pnpm dev:desktop` instead of `pnpm dev:web`. Both interfaces start or reuse the same local service.
+
+## Troubleshoot startup
+
+| Symptom                                                          | What to check                                                                                                         |
+| ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| No supported browser                                             | Set `RELAY_BROWSER_EXECUTABLE` to the absolute path of the browser executable, then rerun `pnpm run doctor --web`.    |
+| Warnings about Android or Xcode                                  | For a website test you can continue if the browser check passed.                                                      |
+| The CLI cannot connect                                           | Keep the launcher running. From a second terminal in the Relay folder, run `pnpm server:doctor` to check the service. |
+| A site opens in your normal browser but asks you to sign in here | Relay uses its own browser session. [Save a sign-in](/docs/workflows/accounts) for the test.                          |
 
 ## Use the CLI or an agent
 
@@ -43,16 +53,9 @@ Open **Devices** and check that the preview shows the app and account you intend
 
 ## Add a model key when you need one
 
-Recorded steps replay without a model. Describing tests and model-assisted actions do.
+You can record actions and check visible text without a key. Add a key to draft tests from a description or ask a model to interpret a screen.
 
-Open **Settings → Advanced** and add a model key, or set one in your shell before starting Relay — Anthropic, OpenAI, Google, and OpenRouter keys all work:
-
-```bash
-export ANTHROPIC_API_KEY="your-key"  # or OPENAI_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY
-pnpm dev:web
-```
-
-The placeholder is not a real key. Prefer the Settings form to avoid putting a real key in shell history. Keep the key out of version control. Model requests go to the configured provider; deterministic recorded input and visible-text checks do not need a model, but description-based steps and model-assisted checks do.
+Use **Settings → Advanced** to save a key. For a shell or CI environment, supply `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, or `OPENROUTER_API_KEY` through your secret manager before starting Relay. Keep keys out of source control. [Review what the provider receives](/docs/reference/evidence) before using sensitive data.
 
 If Relay was already running, setting an environment variable in a new shell does not update that process. Save the key in Settings, or restart the service with the new environment after active recordings and Runs finish.
 
@@ -64,7 +67,3 @@ If Relay was already running, setting an environment variable in a new shell doe
 | Test your own app manually                | [Record a flow](/docs/workflows/recording)          |
 | Test a signed-in website                  | [Saved accounts](/docs/workflows/accounts)          |
 | Connect a coding agent                    | [MCP setup](/docs/agents/mcp)                       |
-
-## Confirm the setup
-
-[Record your first test](/docs/getting-started/first-test): a short journey in your own app. A successful replay on your intended target is the useful setup check.

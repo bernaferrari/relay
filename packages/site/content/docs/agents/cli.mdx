@@ -52,8 +52,8 @@ Add `--json` for machine output. A verdict includes each step's **expected** and
 
 ```bash
 pnpm relay runs "My app"
-pnpm relay inspect <run-id>
-pnpm relay export <run-id> --out ./evidence
+pnpm relay inspect "YOUR_RUN_ID"
+pnpm relay export "YOUR_RUN_ID" --out ./evidence
 ```
 
 Replace the Run ID with the one returned by execution. Read its verdict before deciding what to repair. For hand-edited files, see [YAML Tests](/docs/agents/test-files).
@@ -68,7 +68,9 @@ A `relay.json` in your project can set defaults:
 
 These are selections, not credentials. Keep secrets out of Test files, data sets, and command history.
 
-## Read exit codes honestly
+## Interpret the exit code
+
+For the [train reservation example](/docs/getting-started/first-test), the CLI can print **PASSED** followed by a pnpm error reporting exit code **10**. The checks succeeded. Open the run’s **Screenshots** tab to review the captures. In automation, handle code 10 separately so the review request reaches a person.
 
 | Code | Meaning                                              |
 | ---- | ---------------------------------------------------- |

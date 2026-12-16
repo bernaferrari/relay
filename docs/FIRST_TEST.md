@@ -1,33 +1,63 @@
 # Your first Relay test
 
-Record one short journey in your own website, run it again, and review what Relay saw.
+Use the [local train booking example](../examples/rail) to check a reservation in Chrome, Chromium, or Edge. The example resets on each page load. It needs no account, payment details, or model key.
 
-This is the contributor path from source. Relay's runtime and MCP packages are local release candidates; there is no published npm package or qualified standalone desktop installer to download yet. If you already have the matching tarballs, use the [runtime candidate instructions](../packages/runtime/README.md).
+## Start the two processes
 
-## Start Relay
-
-Install Node.js 24+, pnpm, the Vite+ CLI (`vp`), and Chrome, Chromium, or Edge. Recorded steps need no account, model key, Android tools, or iOS tools.
+Follow the [quick start](../README.md#quick-start) through `pnpm dev:web`. Leave Relay running. In a second terminal, from the same repository, start the sample website.
 
 ```bash
-git clone https://github.com/bernaferrari/relay.git
-cd relay
-vp install
-pnpm doctor -- --web
-pnpm ensure:serve
-pnpm dev:web       # or pnpm dev:desktop
+node examples/rail/server.mjs
 ```
 
-The doctor reports missing prerequisites. For a custom browser installation, set `RELAY_BROWSER_EXECUTABLE` to its absolute executable path before starting Relay.
+Open `http://127.0.0.1:4173` in a browser to confirm you see a Zurich to Milan ticket. If the page is unavailable, check the sample terminal for a port conflict. The example uses port 4173 on the machine running Relay.
 
-## Record one flow
+## Record the reservation
 
-Choose **New test**, pick **Website**, and enter your site's address (`localhost:3000` works). Relay opens a fresh browser. Click through the journey the way you normally would; each action becomes a step. Add a **check** where something must be true and a **screenshot** where you want to look at the screen later. Then choose **Stop and review**, and **Save**.
+1. In Relay, choose **Tests → New test → Website → Record actions**.
+2. Enter `http://127.0.0.1:4173` and select **Start recording**.
+3. Click **Reserve seats** in Relay's live preview. Wait for **Booking confirmed**.
+4. Choose **Add check or wait → Check it is on screen**. Enter `Booking confirmed` in **Text on screen** and choose **Add step**.
+5. Choose **Stop and review**. Select the click and switch between **Before** and **After** to inspect what changed. **Recording verified** means Relay saw the result during recording.
+6. Name the test **Reserve train seats** and choose **Save test**.
 
-## Run it again
+Choose **Run** to check that the saved steps work again. Choose **Open report** to inspect the result.
 
-Open the test and press **Run**. Relay repeats every step in a fresh browser and shows each one with its timing and the screen it reached. When a check fails, it shows what it **expected** and what it **saw**, next to the screenshot.
+## Make the same test fail
 
-A passing check is not an appearance approval. Open the run's **Screenshots** to mark each screen **Looks correct** or **Report issue**.
+In the sample terminal, press Ctrl+C and restart the server with the seats unavailable.
+
+```bash
+node examples/rail/server.mjs --sold-out
+```
+
+From the report, choose **Test details → Run** to repeat **Reserve train seats**. Open **Screenshots** in the report and choose the first step. The ticket says **Train sold out**. The second step waited for **Booking confirmed** and failed. Its planned screenshot is marked **Missing** because the check never passed.
+
+[![The failed run shows a sold-out ticket and the missing confirmation capture.](../packages/site/public/images/rail-failed.webp)](../packages/site/public/images/rail-failed.webp)
+
+- **Failed** means the app did something different from what the test expected.
+- **Could not run** means Relay could not complete the test. Check that the sample is running at the original address and that Relay can open the browser.
+
+Restart the sample without `--sold-out`. Rerun the original test and compare the attempts in **Run history**. Each attempt keeps its own evidence.
+
+## Run it from a terminal
+
+With both processes running, open another terminal in the Relay folder.
+
+```bash
+pnpm relay run "Reserve train seats" --device browser
+pnpm relay runs
+```
+
+If you see **PASSED** followed by exit code **10**, the checks passed with screenshots awaiting [review](../packages/site/content/docs/workflows/review.mdx). The CLI prints the run ID so you can inspect that attempt.
+
+When you finish, stop the sample with Ctrl+C. To replay this test later, restart the sample at the same address.
+
+## Adapt it to your own site
+
+Use a test account and an action you can safely repeat. Pick a check that distinguishes this attempt from earlier ones. For example, check for “Your order has been placed” on the confirmation screen. A receipt number that changes on every run would make a fixed text check fail.
+
+[Save the test as YAML](../packages/site/content/docs/agents/test-files.mdx) for Git. Exported references to recorded interactions need the original workspace. Plain instructions can travel with the file and may require a configured model.
 
 ## Stub browser network responses
 
@@ -59,11 +89,3 @@ steps:
 Stub values are frozen with the test and compiled execution plan. Changing one changes the run identity, so saved replay/cache state cannot be reused silently. They are installed before the browser's first navigation. Runs record which rules were active, how many times each fired, and the matched request URLs in browser network evidence. Native Android and iOS tests reject network stubs instead of ignoring them. Because one browser session has one network fixture set, combined/multi-test runs reject stubbed tests; run those tests individually.
 
 The format deliberately has no custom response headers, record mode, or passthrough mode. Secrets and `{{variables}}` are not interpolated in stub URLs or bodies; use static fixture data only.
-
-## Repeat it anywhere
-
-```bash
-pnpm relay run "Checkout" --device browser
-```
-
-The CLI, the app, and MCP agents drive the same saved test, so an agent can rerun it, read the verdict, fix the cause, and run it again.

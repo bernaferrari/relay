@@ -1,13 +1,13 @@
 ---
 title: Your first test
-description: Write or record one flow in your own website, run it again, and review what Relay saw.
+description: Record a train reservation, replay it, and see how Relay reports a sold-out train.
 ---
 
-Your first Test is one short journey in your own website: something you check by hand today, like adding an item to a cart and reaching checkout. Write it as YAML or record it once, and Relay can repeat it whenever you want. Recording is the fastest way to make the replay exact without a model key.
+You’ll make one test pass, fail, and pass again without editing the test. The sample website runs on your computer. It takes no payment and needs no account or model key.
 
-## 1. Get Relay running
+## Start Relay and the sample
 
-Install **Git**, **Node.js 24+**, **pnpm 12** and a browser such as Chrome, Chromium or Edge. Run these commands once to build the device runtime and open the web app.
+If Relay is already running, skip to the second terminal. For a new checkout, install Git, Node.js 24+, pnpm 12, and Chrome, Chromium, or Edge.
 
 ```bash
 git clone https://github.com/bernaferrari/relay.git
@@ -15,41 +15,70 @@ cd relay
 pnpm run agent-device:install
 pnpm run agent-device:build
 pnpm install --frozen-lockfile
+pnpm run doctor --web
 pnpm dev:web
 ```
 
-Open the local URL printed by the web launcher. Leave that terminal running. Next time, run only `pnpm dev:web` from the Relay folder. See [installation](/docs/getting-started/installation) for desktop setup or [browser setup](/docs/devices/browser) for a custom browser location.
+Open the URL the launcher prints and keep that terminal running. For an existing checkout, run only `pnpm dev:web` in the Relay folder. See [installation](/docs/getting-started/installation) for troubleshooting and desktop setup.
 
-## 2. Record one flow
-
-Choose **New test → Website → Record actions**. Enter your site's address, such as `localhost:3000`, and choose **Start recording**.
-
-Click through the journey the way you normally would. Each action becomes a step. Choose **Add check or wait → Check it is on screen** and select the text you expect, such as “Order total.” Choose **Add step**, then **Stop and review**. Name the test **Checkout** and select **Save test**.
-
-**Save test** keeps the exact steps and their evidence in the local workspace. You can [export the instructions to YAML](/docs/agents/test-files) for Git. Replaying recorded step references requires the original workspace.
-
-**Recording verified** confirms what happened during recording. Run the saved test to verify that Relay can repeat it.
-
-No account, model key, Android tools, or iOS tools are needed for recorded steps.
-
-## 3. Run it again
-
-Open the test and press **Run**. Relay repeats every step in the selected browser and shows each one with its timing and the screen it reached. Relay also checks the screen reached after each recorded action. A changed result can stop the run at the click, before a separate check runs. If a check fails, it says what it **expected** and what it **saw**, next to the screenshot.
-
-<DocScreenshot
-  src="/images/relay-run.webp"
-  alt="A passing Relay run of a checkout test: each step with its timing, and the checkout screen it reached"
-  caption="A run in Relay: the saved steps on the left, the screen each one reached on the right."
-/>
-
-A passing check is not the same as someone approving how the screen looks. That is a [screenshot review](/docs/workflows/review) decision.
-
-## 4. Run the same test from the CLI
-
-In another terminal, open the Relay folder and run your saved test by name.
+In a second terminal, from the Relay folder, start the sample.
 
 ```bash
-pnpm relay run "Checkout" --device browser
+node examples/rail/server.mjs
 ```
 
-Next, [record more journeys](/docs/workflows/recording) or learn how [runs work](/docs/workflows/running). If you write plain-English steps instead of recording exact interactions, [saved paths](/docs/workflows/saved-paths) explain how successful resolutions are replayed and refreshed. Aim for a single repeatable outcome before adding more coverage.
+You should see `http://127.0.0.1:4173` and “seats available.” Leave this terminal running too. If that port is in use, free it before recording so the saved test can return to the same address.
+
+## Record a reservation
+
+1. In Relay, choose **Tests → New test → Website → Record actions**.
+2. Enter `http://127.0.0.1:4173` and select **Start recording**.
+3. Click **Reserve seats** inside the preview. Wait for **Booking confirmed** to appear.
+4. Choose **Add check or wait → Check it is on screen**. Enter `Booking confirmed` in **Text on screen** and choose **Add step**.
+
+<DocScreenshot
+  src="/images/rail-record.webp"
+  alt="Relay recording a click on Reserve seats and a check for Booking confirmed"
+  caption="The click describes the action. The second step checks that the reservation succeeded."
+/>
+
+## Save and replay
+
+Choose **Stop and review**. Select the first step and compare **Before** with **After**. **Recording verified** tells you Relay saw the confirmation during recording.
+
+Name the test **Reserve train seats** and choose **Save test**. Select **Run** to replay the saved steps in the browser, then **Open report** to inspect the result. Look for **Passed**.
+
+## See a real failure
+
+In the sample terminal, press Ctrl+C. Leave Relay running. Restart the sample with the train sold out.
+
+```bash
+node examples/rail/server.mjs --sold-out
+```
+
+From the report, choose **Test details → Run**. The button still works, but the site now displays **Train sold out**. Open **Screenshots** in the report. Select the first step to see the sold-out ticket. The check for **Booking confirmed** timed out, so Relay marks the second planned screenshot **Missing**.
+
+<DocScreenshot
+  src="/images/rail-failed.webp"
+  alt="Relay's failed run report beside the train ticket showing Train sold out"
+  caption="Compare the expected confirmation with what the browser displayed. If the report says Could not run, check that the sample server is listening at the original address."
+/>
+
+Stop the sample again and restart it without `--sold-out`. Run the saved test once more. Open **Run history** to compare attempts.
+
+## Repeat from the CLI
+
+With both servers running, open a third terminal in the Relay folder.
+
+```bash
+pnpm relay run "Reserve train seats" --device browser
+pnpm relay runs
+```
+
+If you see **PASSED** followed by exit code **10**, the check succeeded and screenshots are waiting for [review](/docs/workflows/review). The CLI and the app use the same workspace. Stop the sample with Ctrl+C when you finish. Start it again at the same address whenever you want to replay this test.
+
+## Try your own website
+
+[Record a short journey](/docs/workflows/recording) that you can safely repeat. Choose text unique to the result. For example, check for “Your order has been placed” on the confirmation screen. Avoid text from earlier orders and numbers that change on every run.
+
+**Save test** keeps a recording in the workspace. To track changes in Git, [export a YAML file](/docs/agents/test-files). References to recorded steps require the original workspace. For a portable test, use a website URL and plain instructions with a [configured model](/docs/getting-started/installation).
