@@ -425,7 +425,9 @@ the intended service or workspace. Run relay-mcp doctor --profile qa with the
 same connection options. The device profile adds live device control and
 recording; full adds every raw operation.
 
-Describe first. Call relay_health, then relay_list_apps and relay_list_tests
+Start with relay_status (targetKind: browser for websites). It reports the profile,
+ready targets, model configuration and a suggested next call. On older connectors
+call relay_health, then relay_list_apps and relay_list_tests
 to see existing Apps and Tests so you do not write a duplicate. To cover
 something new, call relay_create_test with a sentence and the url or app; it
 saves the Test and returns the exact relay_run_test call. relay_run_test waits

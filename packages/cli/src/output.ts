@@ -12,8 +12,12 @@ import { unknownText } from "./unknown-text.js";
 function formatVerdictResult(value: unknown): string | undefined {
   const verdict = record(value)?.verdict;
   const candidate = record(verdict);
+  const pending = record(record(value)?.review)?.pending;
   return candidate && typeof candidate.status === "string" && Array.isArray(candidate.steps)
-    ? formatVerdict(candidate as unknown as Verdict)
+    ? formatVerdict({
+        ...(candidate as unknown as Verdict),
+        ...(typeof pending === "number" ? { review: { pending } } : {}),
+      })
     : undefined;
 }
 

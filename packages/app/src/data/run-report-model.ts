@@ -32,11 +32,19 @@ export type ReportEvidenceItem = {
   };
 };
 
+export type ReportVideoTap = {
+  atMs: number;
+  x: number;
+  y: number;
+  viewport: { width: number; height: number };
+};
+
 export type ReportVideoMedia = {
   kind: "video";
   src?: string;
   mime: "video/mp4" | "video/webm";
   load?: (signal?: AbortSignal) => Promise<Blob>;
+  taps?: readonly ReportVideoTap[];
   clock: {
     startedAt?: number;
     finishedAt?: number;

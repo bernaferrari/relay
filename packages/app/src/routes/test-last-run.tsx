@@ -55,7 +55,13 @@ export function TestLastRunLine({
           }}
           title={`Last run${run.targetName ? ` on ${run.targetName}` : ""} · open the report`}
         >
+          <span className="text-xs">Last run</span>
           <StatusPill state={runStateOf(run)} />
+          {run.captureSummary?.pending ? (
+            <span className="text-xs text-warning-foreground">
+              {run.captureSummary.pending} to review
+            </span>
+          ) : null}
           <span className="min-w-0 truncate">
             {relativeTime(run.finishedAt ?? run.startedAt ?? run.queuedAt)}
             <span className="sr-only"> — Open report</span>

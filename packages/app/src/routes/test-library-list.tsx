@@ -7,6 +7,7 @@ import { Play } from "lucide-react";
 import { ReadinessMark } from "../components/product-patterns";
 import { StatusPill, runStateOf } from "../components/run-status";
 import { libraryRowSurface } from "../components/library-row-styles";
+import { RunHistoryDots } from "../components/run-history-dots";
 import { TestThumb } from "../components/test-thumb";
 import type { ProductSuite } from "../data/suite-profile-product-service";
 import { isTestDraft, testLibraryName, runTime, relativeTime } from "./test-library-presentation";
@@ -87,6 +88,19 @@ function TestRow({
                 <span>
                   {test.stepCount} {test.stepCount === 1 ? "step" : "steps"}
                 </span>
+                {recent?.targetName ? (
+                  <span className="max-w-48 truncate" title={recent.targetName}>
+                    · {recent.targetName}
+                  </span>
+                ) : null}
+                {test.recentResults ? (
+                  <RunHistoryDots states={test.recentResults.map(runStateOf)} />
+                ) : null}
+                {recent?.captureSummary?.pending ? (
+                  <span className="text-warning-foreground">
+                    · {recent.captureSummary.pending} to review
+                  </span>
+                ) : null}
               </span>
             </span>
           </span>

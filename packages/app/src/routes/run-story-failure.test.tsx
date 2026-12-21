@@ -126,9 +126,9 @@ it.each([
   ["harness-failure", "locator", "Edit step"],
   ["harness-failure", "environment", "Check run setup"],
   ["harness-failure", "target-state", "Check run setup"],
-  ["harness-failure", "action", "See where it failed"],
-  ["harness-failure", "harness-defect", "See where it failed"],
-  ["harness-failure", "unknown-category", "See where it failed"],
+  ["harness-failure", "action", "Inspect recording"],
+  ["harness-failure", "harness-defect", "Inspect recording"],
+  ["harness-failure", "unknown-category", "Inspect recording"],
   ["uncertain", "locator", "See where it failed"],
   ["uncertain", "judge-uncertainty", "See where it failed"],
 ] as const)("offers %s / %s the recorded next action: %s", (outcome, failureCategory, primary) => {
@@ -149,7 +149,7 @@ it.each([
     expect(container.querySelector("a")?.getAttribute("href")).toBe(
       "/tests/test-settings?setup=run",
     );
-  if (primary === "See where it failed") {
+  if (primary === "See where it failed" || primary === "Inspect recording") {
     act(() => container.querySelector("button")!.click());
     expect(inspect).toHaveBeenCalledOnce();
   }
@@ -161,7 +161,7 @@ it("keeps evidence inspection available when the saved test cannot be edited", (
     undefined,
     { outcome: "harness-failure", failureCategory: "locator" },
   );
-  expect(container.querySelector("button")?.textContent?.trim()).toBe("See where it failed");
+  expect(container.querySelector("button")?.textContent?.trim()).toBe("Inspect recording");
   expect(container.querySelector("a")).toBeNull();
 });
 

@@ -116,7 +116,7 @@ export default function HomePage() {
                 <span className="hidden sm:inline">Run your first test</span> <ArrowRight />
               </Link>
               <Link
-                href="/docs/agents/mcp"
+                href="/docs/agents/start"
                 className={buttonVariants({ variant: "outline", className: quietButton })}
               >
                 Connect an agent

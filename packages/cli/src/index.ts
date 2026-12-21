@@ -46,6 +46,7 @@ import {
 import { emitScreenshot, emitSnapshotFile } from "./screenshot.js";
 import { persistScrollSurvey, scrollSurveyPersistDigest } from "./survey-persist.js";
 import { runDbCommand } from "./db-commands.js";
+import { runDiscovery } from "./discovery.js";
 import { runGuideCommand } from "./guide-command.js";
 import { runReportCommand } from "./report-commands.js";
 import { runImportCommand } from "./import-commands.js";
@@ -430,9 +431,16 @@ export async function runCli(
     }
   };
   try {
+    if (["manifest", "examples", "search"].includes(firstPositional(argv) ?? "")) {
+      operationId = "local.discovery";
+      return runDiscovery(argv, streams);
+    }
     if (firstPositional(argv) === "guide") {
       operationId = "local.guide";
-      return runGuideCommand(argv, streams);
+      return runGuideCommand(
+        argv.map((a) => (a === "--agent" ? "agents" : a)),
+        streams,
+      );
     }
     // Old spellings fail before any flag parsing so `relay proof report --run x`
     // points at its new path instead of rejecting a flag the new path accepts.

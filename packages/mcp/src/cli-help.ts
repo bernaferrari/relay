@@ -23,7 +23,8 @@ Connection options:
 First agent task:
   Configure --profile qa and your explicit server or workspace.
   Run relay-mcp doctor --profile qa with the same connection options.
-  In your MCP host, call relay_health, then relay_list_apps and relay_list_tests.
+  In your MCP host, call relay_status for targets and next steps, or relay_health for liveness.
+  Use relay_list_apps and relay_list_tests to find a saved Test.
   Call relay_get_guide for how-to guides and relay_list_devices to pick a target.
   Use --profile device to drive a device and record; full adds advanced raw operations.
 

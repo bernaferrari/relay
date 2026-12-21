@@ -133,6 +133,9 @@ test("local and authenticated canonical Run lists expose retained Plan lineage w
     assert.equal(headerless.status, 200);
     const headerlessPage = (await headerless.json()) as { runs: unknown[] };
     assert.equal(headerlessPage.runs.length, 1);
+    // Local catalog entries can predate the current default project id.
+    const localVerdict = await local.invoke("run.verdict.get", { runId: "other-project" });
+    assert.equal(localVerdict.verdict.runId, "other-project");
     const localDetail = (await local.invoke("run.get", { runId: "owned" })).run as RunSummary;
     assert.deepEqual(localDetail.sourceTest, { appMapId: "grok-ios", testId: "fast" });
     assert.deepEqual(localDetail.matrixCase, retained.matrixCase);
@@ -156,6 +159,9 @@ test("local and authenticated canonical Run lists expose retained Plan lineage w
       url: `http://127.0.0.1:${server.port}`,
       auth: { type: "bearer", token },
     });
+    for (const runId of ["other-owner", "other-project"]) {
+      await assert.rejects(authenticated.invoke("run.verdict.get", { runId }), { status: 404 });
+    }
     const first = await authenticated.invoke("run.list", { appMapId: "grok-ios", limit: 1 });
     assert.equal(first.totalCount, 2);
     assert.equal(first.runs[0]!.id, "owned");

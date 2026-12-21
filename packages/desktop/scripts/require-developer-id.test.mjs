@@ -10,8 +10,8 @@ const desktop = resolve(scripts, "..");
 
 test("mac dist and package refuse to run electron-builder without Developer ID Application", () => {
   const packageJson = JSON.parse(readFileSync(resolve(desktop, "package.json"), "utf8"));
-  assert.match(packageJson.scripts.dist, /sign-mac-dist\.mjs/u);
-  assert.match(packageJson.scripts.package, /sign-mac-dist\.mjs/u);
+  assert.match(packageJson.scripts.dist, /^node scripts\/sign-mac-dist\.mjs/u);
+  assert.match(packageJson.scripts.package, /^node scripts\/sign-mac-dist\.mjs/u);
   assert.doesNotMatch(packageJson.scripts.dist, /electron-builder --mac dmg/u);
   assert.doesNotMatch(packageJson.scripts.package, /electron-builder --mac dir/u);
 });

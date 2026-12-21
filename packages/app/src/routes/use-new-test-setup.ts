@@ -19,12 +19,13 @@ export function initialSetupMode(input: {
 export function useNewTestSetup(
   input: Parameters<typeof initialSetupMode>[0] & {
     requestedSite?: string;
+    deviceOnly?: boolean;
     spaces?: readonly ProductBrowserSpace[];
   },
 ) {
   const [choice, setSetupMode] = useState<"website" | "detailed">();
   const [address, setBrowserUrl] = useState<string | undefined>(input.requestedSite);
-  const setupMode = choice ?? initialSetupMode(input);
+  const setupMode = choice ?? (input.deviceOnly ? "detailed" : initialSetupMode(input));
   const savedAddress =
     input.app?.platform === "web"
       ? [...(input.spaces ?? [])]

@@ -1,3 +1,4 @@
+import { conditionTextSuggestions } from "./recording-condition-suggestions";
 import { decodeBinaryFrame } from "./live-browser-frame";
 import type { TalkBackCaptureResult } from "./talkback-overlay";
 import { createLiveBrowserTools } from "./live-browser-tools";
@@ -393,10 +394,21 @@ export function createLiveTargetSession(input: {
               overlay.sequence === frame.sequence &&
               overlay.visualFingerprint === frame.visualFingerprint
             ) {
+              const review = reviewAndroidTalkBack(overlay.candidates);
               accessibility = {
                 inspectable: true,
                 bounds: { width: frame.width, height: frame.height },
-                review: reviewAndroidTalkBack(overlay.candidates),
+                review,
+                ...(overlay.visibleText?.length
+                  ? {
+                      conditionSuggestions: [
+                        ...new Set([
+                          ...overlay.visibleText,
+                          ...conditionTextSuggestions(review.items),
+                        ]),
+                      ],
+                    }
+                  : {}),
               };
             }
           } catch {

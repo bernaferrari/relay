@@ -1,3 +1,4 @@
+import type { EvidenceChannel } from "@relay/protocol";
 import type { AndroidEmulatorNetworkCaptureRuntime } from "../android/android-emulator-network-capture.js";
 import type { Device } from "../device/device.js";
 import type { TestJob } from "../session/session.js";
@@ -22,3 +23,15 @@ export type RunEvidenceOptions = {
   /** Injectable managed-emulator packet backend for deterministic hosts and tests. */
   androidPacketRuntime?: AndroidEmulatorNetworkCaptureRuntime;
 };
+
+export const evidenceChannels: EvidenceChannel[] = [
+  "input",
+  "screenshot",
+  "video",
+  "ui-tree",
+  "logs",
+  "network",
+  "performance",
+  "crash",
+  "audio",
+];

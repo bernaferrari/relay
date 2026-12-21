@@ -116,6 +116,28 @@ function friendlyPaths(): FriendlyPath[] {
   ];
 }
 
+export function commandCatalog() {
+  return [
+    ...everydayHelpTopics().map((name) => ({
+      usage: renderEverydayHelp(name)
+        .split("\n")[1]!
+        .trim()
+        .replace(/^relay /u, ""),
+      summary: renderEverydayHelp(name).split("\n\n")[1]!.replaceAll("\n", " "),
+    })),
+    ...friendlyPaths().map(({ descriptor, label }) => ({
+      usage: formatCommandUsage(descriptor),
+      summary: descriptor.summary ?? label,
+      arguments: descriptor.argumentHelp,
+      inputs: descriptor.inputHelp,
+      examples: descriptor.examples,
+    })),
+    ...Object.values(extraUsages)
+      .flat()
+      .map(([usage, summary]) => ({ usage, summary })),
+  ];
+}
+
 const familyNotes: Readonly<Record<string, string>> = {
   run: `relay run <test> runs one saved Test (see 'relay help'). The verbs above act on runs
 and execution jobs; a Test named like a verb runs with 'relay test run <app> <test>'.`,
@@ -166,7 +188,7 @@ function renderRootHelp(): string {
   return `Relay — check that what your app must do still works, on websites, Android, and iOS
 
 Everyday:
-  relay init [--url <url>]                         Write .relay config and a starter smoke test
+  relay init [--agent <host>] [--verify] [--url <url>]                         Write .relay config and a starter smoke test
   relay new "<what should work>" --url <website>   Write and save a Test from a sentence
   relay apply <test.yaml | folder>                 Save test files (name, url, steps)
   relay import maestro <flow.yaml>                 Convert Maestro tests into Relay files
@@ -178,6 +200,9 @@ Everyday:
   relay tests [<app>]                              An app's Tests and whether each is ready
   relay runs [<app>]                               Recent runs
   relay devices                                    Connected phones, simulators, and browsers
+  relay manifest --json                            List commands and guides
+  relay search <words>                             Find commands, guides and examples
+  relay examples [name]                            Show sample workflows
   relay guide [topic]                              Step-by-step guides (no server needed)
 
 Also:

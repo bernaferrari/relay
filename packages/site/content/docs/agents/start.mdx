@@ -1,0 +1,52 @@
+---
+title: Connect your coding agent
+description: Set up Codex, Claude Code or Cursor in your project, run a test and inspect what happened.
+---
+
+## Connect your agent
+
+[Install and start Relay](/docs/getting-started/installation). Leave it running. In a second terminal, open your app's project folder. Replace the path with your Relay checkout and the URL with your development server.
+
+```bash
+export RELAY_CLI=/absolute/path/to/relay/scripts/relay.mjs
+node "$RELAY_CLI" init --agent codex --url http://localhost:3000
+```
+
+Use one host per command. The installer builds a missing connector from source, checks the service and adds project settings. Review machine-specific paths before committing files. Restart your agent and trust the project if prompted.
+
+| Host        | Flag             | Project settings     | Skill folder           |
+| ----------- | ---------------- | -------------------- | ---------------------- |
+| Codex       | `--agent codex`  | `.codex/config.toml` | `.agents/skills/relay` |
+| Claude Code | `--agent claude` | `.mcp.json`          | `.claude/skills/relay` |
+| Cursor      | `--agent cursor` | `.cursor/mcp.json`   | `.cursor/skills/relay` |
+
+Already connected? [Download the skill](/relay-skill.txt) and save it as `SKILL.md` in the folder above. For remote services, host credentials or a different profile, see [manual setup](/docs/agents/mcp).
+
+Omit the URL for automatic detection. Web projects get a starter test in `.relay/tests/smoke.yaml`. Mobile projects get recording instructions and the device profile. Existing skills and tests are kept. A conflicting Relay host entry requires manual setup.
+
+## Give your agent a task
+
+```text
+Use relay_status to check this workspace. Find the saved checkout test
+and run it on the intended browser. If it fails, inspect the evidence
+and explain the first mismatch. Return the run ID, outcome and screenshot.
+Leave visual review pending.
+```
+
+READY means the connector can talk to Relay. Check targets and model configuration separately. To run the starter test with a configured model, first review the URL and test file. Screen content can be sent to your provider.
+
+```bash
+node "$RELAY_CLI" init --agent codex --url http://localhost:3000 --verify --confirm --json
+```
+
+## Try a working example
+
+Without a model key, [record the sample booking](https://github.com/bernaferrari/relay#try-the-train-booking) once. Ask the agent to run **Reserve train seats**. Start the sample again with `--sold-out` and repeat. Look for **Booking confirmed** versus **Train sold out** in the failure report.
+
+```bash
+node "$RELAY_CLI" examples checkout
+node "$RELAY_CLI" search "test login"
+node "$RELAY_CLI" guide --agent
+```
+
+If no target is available, open Devices in Relay. For a failed run, [generate a repair prompt](/docs/agents/fix). For a passed run with exit code 10, review the pending screenshots.

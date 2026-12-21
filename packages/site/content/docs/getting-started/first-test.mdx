@@ -7,21 +7,19 @@ You’ll make one test pass, fail, and pass again without editing the test. The 
 
 ## Start Relay and the sample
 
-If Relay is already running, skip to the second terminal. For a new checkout, install Git, Node.js 24+, pnpm 12, and Chrome, Chromium, or Edge.
+If Relay is already running, skip to the second terminal. For a new checkout, install Git, Node.js 24+, and pnpm 12.
 
 ```bash
 git clone https://github.com/bernaferrari/relay.git
 cd relay
-pnpm run agent-device:install
-pnpm run agent-device:build
-pnpm install --frozen-lockfile
-pnpm run doctor --web
-pnpm dev:web
+pnpm quick-start
 ```
 
-Open the URL the launcher prints and keep that terminal running. For an existing checkout, run only `pnpm dev:web` in the Relay folder. See [installation](/docs/getting-started/installation) for troubleshooting and desktop setup.
+Open the URL the launcher prints and keep that terminal running. For an existing checkout, run `pnpm quick-start --launch-only` in the Relay folder. See [installation](/docs/getting-started/installation) for troubleshooting and desktop setup.
 
-In a second terminal, from the Relay folder, start the sample.
+For a quick pass, select **Try sample** in an empty library or **Try the train booking sample** under **New test**. The built-in train runs inside Relay.
+
+To change the train’s availability during this walkthrough, use the standalone sample instead. In a second terminal, from the Relay folder, run
 
 ```bash
 node examples/rail/server.mjs
@@ -34,7 +32,7 @@ You should see `http://127.0.0.1:4173` and “seats available.” Leave this ter
 1. In Relay, choose **Tests → New test → Website → Record actions**.
 2. Enter `http://127.0.0.1:4173` and select **Start recording**.
 3. Click **Reserve seats** inside the preview. Wait for **Booking confirmed** to appear.
-4. Choose **Add check or wait → Check it is on screen**. Enter `Booking confirmed` in **Text on screen** and choose **Add step**.
+4. Accept the suggested **Add check** for “Booking confirmed”. If the suggestion doesn’t appear, choose **Add check or wait → Check it is on screen**. Enter `Booking confirmed` in **Text on screen** and choose **Add step**.
 
 <DocScreenshot
   src="/images/rail-record.webp"

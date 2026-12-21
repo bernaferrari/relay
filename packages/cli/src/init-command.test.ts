@@ -47,7 +47,7 @@ test("relay init detects Vite, prefers the running localhost server, and writes 
     assert.match(text, /Initialized Relay for a Vite project/u);
     assert.match(text, /export ANTHROPIC_API_KEY=/u);
     assert.match(text, /relay ci \.relay\/tests/u);
-    assert.match(text, /claude mcp add relay -- npx -y @relay\/mcp/u);
+    assert.match(text, /relay init --agent codex/u);
     assert.doesNotMatch(text, /Start the app/u, "a running server is not started again");
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -183,5 +183,58 @@ test("the everyday init verb writes files without creating a client or starting 
     assert.equal(existsSync(join(dir, ".relay/tests/smoke.yaml")), true);
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("agent setup keeps other servers, preserves local skills and refuses conflicting settings", async () => {
+  const { setupAgent, relaySkill } = await import("./agent-setup.js");
+  const { parseCli } = await import("./config.js");
+  const dir = await fixture({
+    ".mcp.json": JSON.stringify({ mcpServers: { existing: { command: "other" } } }),
+  });
+  try {
+    const connection = parseCli(["help", "--server", "http://127.0.0.1:1"], {}).config.connection;
+    const first = await setupAgent(dir, "claude", connection, "none", false);
+    assert.equal(first.connectorReady, false);
+    const before = await readFile(join(dir, first.file), "utf8");
+    assert.equal(JSON.parse(before).mcpServers.existing.command, "other");
+    assert.ok(JSON.parse(before).mcpServers.relay.args.includes("qa"));
+    assert.equal(await readFile(join(dir, first.skill), "utf8"), relaySkill);
+    assert.equal(
+      await readFile(new URL("../../site/public/relay-skill.txt", import.meta.url), "utf8"),
+      relaySkill,
+    );
+    await writeFile(join(dir, first.skill), "custom");
+    await setupAgent(dir, "claude", connection, "none", false);
+    assert.equal(await readFile(join(dir, first.skill), "utf8"), "custom");
+    await assert.rejects(setupAgent(dir, "claude", connection, "none", true), /Existing Relay/u);
+    assert.equal(await readFile(join(dir, first.file), "utf8"), before);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("discovery works offline with follow-up commands and JSON envelopes", async () => {
+  for (const [args, pattern] of [
+    [["manifest"], /relay guide agents/u],
+    [["search", "test login"], /relay examples login/u],
+    [["examples", "checkout"], /Reserve train seats/u],
+    [["guide", "--agent"], /relay_check_change/u],
+  ] as const) {
+    const stdout = new PassThrough();
+    let out = "";
+    stdout.on("data", (b) => (out += String(b)));
+    assert.equal(
+      await runCli([...args, "--json"], {
+        env: {},
+        streams: { stdout, stderr: new PassThrough() },
+        registerSignalHandlers: false,
+        createClient: () => {
+          throw Error("offline");
+        },
+      }),
+      0,
+    );
+    assert.match(JSON.stringify(JSON.parse(out).result), pattern);
   }
 });

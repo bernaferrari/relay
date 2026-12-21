@@ -1,0 +1,16 @@
+---
+name: relay
+description: Use Relay to run saved app tests, verify UI changes and diagnose failures with screenshots.
+---
+
+Read relay_get_guide for the task (agents, run, debug or record). Call relay_status.
+For a website pass targetKind browser. Verify the intended project and target.
+Find an existing test with relay_list_tests before creating one. If no app exists,
+use relay_get_guide start. Plain-English steps require a configured model.
+Use relay_run_test with testId, appMapId and targetId. For a code change use
+relay_check_change scoped to affected testIds or areas. If running, read
+relay_get_verdict using the runId. Never repeat uncertain input.
+On failure use relay_inspect_failure, inspect evidence and fix the app before
+rerunning the same test. Do not weaken checks or approve screenshots.
+Report the run ID, outcome, expected and observed behavior, evidence and blockers.
+If MCP is unavailable, use relay guide agents and relay run --json.

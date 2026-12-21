@@ -42,21 +42,9 @@ import {
   resequenceChronologically,
   videoFiles,
 } from "./run-evidence-support.js";
-import { type RunEvidenceOptions } from "./run-evidence-contract.js";
+import { evidenceChannels, type RunEvidenceOptions } from "./run-evidence-contract.js";
 export { runEvidenceFinalizationDevice, type RunEvidenceOptions } from "./run-evidence-contract.js";
 export { withTimeout, withTimeoutAndDrain } from "./run-evidence-timeout.js";
-
-const CHANNELS: EvidenceChannel[] = [
-  "input",
-  "screenshot",
-  "video",
-  "ui-tree",
-  "logs",
-  "network",
-  "performance",
-  "crash",
-  "audio",
-];
 
 // Android screenrecord finalizes the container on-device before pulling and
 // validating it. That work legitimately outlives the SDK's ten-second signal
@@ -157,7 +145,7 @@ function createManifest(job: TestJob, startedAt: number): EvidenceManifest {
     startedAt,
     collectionPolicy: structuredClone(job.evidencePolicy),
     channels: Object.fromEntries(
-      CHANNELS.map((channel) => [channel, emptyChannel(channel)]),
+      evidenceChannels.map((channel) => [channel, emptyChannel(channel)]),
     ) as Record<EvidenceChannel, EvidenceChannelRecord>,
     events: [],
   };
@@ -287,15 +275,20 @@ const COLLECTOR_STARTED_FLAG: Record<InstrumentedChannel, CollectorStartedFlag> 
 };
 
 /** Shared tail of every successful collector start: mark the channel
- * captured at the run's start instant and latch its handle flag. */
+ * captured and latch its handle flag. */
 function markCollectorStarted(
   handle: RunEvidenceHandle,
   name: InstrumentedChannel,
-  extras: { countEntry?: boolean; message?: string; clearMessage?: boolean } = {},
+  extras: {
+    countEntry?: boolean;
+    message?: string;
+    clearMessage?: boolean;
+    startedAt?: number;
+  } = {},
 ): void {
   const record = channel(handle, name);
   record.status = "captured";
-  record.startedAt = handle.startedAt;
+  record.startedAt = extras.startedAt ?? handle.startedAt;
   if (extras.countEntry === true) record.entries += 1;
   if (extras.message !== undefined || extras.clearMessage === true) record.message = extras.message;
   handle[COLLECTOR_STARTED_FLAG[name]] = true;
@@ -549,6 +542,7 @@ export async function startRunEvidence(
       async () => {
         const runDir = await ensureRunDir(job);
         const path = join(runDir, "video", "run.mp4");
+        const requestedAt = now();
         const result = await withTimeout(
           recordDeviceVideo(device, {
             ...base(),
@@ -581,10 +575,16 @@ export async function startRunEvidence(
           record.message = warning;
           log(`warn: ${warning}`);
         } else {
-          markCollectorStarted(handle, "video");
+          const videoStartedAt =
+            typeof result?.startedAt === "number" &&
+            result.startedAt >= requestedAt &&
+            result.startedAt <= now()
+              ? result.startedAt
+              : requestedAt;
+          markCollectorStarted(handle, "video", { startedAt: videoStartedAt });
           addArtifact(job, {
             kind: "video-start",
-            capturedAt: startedAt,
+            capturedAt: videoStartedAt,
             data: { path: "video/run.mp4", result: redactValue(result) },
           });
           event(handle, "video", "capture.started", { path: "video/run.mp4" });
@@ -606,6 +606,7 @@ async function stopVideoEvidence(
 ): Promise<void> {
   if (!handle.recordingStarted) return;
   await guardedCollector(handle, "video", log, async () => {
+    const stoppedAt = now();
     const result = await withTimeout(
       recordDeviceVideo(device, { ...base(), action: "stop" }),
       VIDEO_RECORDER_STOP_TIMEOUT_MS,
@@ -624,9 +625,9 @@ async function stopVideoEvidence(
       kind: "video",
       capturedAt: now(),
       data: {
-        startedAt: handle.startedAt,
-        stoppedAt: now(),
-        durationMs: Math.max(0, now() - handle.startedAt),
+        startedAt: record.startedAt ?? handle.startedAt,
+        stoppedAt,
+        durationMs: Math.max(0, stoppedAt - (record.startedAt ?? handle.startedAt)),
         files,
         result: redactValue(result),
       },

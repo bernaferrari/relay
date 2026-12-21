@@ -74,12 +74,24 @@ export function RunStoryFailure({
                 {report.category ? `${report.category} problem` : "Relay or the device stopped"} —
                 not a verdict on your app.
               </p>
+              <p className="text-sm">
+                {report.category === "Browser connection" ||
+                /ERR_CONNECTION_REFUSED|ECONNREFUSED|nothing answered/iu.test(rawCause ?? "")
+                  ? "Start the website, check its address in your browser, then run again."
+                  : nextAction === "edit"
+                    ? "Check the selected element and the screen before this step."
+                    : "Check the device connection and run setup, then try again."}
+              </p>
             </>
           ) : (
             <>
               {/* Name the action that failed; the step it belongs to is context. */}
               <p className="font-semibold">
-                {screenCheck ? "Screen check failed" : `${action?.label ?? step.title} failed`}
+                {action?.kind === "check" && action.expected
+                  ? "Text check failed"
+                  : screenCheck
+                    ? "Screen check failed"
+                    : `${action?.label ?? step.title} failed`}
               </p>
               {screenCheck ? (
                 <p className="text-xs text-muted-foreground">
@@ -123,7 +135,7 @@ export function RunStoryFailure({
       <div className="flex flex-wrap gap-2 pl-6">
         {inspect ? (
           <Button size="sm" variant="outline" onClick={onInspectEvidence}>
-            <Eye aria-hidden="true" /> See where it failed
+            <Eye aria-hidden="true" /> {couldNotRun ? "Inspect recording" : "See where it failed"}
           </Button>
         ) : nextAction === "setup" && testId ? (
           <Button

@@ -550,6 +550,20 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
 
       {!recording.isPending && snapshot && review ? (
         <>
+          {actions.length &&
+          !actions.some((item) =>
+            /^(?:Check “.+” is on screen|Wait until “.+” is gone .+)$/u.test(
+              item.label ?? item.intent,
+            ),
+          ) ? (
+            <p
+              role="note"
+              className="border-b bg-warning/10 px-5 py-2 text-sm text-warning-foreground"
+            >
+              No explicit text check detected. To verify the result, add a check in the test editor
+              after saving.
+            </p>
+          ) : null}
           <RecordingReviewLayout
             outline={
               <RecordingActionsPanel

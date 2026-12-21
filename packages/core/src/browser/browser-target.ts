@@ -775,13 +775,14 @@ export async function getBrowserDevice(
             const previous = await activePage(session);
             const returnUrl = previous.url();
             await previous.close();
+            const startedAt = Date.now();
             session.page = await session.context.newPage();
             attachBrowserEvidence(session, session.page);
             if (returnUrl && returnUrl !== "about:blank") {
               await session.page.goto(returnUrl, { waitUntil: "domcontentloaded" });
             }
             session.recordingVideo = session.page.video();
-            return { started: Boolean(session.recordingVideo) };
+            return { started: Boolean(session.recordingVideo), startedAt };
           }
           const page = await activePage(session);
           const returnUrl = page.url();

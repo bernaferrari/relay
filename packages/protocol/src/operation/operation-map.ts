@@ -386,6 +386,7 @@ export type ActionSummary = {
 };
 
 export type HealthSummary = {
+  modelConfigured?: boolean;
   ok: boolean;
   product: string;
   version: string;

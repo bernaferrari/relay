@@ -28,8 +28,8 @@ Relay MCP has three profiles. Each one contains the one before it.
 
 | Profile        | Tools  | Use it to                                                              |
 | -------------- | ------ | ---------------------------------------------------------------------- |
-| `qa` (default) | 14     | Write a Test from a sentence, run it, read the verdict, check a change |
-| `device`       | 36     | Everything in `qa`, plus drive a device or browser and record Tests    |
+| `qa` (default) | 15     | Write a Test from a sentence, run it, read the verdict, check a change |
+| `device`       | 41     | Everything in `qa`, plus drive a device or browser and record Tests    |
 | `full`         | Varies | Everything in `device`, plus Change Proof and evidence review.         |
 
 Pick one with `--profile <name>` or `RELAY_MCP_PROFILE`. Destructive tools
@@ -49,7 +49,9 @@ side effects.
 | `relay_list_apps`       | List Apps                                                       |
 | `relay_list_tests`      | List one App's Tests and whether each is ready                  |
 | `relay_list_runs`       | List recent Runs                                                |
+| `relay_status`          | Discover targets, App counts, model setup and the next call     |
 | `relay_list_devices`    | List ready phones, emulators and browsers with their `targetId` |
+| `relay_list_sign_ins`   | List saved sign-in references for test accounts                 |
 | `relay_get_test`        | Read a Test as its test file                                    |
 | `relay_get_guide`       | Read the bundled how-to guides                                  |
 | `relay_health`          | Check that Relay is serving the configured project              |
@@ -88,10 +90,11 @@ The npm command applies after `@relay/mcp` is published; until then, install the
 artifact from this checkout:
 
 ```bash
-npm install --global @relay/mcp@0.1.0 # after the public release
-# From this repository before publication:
-npm pack --silent ./packages/mcp
-npm install --global ./relay-mcp-0.1.0.tgz
+pnpm --filter @relay/mcp build
+node packages/mcp/dist/relay-mcp.js doctor --profile qa --json
+# For a global executable, pack in the connector folder and install outside the checkout.
+(cd packages/mcp && pnpm pack --pack-destination "$HOME")
+(cd "$HOME" && npm install --global ./relay-mcp-0.1.0.tgz)
 relay-mcp doctor --profile qa --json
 ```
 
@@ -203,17 +206,15 @@ stdio-only host can use the same package directly:
 {
   "mcpServers": {
     "relay": {
-      "command": "npx",
-      "args": ["--yes", "--package", "@relay/mcp@0.1.0", "relay-mcp", "--profile", "qa"],
+      "command": "relay-mcp",
+      "args": ["--profile", "qa"],
       "env": { "RELAY_MCP_PROFILE": "qa" }
     }
   }
 }
 ```
 
-The `npx --package` form is a one-command clean-host setup; it does not require a Relay checkout
-or a globally installed binary. Hosts that manage npm packages centrally may install
-`@relay/mcp@0.1.0` once and invoke `relay-mcp` directly instead.
+Use the installed executable or its absolute path.
 
 For a ChatGPT-compatible remote MCP client, select the bridge URL and require approval for
 side-effecting tools in the host. Do not recreate the Relay tool list in the host configuration;

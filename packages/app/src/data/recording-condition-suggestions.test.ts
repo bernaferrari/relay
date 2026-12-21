@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { snapshotConditionSuggestions } from "./recording-condition-suggestions";
+import { snapshotConditionSuggestions, suggestedCheck } from "./recording-condition-suggestions";
 
 describe("recording condition suggestions", () => {
   it("keeps foreground app results when notifications and a keyboard precede them", () => {
@@ -36,4 +36,12 @@ describe("recording condition suggestions", () => {
       }),
     ).toEqual(["Order complete"]);
   });
+});
+
+it("prioritizes a changed result, never an unchanged label or an empty first observation", () => {
+  expect(
+    suggestedCheck(["Reserve seats"], ["Reserve seats", "View details", "Booking confirmed"]),
+  ).toBe("Booking confirmed");
+  expect(suggestedCheck(["Pay"], ["Pay", "Loading…", "123456", "me@example.com"])).toBeUndefined();
+  expect(suggestedCheck([], ["Done"])).toBeUndefined();
 });

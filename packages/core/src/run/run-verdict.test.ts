@@ -266,3 +266,32 @@ test("a first model resolution without a miss reads as model, never as re-resolv
   assert.equal(verdict.replayedSteps, undefined);
   assert.equal(verdict.reResolvedSteps, undefined);
 });
+
+test("destination mismatch names the screen after the action and preserves the unexecuted check", () => {
+  const verdict = buildRunVerdict(
+    run({
+      outcome: "product-failure",
+      error: "expect: Expected “Done”, but saw “Declined”.",
+      steps: [
+        { id: "tap", status: "ok", frames: [] },
+        { id: "dest", recipeStepId: "relay-destination-cart", status: "error", frames: [] },
+      ] as never,
+      testStepEvidence: [evidence("open", "tap", 0), evidence("open", "dest", 1)],
+      artifacts: [
+        {
+          kind: "app-map-test-plan",
+          capturedAt: 1,
+          data: {
+            stepProvenance: [{ recipeStepId: "relay-destination-cart", testStepId: "open" }],
+          },
+        },
+      ] as never,
+    }),
+    authored,
+  );
+  assert.equal(verdict.steps[0]?.expected, "Done");
+  assert.equal(verdict.steps[0]?.saw, "Declined");
+  assert.equal(verdict.steps[0]?.kind, "check");
+  assert.equal(verdict.steps[1]?.status, "not-run");
+  assert.match(verdict.summary, /Screen after/u);
+});

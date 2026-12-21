@@ -38,13 +38,12 @@ import {
   type StoryStep,
 } from "../data/run-story";
 import { EvidenceImageViewer } from "../components/evidence-image-viewer";
+import { TargetRing } from "../components/run-tap-marker";
 import { CaptureBar } from "./run-story-capture-bar";
 import { StatusPill, type RunState } from "../components/run-status";
-import {
-  ReportVideoInspector,
-  type ReportVideoInterval,
-} from "../components/report-video-inspector";
-import type { ReportVideoMedia } from "../data/run-report-model";
+import { ReportVideoInspector } from "../components/report-video-inspector";
+import type { VideoStep } from "../data/run-report-media";
+import type { ReportDiagnosticEvent, ReportVideoMedia } from "../data/run-report-model";
 import { ScreenshotPlaceholder } from "../components/screenshot-placeholder";
 
 export type RunStoryStatus = Exclude<RunState, "not-run">;
@@ -108,7 +107,7 @@ function useNaturalSize(src?: string): { width: number; height: number } | undef
   return size && size.src === src && size.width > 0 ? size : undefined;
 }
 
-function useBlobUrl(blob?: Blob): string | undefined {
+export function useBlobUrl(blob?: Blob): string | undefined {
   const [image, setImage] = useState<{ blob: Blob; url: string }>();
   useEffect(() => {
     if (!blob) return setImage(undefined);
@@ -173,18 +172,38 @@ export function RunStoryView({
   /** A saved run's recording; the stage can switch to it, following the selected step. */
   video?: {
     media: ReportVideoMedia;
-    intervalFor(actionId: string): ReportVideoInterval | undefined;
+    steps: readonly VideoStep[];
+    diagnostics?: readonly ReportDiagnosticEvent[];
   };
 }) {
   const allActions = useMemo(() => steps.flatMap((step) => step.actions), [steps]);
   const [pinned, setPinned] = useState<string>();
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [stage, setStage] = useState<"screenshot" | "video">("screenshot");
+  const videoCues = useMemo(
+    () => new Map(video?.steps.map((step) => [step.id, step])),
+    [video?.steps],
+  );
+  const [playhead, setPlayhead] = useState<string>();
+  const [seekRequest, setSeekRequest] = useState<VideoStep>();
+  const videoMode = stage === "video" && Boolean(video) && !livePreview;
   const selected =
     allActions.find((action) => action.id === pinned) ??
+    (status === "blocked" || status === "failed"
+      ? allActions.find((action) => action.state === "failed")
+      : undefined) ??
     [...allActions].reverse().find((action) => action.framePath);
+  const prior =
+    selected?.state === "failed" && !selected.framePath && !latestFrame
+      ? allActions
+          .slice(0, allActions.indexOf(selected))
+          .reverse()
+          .find((item) => item.framePath)
+      : undefined;
   const framePath =
-    pinned && selected?.framePath ? selected.framePath : (latestFrame ?? selected?.framePath);
+    pinned && selected?.framePath
+      ? selected.framePath
+      : (latestFrame ?? selected?.framePath ?? prior?.framePath);
   const direct = framePath ? frameSource?.(framePath) : undefined;
   const frame = useQuery({
     queryKey: ["run-story", "frame", runId ?? "live", framePath],
@@ -208,12 +227,10 @@ export function RunStoryView({
       live,
       open: expanded.has(step.id),
       keep: (action) =>
-        action.id === selected?.id ||
+        (videoMode ? action.id === playhead : action.id === selected?.id) ||
         Boolean(captures?.some((item) => item.framePath && item.framePath === action.framePath)),
     });
   const target = selected?.target && selected.framePath === framePath ? selected.target : undefined;
-  // The video follows the chosen step; before any choice it starts at the beginning.
-  const videoInterval = video && pinned ? video.intervalFor(pinned) : undefined;
   const natural = useNaturalSize(url);
   // Tall captures are phones (or mobile-sized browsers): show them in a device
   // bezel so a run reads as "on a phone" at a glance, like the map does.
@@ -224,7 +241,7 @@ export function RunStoryView({
       key={`${runId}:${framePath}`}
       frame={{
         id: framePath ?? "current",
-        title: "Screen at this step",
+        title: prior ? "Last saved screen before this step" : "Screen at this step",
         media: { kind: "image", src: url },
       }}
       {...(phone ? { className: "block size-full object-contain" } : {})}
@@ -232,7 +249,18 @@ export function RunStoryView({
     />
   ) : null;
   const capturedScreen = (
-    <WorkspaceScreenshot>
+    <WorkspaceScreenshot
+      caption={
+        prior && url ? (
+          <>
+            Last saved screen before this step · {prior.label}
+            {prior.capturedAt
+              ? " · Step ended " + new Date(prior.capturedAt).toLocaleTimeString()
+              : ""}
+          </>
+        ) : undefined
+      }
+    >
       {url && phone && natural ? (
         <div
           data-slot="run-device-bezel"
@@ -326,7 +354,7 @@ export function RunStoryView({
               </div>
             ) : null}
             <ol
-              className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-3 py-3"
+              className={`${notice && !live ? "min-h-32" : "min-h-0"} min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-3 py-3`}
               aria-label="Steps"
             >
               {steps.length === 0 ? (
@@ -374,8 +402,14 @@ export function RunStoryView({
                           paused={status === "paused"}
                           key={action.id}
                           action={action}
-                          selected={selected?.id === action.id && Boolean(pinned)}
+                          selected={
+                            videoMode
+                              ? playhead === action.id
+                              : selected?.id === action.id && Boolean(pinned)
+                          }
+                          disabled={videoMode ? !videoCues.has(action.id) : !action.framePath}
                           shown={
+                            !videoMode &&
                             selected?.id === action.id &&
                             (Boolean(pinned) ||
                               (!livePreview &&
@@ -385,7 +419,12 @@ export function RunStoryView({
                           capture={captures?.find(
                             (item) => item.framePath && item.framePath === action.framePath,
                           )}
-                          onSelect={() => setPinned(action.id === pinned ? undefined : action.id)}
+                          onSelect={() => {
+                            if (videoMode) {
+                              const cue = videoCues.get(action.id);
+                              if (cue) setSeekRequest({ ...cue });
+                            } else setPinned(action.id === pinned ? undefined : action.id);
+                          }}
                         />
                       ))}
                       <FoldToggle
@@ -428,7 +467,13 @@ export function RunStoryView({
                     size="sm"
                     variant={stage === id ? "secondary" : "ghost"}
                     aria-pressed={stage === id}
-                    onClick={() => setStage(id)}
+                    onClick={() => {
+                      if (id === stage) return;
+                      if (id === "video")
+                        setSeekRequest(pinned ? videoCues.get(pinned) : undefined);
+                      else setPinned(playhead);
+                      setStage(id);
+                    }}
                   >
                     {label}
                   </Button>
@@ -439,7 +484,10 @@ export function RunStoryView({
               <div className="grid w-full max-w-4xl min-h-0 flex-1 content-center">
                 <ReportVideoInspector
                   video={video.media}
-                  {...(videoInterval ? { interval: videoInterval } : {})}
+                  steps={video.steps}
+                  seekRequest={seekRequest}
+                  diagnostics={video.diagnostics}
+                  onActiveStep={setPlayhead}
                 />
               </div>
             ) : livePreview && !pinned ? (
@@ -527,57 +575,6 @@ function FoldToggle({
   );
 }
 
-/** Rings what Relay pressed, aligned to the object-contain screenshot beneath. */
-function TargetRing({
-  size,
-  target,
-}: {
-  size: { width: number; height: number };
-  target: NonNullable<StoryAction["target"]>;
-}) {
-  const cx = target.x + target.width / 2;
-  const cy = target.y + target.height / 2;
-  const r = Math.max(14, Math.min(target.width, target.height) * 0.35, size.width * 0.012);
-  return (
-    <svg
-      role="img"
-      aria-label="Where Relay tapped"
-      data-slot="run-tap-target"
-      className="pointer-events-none absolute inset-0 z-10 size-full"
-      viewBox={`0 0 ${size.width} ${size.height}`}
-      preserveAspectRatio="xMidYMid meet"
-    >
-      <rect
-        x={target.x}
-        y={target.y}
-        width={target.width}
-        height={target.height}
-        rx="6"
-        className="fill-info/10 stroke-info"
-        strokeWidth="2"
-        vectorEffect="non-scaling-stroke"
-      />
-      <circle
-        cx={cx}
-        cy={cy}
-        r={r}
-        className="fill-info/25 stroke-info motion-reduce:hidden"
-        strokeWidth="2"
-        vectorEffect="non-scaling-stroke"
-      >
-        <animate
-          attributeName="r"
-          values={`${r * 0.6};${r * 1.4}`}
-          dur="1.4s"
-          repeatCount="indefinite"
-        />
-        <animate attributeName="opacity" values="1;0" dur="1.4s" repeatCount="indefinite" />
-      </circle>
-      <circle cx={cx} cy={cy} r={Math.max(4, r * 0.3)} className="fill-info" />
-    </svg>
-  );
-}
-
 function StepDetails({
   live,
   state,
@@ -627,6 +624,7 @@ function captureBadge(item?: CaptureReviewItem): string | undefined {
 }
 
 function ActionRow({
+  disabled,
   action,
   selected,
   shown,
@@ -637,6 +635,7 @@ function ActionRow({
 }: {
   stopped?: boolean;
   paused?: boolean;
+  disabled: boolean;
   action: StoryAction;
   selected: boolean;
   /** The step whose screenshot the stage shows, pinned or not, stays highlighted. */
@@ -651,7 +650,7 @@ function ActionRow({
       <button
         type="button"
         onClick={onSelect}
-        disabled={!action.framePath}
+        disabled={disabled}
         aria-pressed={selected}
         className={`flex w-full min-w-0 items-center gap-2.5 rounded-md py-1.5 pr-2 pl-9 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:outline-ring enabled:hover:bg-accent/50 ${
           selected || shown ? "bg-accent" : ""

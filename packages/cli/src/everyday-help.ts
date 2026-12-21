@@ -20,13 +20,15 @@ export const projectConfigHelp = `Project defaults (relay.json, or .relay/config
   app and device apply to run, ci, tests, and record; url applies to new.`;
 
 const usage: Record<string, string> = {
-  init: `relay init [--url <url>] [--force]
+  init: `relay init [--url <url>] [--force] [--agent codex|claude|cursor] [--verify [--confirm]]
 
-Detects a local web project, prefers a running localhost development server,
-and writes .relay/config.json plus .relay/tests/smoke.yaml. It does not need a
-running Relay server. Existing files are kept unless --force is passed. Mobile
-projects are detected and their manual recording path is printed; mobile
-bootstrapping is not automatic in v1.
+Create a starter test and optionally connect your coding agent.
+
+Detects a local web project and writes .relay/config.json and .relay/tests/smoke.yaml.
+Existing files are kept unless --force is passed. Mobile projects get recording instructions.
+--agent installs project-local MCP settings and a skill, then checks the connector.
+Start Relay first for the live check. Existing agent settings are preserved.
+--verify saves and runs only .relay/tests/smoke.yaml on a browser. A model may receive screen content.
 
 Examples:
   relay init

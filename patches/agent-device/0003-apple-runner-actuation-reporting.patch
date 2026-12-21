@@ -1,170 +1,3 @@
-diff --git a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+CommandExecution.swift b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+CommandExecution.swift
-index fc8c3dd4a6..ba83684dc7 100644
---- a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+CommandExecution.swift
-+++ b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+CommandExecution.swift
-@@ -38,6 +38,36 @@ extension RunnerTests {
-     }
-   }
- 
-+  private func elementActivationExecutor() -> ActuationOutcomeExecutor {
-+#if os(tvOS)
-+    // Focused tvOS activation rides the remote rather than a coordinate.
-+    return .providerNative
-+#else
-+    return .xctestElementCoordinate
-+#endif
-+  }
-+
-+  private func selectorTapActuation(
-+    expectedPoint: CGPoint?,
-+    usedNonHittableFallback: Bool,
-+    executor: ActuationOutcomeExecutor
-+  ) -> ActuationOutcomePayload {
-+    let coordinateReason: String?
-+    if usedNonHittableFallback {
-+      coordinateReason = RunnerActuationFallbackReason.nonHittableCoordinate
-+    } else if expectedPoint != nil {
-+      coordinateReason = RunnerActuationFallbackReason.expectedPointCoordinate
-+    } else {
-+      coordinateReason = nil
-+    }
-+    return ActuationOutcomePayload(
-+      targeting: .element,
-+      geometry: expectedPoint == nil ? .runnerElementFrame : .runnerExpectedPoint,
-+      executor: executor,
-+      coordinateFallback: coordinateReason.map { ActuationFallbackPayload(reason: $0) }
-+    )
-+  }
-+
-   @MainActor
-   private func executePrepared(
-     command: Command,
-@@ -391,7 +421,8 @@ extension RunnerTests {
-             y: touchPoint.y
-           )
-           func selectorTapResponse(
--            timing: (gestureStartUptimeMs: Double, gestureEndUptimeMs: Double)
-+            timing: (gestureStartUptimeMs: Double, gestureEndUptimeMs: Double),
-+            executor: ActuationOutcomeExecutor
-           ) throws -> Response {
-             if isTextEntry {
-               try waitForTextEntryReadinessAfterTap(app: activeApp, element: element)
-@@ -404,32 +435,41 @@ extension RunnerTests {
-               maestroNonHittableCoordinateFallbackUsed:
-                 command.allowNonHittableCoordinateFallback == true
-                 ? match.usedNonHittableFallback
--                : nil
-+                : nil,
-+              actuation: selectorTapActuation(
-+                expectedPoint: expectedPoint,
-+                usedNonHittableFallback: match.usedNonHittableFallback,
-+                executor: executor
-+              )
-             )
-           }
-           if command.synthesized == true {
-             switch try performSynthesizedTapGesture(app: activeApp, x: touchPoint.x, y: touchPoint.y) {
-             case .performed(let timing):
--              return try selectorTapResponse(timing: timing)
-+              return try selectorTapResponse(timing: timing, executor: .xctestSynthesizedTouch)
-             case .refused(_, let refusal):
-               return refusedTapResponse(refusal)
-             }
-           }
-+          var finalExecutor: ActuationOutcomeExecutor?
-           let (timing, outcome) = try performGesture(activeApp) {
-             if expectedPoint != nil || match.usedNonHittableFallback {
-               // Maestro compatibility: RN E2E backdoor controls can be 1x1 and
-               // reported non-hittable by XCTest. Snapshot-resolved targets also
-               // need coordinate delivery because XCUIElement.activate() does not
-               // invoke every React Native accessibility wrapper.
--              return try tapAt(app: activeApp, x: touchPoint.x, y: touchPoint.y)
-+              let execution = try tapAtReportingExecutor(app: activeApp, x: touchPoint.x, y: touchPoint.y)
-+              finalExecutor = execution.executor
-+              return execution.outcome
-             }
-+            finalExecutor = elementActivationExecutor()
-             return try activateElement(app: activeApp, element: element, action: "tap by selector")
-           }
-           if let response = unsupportedResponse(for: outcome) {
-             clearRememberedTextEntryTap()
-             return response
-           }
--          return try selectorTapResponse(timing: timing)
-+          return try selectorTapResponse(timing: timing, executor: finalExecutor ?? .unknown)
-         }
-         clearRememberedTextEntryTap()
-         return Response(ok: false, error: ErrorPayload(code: RunnerWireErrorCode.elementNotFound, message: "element not found"))
-@@ -462,19 +502,33 @@ extension RunnerTests {
-           switch try performSynthesizedTapGesture(app: activeApp, x: x, y: y, context: context) {
-           case .performed(let timing):
-             rememberTextEntryTap(textInput)
--            return gestureResponse(message: "tapped", timing: timing)
-+            return gestureResponse(
-+              message: "tapped",
-+              timing: timing,
-+              actuation: ActuationOutcomePayload(executor: .xctestSynthesizedTouch)
-+            )
-           case .refused(_, let refusal):
-             return refusedTapResponse(refusal)
-           }
-         }
-         let touchFrame = try resolvedTouchVisualizationFrame(app: activeApp, x: x, y: y)
--        let (timing, outcome) = try performGesture(activeApp) { try tapAt(app: activeApp, x: x, y: y) }
-+        var finalExecutor: ActuationOutcomeExecutor?
-+        let (timing, outcome) = try performGesture(activeApp) {
-+          let execution = try tapAtReportingExecutor(app: activeApp, x: x, y: y)
-+          finalExecutor = execution.executor
-+          return execution.outcome
-+        }
-         if let response = unsupportedResponse(for: outcome) {
-           clearRememberedTextEntryTap()
-           return response
-         }
-         rememberTextEntryTap(textInput)
--        return gestureResponse(message: "tapped", timing: timing, frame: .touch(touchFrame))
-+        return gestureResponse(
-+          message: "tapped",
-+          timing: timing,
-+          frame: .touch(touchFrame),
-+          actuation: ActuationOutcomePayload(executor: finalExecutor ?? .unknown)
-+        )
-       }
-       clearRememberedTextEntryTap()
-       return Response(ok: false, error: ErrorPayload(message: "tap requires a selector or x/y"))
-@@ -513,7 +567,12 @@ extension RunnerTests {
-       }) {
-       case .performed(let timing):
-         let touchFrame = context.map { touchVisualizationFrame(point: SurfacePoint(CGPoint(x: x, y: y)), context: $0) }
--        return gestureResponse(message: "long pressed", timing: timing, frame: .touch(touchFrame))
-+        return gestureResponse(
-+          message: "long pressed",
-+          timing: timing,
-+          frame: .touch(touchFrame),
-+          actuation: ActuationOutcomePayload(executor: .xctestSynthesizedTouch)
-+        )
-       case .refused(_, let refusal):
-         return refusalResponse(refusal)
-       }
-@@ -525,7 +584,17 @@ extension RunnerTests {
-       if let response = unsupportedResponse(for: outcome) {
-         return response
-       }
--      return gestureResponse(message: "long pressed", timing: timing, frame: .touch(touchFrame))
-+#if os(tvOS)
-+      let finalExecutor = ActuationOutcomeExecutor.providerNative
-+#else
-+      let finalExecutor = ActuationOutcomeExecutor.xctestCoordinate
-+#endif
-+      return gestureResponse(
-+        message: "long pressed",
-+        timing: timing,
-+        frame: .touch(touchFrame),
-+        actuation: ActuationOutcomePayload(executor: finalExecutor)
-+      )
- #endif
-     case .drag:
-       guard let x = command.x, let y = command.y, let x2 = command.x2, let y2 = command.y2 else {
 diff --git a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+GestureExecution.swift b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+GestureExecution.swift
 index 11795adbbb..b301ce9f75 100644
 --- a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+GestureExecution.swift
@@ -199,204 +32,11 @@ index 11795adbbb..b301ce9f75 100644
        )
      case .drag(let f):
        data = DataPayload(
-diff --git a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+Interaction.swift b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+Interaction.swift
-index 7bc8652e44..abca636178 100644
---- a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+Interaction.swift
-+++ b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+Interaction.swift
-@@ -104,6 +104,14 @@ extension RunnerTests {
-     var rawMatchCount: Int = 0
-   }
- 
-+  /// A tap outcome plus the injector that performed it. The runner interaction outcome intentionally
-+  /// stays mechanism-neutral for its many gesture callers; tap responses need the executor fact for
-+  /// actuation reporting, so the instrumented path carries it beside the outcome.
-+  struct RunnerTapExecution {
-+    let outcome: RunnerInteractionOutcome
-+    let executor: ActuationOutcomeExecutor
-+  }
-+
- #if os(iOS)
-   /// Whether a touch reached the device. `.notSent` refused before any touch-down; `.interrupted`
-   /// began a contact that did not complete.
-@@ -691,13 +699,30 @@ extension RunnerTests {
-     y: Double,
-     context: SynthesizedCoordinateContext? = nil
-   ) throws -> RunnerInteractionOutcome {
-+    try tapAtReportingExecutor(app: app, x: x, y: y, context: context).outcome
-+  }
-+
-+  /// `tapAt` with the injector fact its success payload owes. The iOS implementation chooses
-+  /// between XCTest coordinates and synthesized touch inside the screen-point path, so the executor
-+  /// cannot be inferred honestly at the command call site.
-+  func tapAtReportingExecutor(
-+    app: XCUIApplication,
-+    x: Double,
-+    y: Double,
-+    context: SynthesizedCoordinateContext? = nil
-+  ) throws -> RunnerTapExecution {
-     if let outcome = selectFocusedTvElement(app: app, point: CGPoint(x: x, y: y), action: "tap") {
--      return outcome
-+      return RunnerTapExecution(outcome: outcome, executor: .providerNative)
-     }
- #if os(iOS)
--    return try runOnMainActor({ try tapAtScreenPoint(app: app, x: x, y: y, context: context) }).get()
-+    return try runOnMainActor({
-+      try tapAtScreenPointReportingExecutor(app: app, x: x, y: y, context: context)
-+    }).get()
- #else
--    return try performCoordinateTap(app: app, x: x, y: y)
-+    return RunnerTapExecution(
-+      outcome: try performCoordinateTap(app: app, x: x, y: y),
-+      executor: .xctestCoordinate
-+    )
- #endif
-   }
- 
-@@ -715,17 +740,33 @@ extension RunnerTests {
-     y: Double,
-     context: SynthesizedCoordinateContext?
-   ) throws -> RunnerInteractionOutcome {
-+    try tapAtScreenPointReportingExecutor(app: app, x: x, y: y, context: context).outcome
-+  }
-+
-+  @MainActor
-+  private func tapAtScreenPointReportingExecutor(
-+    app: XCUIApplication,
-+    x: Double,
-+    y: Double,
-+    context: SynthesizedCoordinateContext?
-+  ) throws -> RunnerTapExecution {
-     guard let context = try context ?? synthesizedCoordinateContext(app: app) else {
-       // No window and no sole screen: the tree is unreadable only when the app's own frame is too.
-       _ = try readableAppFrame(app: app)
--      return try performCoordinateTap(app: app, x: x, y: y, treeProven: true)
-+      return RunnerTapExecution(
-+        outcome: try performCoordinateTap(app: app, x: x, y: y, treeProven: true),
-+        executor: .xctestCoordinate
-+      )
-     }
-     guard context.treeUnreadable else {
--      return try performCoordinateTap(app: app, x: x, y: y, treeProven: true)
-+      return RunnerTapExecution(
-+        outcome: try performCoordinateTap(app: app, x: x, y: y, treeProven: true),
-+        executor: .xctestCoordinate
-+      )
-     }
-     switch try performSynthesizedTapGesture(app: app, x: x, y: y, context: context) {
-     case .performed:
--      return .performed
-+      return RunnerTapExecution(outcome: .performed, executor: .xctestSynthesizedTouch)
-     case .refused(_, let refusal):
-       let text = refusal.refusalText
-       throw RunnerUnsupportedOperationRefusal(kind: .coordinate, message: text?.message ?? "synthesized tap refused", hint: text?.hint)
-diff --git a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+Models.swift b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+Models.swift
-index 6ca4804706..3b962b5bfc 100644
---- a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+Models.swift
-+++ b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+Models.swift
-@@ -527,6 +527,86 @@ struct TargetActivationFactPayload: Codable {
-   let otherActiveApplicationPid: Int?
- }
- 
-+/// The additive actuation outcome vocabulary shared with the daemon contract. Every axis is
-+/// optional on the wire because the reporter owns different slices of it: a coordinate command can
-+/// prove only its executor, while a runner-resolved selector command can also prove the geometry
-+/// its resolution used. Absent means unknown, never a purer fact.
-+enum ActuationOutcomeTargeting: String, Codable {
-+  case element
-+  case point
-+  case direct
-+}
-+
-+enum ActuationOutcomeGeometry: String, Codable {
-+  case none
-+  case runnerElementFrame = "runner-element-frame"
-+  case runnerExpectedPoint = "runner-expected-point"
-+  case daemonSnapshot = "daemon-snapshot"
-+  case relaySnapshot = "relay-snapshot"
-+  case callerPoint = "caller-point"
-+  case providerElement = "provider-element"
-+  case unknown
-+}
-+
-+enum ActuationOutcomeExecutor: String, Codable {
-+  case xctestElementCoordinate = "xctest-element-coordinate"
-+  case xctestCoordinate = "xctest-coordinate"
-+  case xctestSynthesizedTouch = "xctest-synthesized-touch"
-+  case androidAdbInput = "android-adb-input"
-+  case androidUiautomationHelper = "android-uiautomation-helper"
-+  case androidProviderNative = "android-provider-native"
-+  case providerNative = "provider-native"
-+  case keyboard
-+  case unknown
-+}
-+
-+struct ActuationFallbackPayload: Codable, Equatable {
-+  let reason: String
-+  let detail: String?
-+
-+  init(reason: String, detail: String? = nil) {
-+    self.reason = reason
-+    self.detail = detail
-+  }
-+}
-+
-+struct ActuationOutcomePayload: Codable, Equatable {
-+  let version: Int
-+  let targeting: ActuationOutcomeTargeting?
-+  let geometry: ActuationOutcomeGeometry?
-+  let executor: ActuationOutcomeExecutor?
-+  let executorDetail: String?
-+  let coordinateFallback: ActuationFallbackPayload?
-+  let mechanismFallback: ActuationFallbackPayload?
-+
-+  init(
-+    version: Int = 1,
-+    targeting: ActuationOutcomeTargeting? = nil,
-+    geometry: ActuationOutcomeGeometry? = nil,
-+    executor: ActuationOutcomeExecutor? = nil,
-+    executorDetail: String? = nil,
-+    coordinateFallback: ActuationFallbackPayload? = nil,
-+    mechanismFallback: ActuationFallbackPayload? = nil
-+  ) {
-+    self.version = version
-+    self.targeting = targeting
-+    self.geometry = geometry
-+    self.executor = executor
-+    self.executorDetail = executorDetail
-+    self.coordinateFallback = coordinateFallback
-+    self.mechanismFallback = mechanismFallback
-+  }
-+}
-+
-+enum RunnerActuationFallbackReason {
-+  /// A runner-resolved semantic target was actuated at a point because XCTest marked it non-hittable.
-+  static let nonHittableCoordinate = "non-hittable-coordinate"
-+  /// A runner-resolved semantic target was actuated at the externally supplied expected point.
-+  static let expectedPointCoordinate = "expected-point-coordinate"
-+  /// The synthesized-touch injector could not be used, so an XCTest coordinate injected the input.
-+  static let synthesizedTouchUnavailable = "synthesized-touch-unavailable"
-+}
-+
- struct DataPayload: Codable {
-   var auditIssues: [NativeAuditIssuePayload]?
-   var message: String?
-@@ -597,6 +677,11 @@ struct DataPayload: Codable {
-   var keyboardAvoided: Bool?
-   var keyboardMinY: Double?
-   var maestroNonHittableCoordinateFallbackUsed: Bool?
-+  /// The actuation facts this command can prove. A coordinate interaction carries only the
-+  /// platform-owned executor slice; a runner-resolved selector interaction also carries targeting
-+  /// and the geometry its resolution used. Absent means the command is not instrumented or the fact
-+  /// is unknown — never that a purer mechanism ran.
-+  var actuation: ActuationOutcomePayload?
-   /// The one-pointer motion schedule a planned gesture ran.
-   var executionProfile: String?
-   var textEntryRoute: String?
 diff --git a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+TypeExecution.swift b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+TypeExecution.swift
-index b8b822f17a..f5be4da98d 100644
+index 7ec736ec7b..1d743526ae 100644
 --- a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+TypeExecution.swift
 +++ b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+TypeExecution.swift
-@@ -184,6 +184,13 @@ extension RunnerTests {
+@@ -206,6 +206,13 @@ extension RunnerTests {
        referenceWidth: frame.isEmpty ? nil : Double(frame.width),
        referenceHeight: frame.isEmpty ? nil : Double(frame.height),
        maestroNonHittableCoordinateFallbackUsed: maestroNonHittableCoordinateFallbackUsed,
@@ -424,206 +64,41 @@ index c4aa2c93a9..33e67d74c9 100644
      XCTAssertEqual(
        app.staticTexts["agent-device-text-entry-focus"].label,
        "focus",
-diff --git a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/UnitTests/RunnerTests+ModelsTests.swift b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/UnitTests/RunnerTests+ModelsTests.swift
-index 4294d4d1a6..b1c7b1794f 100644
---- a/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/UnitTests/RunnerTests+ModelsTests.swift
-+++ b/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/UnitTests/RunnerTests+ModelsTests.swift
-@@ -51,6 +51,57 @@ extension RunnerTests {
-     XCTAssertNil(TouchReceiverElementPayload(["rect": ["x": 0, "y": 0, "width": 402]]))
-   }
- 
-+  func testActuationOutcomePayloadKeepsItsAdditiveWireShape() throws {
-+    let payload = DataPayload(
-+      message: "tapped",
-+      actuation: ActuationOutcomePayload(
-+        targeting: .element,
-+        geometry: .runnerElementFrame,
-+        executor: .xctestSynthesizedTouch,
-+        executorDetail: "test-detail",
-+        coordinateFallback: ActuationFallbackPayload(
-+          reason: RunnerActuationFallbackReason.nonHittableCoordinate
-+        ),
-+        mechanismFallback: ActuationFallbackPayload(
-+          reason: RunnerActuationFallbackReason.synthesizedTouchUnavailable,
-+          detail: "synthesis refused"
-+        )
-+      )
-+    )
-+
-+    let encoded = try JSONEncoder().encode(payload)
-+    let object = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
-+    let actuation = try XCTUnwrap(object["actuation"] as? [String: Any])
-+    XCTAssertEqual(actuation["version"] as? Int, 1)
-+    XCTAssertEqual(actuation["targeting"] as? String, "element")
-+    XCTAssertEqual(actuation["geometry"] as? String, "runner-element-frame")
-+    XCTAssertEqual(actuation["executor"] as? String, "xctest-synthesized-touch")
-+    XCTAssertEqual(actuation["executorDetail"] as? String, "test-detail")
-+    XCTAssertEqual(
-+      (actuation["coordinateFallback"] as? [String: Any])?["reason"] as? String,
-+      "non-hittable-coordinate"
-+    )
-+    XCTAssertEqual(
-+      (actuation["mechanismFallback"] as? [String: Any])?["detail"] as? String,
-+      "synthesis refused"
-+    )
-+  }
-+
-+  func testActuationOutcomePayloadOmitsUnknownFacts() throws {
-+    let payload = DataPayload(
-+      message: "tapped",
-+      actuation: ActuationOutcomePayload(executor: .xctestCoordinate)
-+    )
-+
-+    let encoded = try JSONEncoder().encode(payload)
-+    let object = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
-+    let actuation = try XCTUnwrap(object["actuation"] as? [String: Any])
-+    XCTAssertEqual(actuation["executor"] as? String, "xctest-coordinate")
-+    XCTAssertNil(actuation["targeting"])
-+    XCTAssertNil(actuation["geometry"])
-+    XCTAssertNil(actuation["coordinateFallback"])
-+  }
-+
-   func runnerCommandFixture(_ json: String) throws -> Command {
-     try JSONDecoder().decode(Command.self, from: Data(json.utf8))
-   }
 diff --git a/apple/runner/RUNNER_PROTOCOL.md b/apple/runner/RUNNER_PROTOCOL.md
-index 77c0d2d8cc..a66fb4a1f1 100644
+index 51eb6b0aae..a3adb44504 100644
 --- a/apple/runner/RUNNER_PROTOCOL.md
 +++ b/apple/runner/RUNNER_PROTOCOL.md
-@@ -347,6 +347,8 @@ prompt, which the runner leaves unanswered. Either can follow a dispatch, so the
- 
- `data` is command-specific. Common fields include snapshot nodes, text lookup results, gesture timing, visibility metadata, and screenshot or recording output details.
+@@ -397,6 +397,8 @@ because the AX bridge cannot serve it, a system surface is presented, or its hos
+ The router adds this code only to a `healthy` verdict without a reason code.
+ It leaves the quality state unchanged.
  
 +Interaction successes may carry the additive `actuation` object. Its `version` is `1`; `targeting`, `geometry`, and `executor` name independent facts, with optional `executorDetail`, `coordinateFallback`, and `mechanismFallback` evidence. A runner-resolved selector tap reports the geometry its resolution used (`runner-element-frame` or `runner-expected-point`) and the injector that fired. A coordinate interaction reports only the runner-owned executor slice. A text write reports the keyboard executor and its entry route in `executorDetail`. Every field is independently optional on the wire: absence means unknown or not owned by that reporter, never a purer mechanism.
 +
  Capture-plan snapshots carry `snapshotViewport`, the acquisition's declared viewport evidence.
  Its shape is `{kind: "reported" | "derived", rect: {x, y, width, height}}` or
  `{kind: "missing", reason: "not-provided" | "invalid"}`.
-diff --git a/packages/command-runtime/src/commands/interaction/runtime/actuation-outcome.ts b/packages/command-runtime/src/commands/interaction/runtime/actuation-outcome.ts
-index 30c48399e6..11221360b1 100644
---- a/packages/command-runtime/src/commands/interaction/runtime/actuation-outcome.ts
-+++ b/packages/command-runtime/src/commands/interaction/runtime/actuation-outcome.ts
-@@ -1,5 +1,6 @@
- import {
-   ACTUATION_COORDINATE_FALLBACK_DIRECT_DELEGATED,
-+  ACTUATION_EXECUTORS,
-   ACTUATION_OUTCOME_VERSION,
-   type ActuationBackendFragment,
-   type ActuationExecutor,
-@@ -19,17 +20,7 @@ import type { ResolvedInteractionTarget } from '@agent-device/contracts/interact
-  * never reaches a response.
-  */
- 
--const ACTUATION_EXECUTORS: ReadonlySet<string> = new Set<ActuationExecutor>([
--  'xctest-element-coordinate',
--  'xctest-coordinate',
--  'xctest-synthesized-touch',
--  'android-adb-input',
--  'android-uiautomation-helper',
--  'android-provider-native',
--  'provider-native',
--  'keyboard',
--  'unknown',
--]);
-+const ACTUATION_EXECUTOR_SET: ReadonlySet<string> = new Set<ActuationExecutor>(ACTUATION_EXECUTORS);
- 
- /** The fragment a backend reported on its action result, or undefined when absent or malformed. */
- export function extractActuationBackendFragment(
-@@ -38,7 +29,7 @@ export function extractActuationBackendFragment(
-   const raw = backendResult?.actuation;
-   if (!raw || typeof raw !== 'object') return undefined;
-   const candidate = raw as Record<string, unknown>;
--  if (typeof candidate.executor !== 'string' || !ACTUATION_EXECUTORS.has(candidate.executor)) {
-+  if (typeof candidate.executor !== 'string' || !ACTUATION_EXECUTOR_SET.has(candidate.executor)) {
-     return undefined;
-   }
-   const mechanismFallback = readFallbackFact(candidate.mechanismFallback);
-diff --git a/packages/contracts/src/actuation-outcome.ts b/packages/contracts/src/actuation-outcome.ts
-index d0d192515d..a7a252a9ae 100644
---- a/packages/contracts/src/actuation-outcome.ts
-+++ b/packages/contracts/src/actuation-outcome.ts
-@@ -34,16 +34,19 @@ export type ActuationGeometry =
-   | 'provider-element'
-   | 'unknown';
- 
--export type ActuationExecutor =
--  | 'xctest-element-coordinate'
--  | 'xctest-coordinate'
--  | 'xctest-synthesized-touch'
--  | 'android-adb-input'
--  | 'android-uiautomation-helper'
--  | 'android-provider-native'
--  | 'provider-native'
--  | 'keyboard'
--  | 'unknown';
-+export const ACTUATION_EXECUTORS = [
-+  'xctest-element-coordinate',
-+  'xctest-coordinate',
-+  'xctest-synthesized-touch',
-+  'android-adb-input',
-+  'android-uiautomation-helper',
-+  'android-provider-native',
-+  'provider-native',
-+  'keyboard',
-+  'unknown',
-+] as const;
-+
-+export type ActuationExecutor = (typeof ACTUATION_EXECUTORS)[number];
- 
- /**
-  * A typed substitution fact. `reason` is the typed category; `detail` carries
-@@ -58,6 +61,16 @@ export type ActuationFallback = {
- /** A direct platform dispatch attempt delegated to runtime resolution, so the semantic target was actuated through numeric input. */
- export const ACTUATION_COORDINATE_FALLBACK_DIRECT_DELEGATED = 'direct-dispatch-delegated';
- 
-+/** A runner-resolved semantic target was actuated at a point because the platform reported the element non-hittable. */
-+export const ACTUATION_COORDINATE_FALLBACK_NON_HITTABLE_COORDINATE = 'non-hittable-coordinate';
-+
-+/** A runner-resolved semantic target was actuated at the externally supplied expected point. */
-+export const ACTUATION_COORDINATE_FALLBACK_EXPECTED_POINT = 'expected-point-coordinate';
-+
-+/** The synthesized-touch injector could not be used, so an XCTest coordinate injected the input. */
-+export const ACTUATION_MECHANISM_FALLBACK_SYNTHESIZED_TOUCH_UNAVAILABLE =
-+  'synthesized-touch-unavailable';
-+
- /** A live preferred injector did not confirm the input, so a lesser injector substituted for it. */
- export const ACTUATION_MECHANISM_FALLBACK_HELPER_INPUT_NOT_CONFIRMED =
-   'automation-helper-input-not-confirmed';
-diff --git a/packages/contracts/src/interactor-types.ts b/packages/contracts/src/interactor-types.ts
-index 5dcf2ebc61..9731537b20 100644
---- a/packages/contracts/src/interactor-types.ts
-+++ b/packages/contracts/src/interactor-types.ts
-@@ -6,6 +6,7 @@ import type { BackMode } from './back-mode.ts';
- import type { IosSystemSurfaceProvenance } from './ios-system-surface.ts';
- import type { DeviceRotation, LockScreenState } from './device-rotation.ts';
- import type { FillTargetIdentityEvidence, FillUnconfirmedVerification } from './fill-evidence.ts';
-+import type { ActuationBackendFragment } from './actuation-outcome.ts';
- import type { ScrollDirection } from './scroll-gesture.ts';
- import type { ScrollExecutionOptions } from './scroll-command.ts';
- import type { TvRemoteButton } from './tv-remote.ts';
-@@ -136,6 +137,8 @@ export type TextEntryRoute = (typeof TEXT_ENTRY_ROUTES)[number];
-  */
- export type TypeTextBackendResult = {
-   textEntryRoute?: TextEntryRoute;
-+  /** The backend-owned actuation fragment for the text write; consumed and merged by interaction runtime. */
-+  actuation?: ActuationBackendFragment;
- };
- 
- /**
-@@ -174,7 +177,7 @@ export type CloudTextEntryReadiness = (typeof CLOUD_TEXT_ENTRY_READINESS)[number
-  * an accessibility value that does not echo the entry). The Apple runner
-  * carries its own readiness equivalent in Swift.
-  */
--export type FillBackendResult = FillTargetIdentityEvidence &
-+export type FillBackendResult = FillTargetIdentityEvidence & { actuation?: ActuationBackendFragment } &
-   (
-     | {
-         textEntryReadiness?: CloudTextEntryReadiness;
 diff --git a/packages/daemon/src/execution/__tests__/type-text-runtime.test.ts b/packages/daemon/src/execution/__tests__/type-text-runtime.test.ts
-index cb8e4e57e8..b4d795d5c1 100644
+index cb8e4e57e8..78905fe0ff 100644
 --- a/packages/daemon/src/execution/__tests__/type-text-runtime.test.ts
 +++ b/packages/daemon/src/execution/__tests__/type-text-runtime.test.ts
-@@ -85,12 +85,18 @@ test('resolves one admitted binding and reproduces the retired leaf result exact
+@@ -13,6 +13,7 @@ import {
+ } from '@agent-device/contracts/platform-runtime-operations';
+ import {
+   type TypeTextInput,
++  type TypeTextRuntimeOperations,
+   typeTextRuntimeOperationFacts,
+ } from '@agent-device/contracts/type-text-runtime';
+ import { deviceShape } from '@agent-device/kernel/device';
+@@ -40,7 +41,7 @@ const unavailable = Object.freeze({
+ });
+ 
+ function runtimeHarness(fact: RuntimeOperationFact = available) {
+-  const typeText = vi.fn(
++  const typeText = vi.fn<TypeTextRuntimeOperations['typeText']>(
+     async (_input: TypeTextInput) => ({ textEntryRoute: 'synthesized-first-responder' }) as const,
+   );
+   const facts: RuntimeFacts<PlatformRuntimeOperations> = {
+@@ -85,12 +86,18 @@ test('resolves one admitted binding and reproduces the retired leaf result exact
      },
    );
  
@@ -644,7 +119,16 @@ index cb8e4e57e8..b4d795d5c1 100644
      message: 'Typed 11 chars',
    });
    expect(harness.typeText).toHaveBeenCalledWith(
-@@ -121,7 +127,43 @@ test('omits textEntryRoute when the owner types blind, exactly as the leaf did',
+@@ -108,7 +115,7 @@ test('resolves one admitted binding and reproduces the retired leaf result exact
+ 
+ test('omits textEntryRoute when the owner types blind, exactly as the leaf did', async () => {
+   const harness = runtimeHarness();
+-  harness.typeText.mockResolvedValueOnce(undefined as never);
++  harness.typeText.mockResolvedValueOnce(undefined);
+ 
+   const resolved = await resolveBoundTypeTextRuntime({
+     platformServices: daemonPlatformServicesFixture(),
+@@ -121,7 +128,43 @@ test('omits textEntryRoute when the owner types blind, exactly as the leaf did',
    const result = await resolved.typeText({ text: 'hi', delayMs: 0 }, {});
  
    expect('textEntryRoute' in result).toBe(false);
@@ -823,207 +307,6 @@ index 0000000000..88821e89ac
 +    Object.entries(outcome).filter(([, value]) => value !== undefined),
 +  ) as ActuationOutcome;
 +}
-diff --git a/packages/daemon/src/execution/interaction/internal/interaction-touch-actuation-outcome.test.ts b/packages/daemon/src/execution/interaction/internal/interaction-touch-actuation-outcome.test.ts
-index 9e277382eb..d173ddb913 100644
---- a/packages/daemon/src/execution/interaction/internal/interaction-touch-actuation-outcome.test.ts
-+++ b/packages/daemon/src/execution/interaction/internal/interaction-touch-actuation-outcome.test.ts
-@@ -12,16 +12,21 @@ import {
-   mockTapPoint,
-   resetGetRuntimeFixture,
- } from '../../__tests__/interaction-get-runtime-fixture.ts';
--import { makeStaleRefSession, makeTwoButtonNodes } from './__tests__/interaction-touch-fixtures.ts';
-+import {
-+  contextFromFlags,
-+  makeStaleRefSession,
-+  makeTwoButtonNodes,
-+} from './__tests__/interaction-touch-fixtures.ts';
- import { handleInteractionCommands } from '../index.ts';
- import { touchCreateCommandSurface } from '../../../__tests__/support/touch-command-surface-fake.ts';
--import { contextFromFlags } from './__tests__/interaction-touch-fixtures.ts';
-+import { mergeDirectIosRunnerActuation } from './interaction-actuation-runner.ts';
- 
- /**
-  * The actuation outcome report on interaction success responses: the daemon
-  * owns targeting/geometry for runtime-resolved interactions, a delegated
-  * direct dispatch discloses its coordinateFallback, and the direct runner
-- * payload path carries no report — the platform runner owns that outcome.
-+ * payload path merges the runner's own outcome defensively. An old runner
-+ * that omits the object reads unknown — never a purer mechanism.
-  */
- 
- beforeEach(() => {
-@@ -120,7 +125,7 @@ test('an undelegated selector click carries no fallback facts', async () => {
-   expect(actuation?.mechanismFallback).toBeUndefined();
- });
- 
--test('the direct runner payload path carries no actuation report', async () => {
-+test('an old direct runner reports unknown facts without a purity upgrade', async () => {
-   const sessionStore = makeSessionStore();
-   const sessionName = 'actuation-direct-success';
-   publishTreeSession(sessionStore, sessionName);
-@@ -134,7 +139,82 @@ test('the direct runner payload path carries no actuation report', async () => {
-   expect(mockTapPoint).not.toHaveBeenCalled();
-   expect(response?.ok).toBe(true);
-   if (!response?.ok) return;
--  expect(response.data?.actuation).toBeUndefined();
-+  expect(response.data?.actuation).toEqual({
-+    version: 1,
-+    targeting: 'element',
-+    geometry: 'unknown',
-+    executor: 'unknown',
-+  });
-+});
-+
-+test('a direct runner actuation report merges its targeting geometry executor and fallback facts', async () => {
-+  const sessionStore = makeSessionStore();
-+  const sessionName = 'actuation-direct-full-report';
-+  publishTreeSession(sessionStore, sessionName);
-+  mockTapElementSelector.mockResolvedValueOnce({
-+    x: 60,
-+    y: 40,
-+    actuation: {
-+      version: 1,
-+      targeting: 'element',
-+      geometry: 'runner-element-frame',
-+      executor: 'xctest-synthesized-touch',
-+      coordinateFallback: { reason: 'non-hittable-coordinate' },
-+      mechanismFallback: {
-+        reason: 'synthesized-touch-unavailable',
-+        detail: 'event synthesis failed',
-+      },
-+    },
-+  });
-+
-+  const response = await runInteraction(sessionStore, sessionName, 'click', ['label=Continue'], {
-+    maestro: { allowNonHittableCoordinateFallback: true },
-+  });
-+
-+  expect(response?.ok).toBe(true);
-+  if (!response?.ok) return;
-+  expect(response.data?.actuation).toEqual({
-+    version: 1,
-+    targeting: 'element',
-+    geometry: 'runner-element-frame',
-+    executor: 'xctest-synthesized-touch',
-+    coordinateFallback: { reason: 'non-hittable-coordinate' },
-+    mechanismFallback: {
-+      reason: 'synthesized-touch-unavailable',
-+      detail: 'event synthesis failed',
-+    },
-+  });
-+});
-+
-+test('a malformed direct runner actuation slice is discarded field by field', async () => {
-+  const sessionStore = makeSessionStore();
-+  const sessionName = 'actuation-direct-malformed-report';
-+  publishTreeSession(sessionStore, sessionName);
-+  mockTapElementSelector.mockResolvedValueOnce({
-+    x: 60,
-+    y: 40,
-+    actuation: {
-+      targeting: 'not-a-targeting',
-+      geometry: 'runner-expected-point',
-+      executor: 'runner-magically-semantic',
-+      coordinateFallback: { detail: 42 },
-+      mechanismFallback: { reason: 'synthesized-touch-unavailable' },
-+    },
-+  });
-+
-+  const response = await runInteraction(sessionStore, sessionName, 'click', ['label=Continue'], {
-+    maestro: { allowNonHittableCoordinateFallback: true },
-+  });
-+
-+  expect(response?.ok).toBe(true);
-+  if (!response?.ok) return;
-+  expect(response.data?.actuation).toEqual({
-+    version: 1,
-+    targeting: 'element',
-+    geometry: 'runner-expected-point',
-+    executor: 'unknown',
-+    mechanismFallback: { reason: 'synthesized-touch-unavailable' },
-+  });
- });
- 
- test('the backend actuation fragment merges into the response outcome', async () => {
-@@ -175,3 +255,54 @@ test('the backend actuation fragment merges into the response outcome', async ()
-     mechanismFallback: { reason: 'automation-helper-input-not-confirmed' },
-   });
- });
-+
-+test('an expected point supplied to the direct runner defaults to its coordinate fallback fact', () => {
-+  expect(
-+    mergeDirectIosRunnerActuation({
-+      report: undefined,
-+      expectedPointSupplied: true,
-+      usedNonHittableCoordinateFallback: false,
-+    }).coordinateFallback,
-+  ).toEqual({ reason: 'expected-point-coordinate' });
-+});
-+
-+test('a runner coordinate fallback fact wins over the daemon inference', () => {
-+  expect(
-+    mergeDirectIosRunnerActuation({
-+      report: {
-+        coordinateFallback: { reason: 'non-hittable-coordinate', detail: 'runner-detail' },
-+      },
-+      expectedPointSupplied: true,
-+      usedNonHittableCoordinateFallback: false,
-+    }).coordinateFallback,
-+  ).toEqual({ reason: 'non-hittable-coordinate', detail: 'runner-detail' });
-+});
-+
-+test('a skewed runner report cannot retarget the daemon-owned selector fact', () => {
-+  expect(
-+    mergeDirectIosRunnerActuation({
-+      report: {
-+        targeting: 'point',
-+        geometry: 'runner-element-frame',
-+        executor: 'xctest-coordinate',
-+      },
-+      expectedPointSupplied: false,
-+      usedNonHittableCoordinateFallback: false,
-+    }),
-+  ).toEqual({
-+    version: 1,
-+    targeting: 'element',
-+    geometry: 'runner-element-frame',
-+    executor: 'xctest-coordinate',
-+  });
-+});
-+
-+test('contradictory runner geometry suppresses the expected-point inference', () => {
-+  expect(
-+    mergeDirectIosRunnerActuation({
-+      report: { geometry: 'runner-element-frame', executor: 'xctest-coordinate' },
-+      expectedPointSupplied: true,
-+      usedNonHittableCoordinateFallback: false,
-+    }).coordinateFallback,
-+  ).toBeUndefined();
-+});
-diff --git a/packages/daemon/src/execution/interaction/internal/interaction-touch-direct-ios.ts b/packages/daemon/src/execution/interaction/internal/interaction-touch-direct-ios.ts
-index d4ee94c3de..6b5584bccd 100644
---- a/packages/daemon/src/execution/interaction/internal/interaction-touch-direct-ios.ts
-+++ b/packages/daemon/src/execution/interaction/internal/interaction-touch-direct-ios.ts
-@@ -22,6 +22,7 @@ import {
-   readInteractionResponseDataTransformCommand,
-   transformTouchResponseData,
- } from './interaction-touch-response.ts';
-+import { mergeDirectIosRunnerActuation } from './interaction-actuation-runner.ts';
- 
- /**
-  * How the Maestro-compatible direct iOS selector route dispatches or
-@@ -83,6 +84,11 @@ export async function dispatchDirectIosSelectorTap(
-       extra: {
-         ...extra,
-         ...maestroFallback.extra,
-+        actuation: mergeDirectIosRunnerActuation({
-+          report: data.actuation,
-+          expectedPointSupplied: selector.expectedPoint !== undefined,
-+          usedNonHittableCoordinateFallback: maestroFallback.used,
-+        }),
-       },
-     });
-     return {
 diff --git a/packages/daemon/src/execution/type-text-runtime.ts b/packages/daemon/src/execution/type-text-runtime.ts
 index eb6cfbbe82..d14fbe0633 100644
 --- a/packages/daemon/src/execution/type-text-runtime.ts
@@ -1058,10 +341,10 @@ index eb6cfbbe82..d14fbe0633 100644
    };
  }
 diff --git a/packages/platform-apple/src/interactions.test.ts b/packages/platform-apple/src/interactions.test.ts
-index ee1a2e9af7..a114e132e7 100644
+index c217dcb346..4c279a01cb 100644
 --- a/packages/platform-apple/src/interactions.test.ts
 +++ b/packages/platform-apple/src/interactions.test.ts
-@@ -657,8 +657,7 @@ test('iosRunnerOverrides rejects macOS desktop scroll duration above the shared
+@@ -676,8 +676,7 @@ test('iosRunnerOverrides rejects macOS desktop scroll duration above the shared
  
  // #1588 widened `Interactor.type` to a bag purely so a `textEntryRoute` string
  // could escape the runner. This narrowing replaced it: the runner wire payload
@@ -1071,7 +354,7 @@ index ee1a2e9af7..a114e132e7 100644
  test('iosRunnerOverrides narrows the runner type payload to the text-entry route', async () => {
    mockRunAppleRunnerCommand.mockResolvedValueOnce({
      textEntryRoute: 'synthesized-first-responder',
-@@ -680,6 +679,57 @@ test('iosRunnerOverrides narrows the runner type payload to the text-entry route
+@@ -699,6 +698,57 @@ test('iosRunnerOverrides narrows the runner type payload to the text-entry route
    });
  });
  
@@ -1130,7 +413,7 @@ index ee1a2e9af7..a114e132e7 100644
    mockRunAppleRunnerCommand.mockResolvedValueOnce({ textEntryRoute: 'unmodelled-route' });
  
 diff --git a/packages/platform-apple/src/interactions.ts b/packages/platform-apple/src/interactions.ts
-index c7d0df8d2c..a5bc9c388f 100644
+index 989870dcbb..c188e4ed81 100644
 --- a/packages/platform-apple/src/interactions.ts
 +++ b/packages/platform-apple/src/interactions.ts
 @@ -1,4 +1,9 @@
@@ -1141,9 +424,9 @@ index c7d0df8d2c..a5bc9c388f 100644
 +  type ActuationExecutor,
 +} from '@agent-device/contracts/actuation-outcome';
  import { singlePointerPlanEndpoints } from '@agent-device/gestures/gesture-plan';
- import type { GesturePlan } from '@agent-device/contracts/gesture-plan-types';
+ import type { GesturePlan, GestureViewportScope } from '@agent-device/contracts/gesture-plan-types';
  import {
-@@ -337,7 +342,46 @@ async function runSingleApplePress(
+@@ -332,7 +337,46 @@ async function runSingleApplePress(
   */
  function readTypeTextBackendResult(result: Record<string, unknown>): TypeTextBackendResult {
    const route = result.textEntryRoute;

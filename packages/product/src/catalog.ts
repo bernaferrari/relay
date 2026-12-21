@@ -60,6 +60,7 @@ export type ProductTestSummary = {
   /** Why the Test cannot run yet ("A step needs fixing"), when it cannot. */
   setupIssue?: string;
   recentRun?: ProductRunSummary;
+  recentResults?: readonly Pick<ProductRunSummary, "phase" | "outcome" | "captureSummary">[];
   /** Recent runs keep flipping between passing and not passing. */
   flaky?: boolean;
   /** Where the Test runs, from its latest Run, else its recording's device. */
@@ -597,6 +598,18 @@ function projectTestSummary(
     updatedAt: test.updatedAt,
     href: routeUrls.test(test.id),
     ...(recentRun ? { recentRun } : {}),
+    ...(history.length > 1
+      ? {
+          recentResults: history
+            .slice(0, 8)
+            .reverse()
+            .map(({ phase, outcome, captureSummary }) => ({
+              phase,
+              ...(outcome ? { outcome } : {}),
+              ...(captureSummary ? { captureSummary } : {}),
+            })),
+        }
+      : {}),
     ...(flaky ? { flaky } : {}),
     ...(platform ? { platform } : {}),
     ...(thumbnailUri ? { thumbnailUri } : {}),

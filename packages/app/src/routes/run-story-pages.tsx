@@ -1,4 +1,4 @@
-import { traceVideoInterval } from "../data/run-report-media";
+import { videoSteps } from "../data/run-report-media";
 import { RunTestLink } from "./run-test-link";
 import { Tabs } from "@relay/ui-react/components/tabs";
 import { RunViewTabs } from "../components/run-view-tabs";
@@ -14,6 +14,8 @@ import { runQueryKeys } from "../data/run-queries";
 import { catalogQueryKeys } from "../data/catalog-queries";
 import { formatDuration, storyFromJob, storyFromReport } from "../data/run-story";
 import { RunStoryView, type RunStoryStatus } from "./run-story";
+import { RunComparison } from "./run-comparison";
+import { CopyForAgent } from "../components/copy-for-agent";
 import { RunStoryFailure } from "./run-story-failure";
 import { LiveNativeRunPreview } from "./live-native-run-preview";
 import type { ProductRunState } from "../data/run-product-service";
@@ -26,7 +28,6 @@ function savedStatus(report: ProductRunReportOverview): RunStoryStatus {
   if (report.outcome === "uncertain") return "review";
   if (report.outcome && report.outcome !== "passed") return "failed";
   if (report.captureReview?.items.some((item) => item.status === "issue")) return "failed";
-  if (report.captureReview?.items.some((item) => item.status === "pending")) return "review";
   return "passed";
 }
 
@@ -87,7 +88,8 @@ export function SavedRunStory({
   for (const item of evidenceShots) {
     inline.set(`evidence:${item.id}`, item.media!.src);
     // Frame ids and evidence ids are the same path when the report embeds frames.
-    if (item.media!.src.startsWith("data:")) inline.set(item.id, item.media!.src);
+    if (!item.media!.load && /^(?:data:image\/|blob:|\/(?!\/))/u.test(item.media!.src))
+      inline.set(item.id, item.media!.src);
   }
   if (
     evidenceShots.length &&
@@ -106,6 +108,9 @@ export function SavedRunStory({
       })),
     });
   }
+  const visibleActionIds = new Set(
+    steps.flatMap((step) => step.actions.map((action) => action.id)),
+  );
   const captures = report.captureReview?.items ?? [];
   const pending = captures.filter((item) => item.status === "pending").length;
   // Show the failed step with its check or repair action.
@@ -113,6 +118,28 @@ export function SavedRunStory({
   const failedStep = failedIndex >= 0 ? steps[failedIndex] : undefined;
   const failedAction = failedStep?.actions.find((action) => action.state === "failed");
   const fixable = Boolean(testId && failedStep && stepTitles[failedStep.id]);
+  const investigate = ["failed", "blocked", "review"].includes(savedStatus(report));
+  const history = useQuery({
+    queryKey: ["catalog", "prior-runs", testId, report.runId],
+    queryFn: () => runService.listTestRuns!(testId!),
+    enabled: Boolean(investigate && testId && runService.listTestRuns),
+    retry: false,
+    staleTime: 30000,
+  });
+  const current = history.data?.find((run) => run.id === report.runId);
+  const priorPass =
+    current &&
+    history.data
+      ?.filter(
+        (run) =>
+          run.testId === current.testId &&
+          run.appMapId === current.appMapId &&
+          run.targetName === current.targetName &&
+          run.outcome === "passed" &&
+          !run.captureSummary?.issue &&
+          (run.finishedAt ?? run.queuedAt) < current.queuedAt,
+      )
+      .sort((a, b) => (b.finishedAt ?? b.queuedAt) - (a.finishedAt ?? a.queuedAt))[0];
   const failureCard = failedStep ? (
     <RunStoryFailure
       step={failedStep}
@@ -156,11 +183,11 @@ export function SavedRunStory({
         ? {
             video: {
               media: report.video,
-              intervalFor: (actionId: string) => {
-                const items = report.traceSteps?.length ? report.traceSteps : report.timeline;
-                const item = items.find((entry) => entry.id === actionId);
-                return item ? traceVideoInterval(item, report.video!.clock) : undefined;
-              },
+              steps: videoSteps(
+                report.traceSteps?.length ? report.traceSteps : report.timeline,
+                report.video.clock,
+              ).filter((item) => visibleActionIds.has(item.id)),
+              diagnostics: report.diagnostics,
             },
           }
         : {})}
@@ -171,11 +198,34 @@ export function SavedRunStory({
       {...(runService.reviewCapture ? { onReview: review } : {})}
       crumbs={<RunTestLink testId={testId} />}
       {...(summary ? { summary } : {})}
-      {...(notice || failureCard
+      {...(notice || failureCard || investigate
         ? {
             notice: (
               <>
                 {failureCard}
+                {investigate ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <CopyForAgent key={report.runId} report={report} testId={testId} />
+                    {priorPass ? (
+                      <RunComparison
+                        key={priorPass.id}
+                        previous={priorPass.id}
+                        report={report}
+                        service={runService}
+                      />
+                    ) : null}
+                    {priorPass ? (
+                      <Link
+                        to="/runs/$runId"
+                        params={{ runId: priorPass.id }}
+                        className="text-xs underline underline-offset-4"
+                      >
+                        Previous pass ·{" "}
+                        {new Date(priorPass.finishedAt ?? priorPass.queuedAt).toLocaleString()}
+                      </Link>
+                    ) : null}
+                  </div>
+                ) : null}
                 {notice}
               </>
             ),

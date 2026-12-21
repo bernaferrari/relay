@@ -4,6 +4,7 @@
  * through the shared liveness state instead of blocking on adb/simctl. */
 import {
   getActiveJobs,
+  resolveActiveRelayModelProvider,
   getJob,
   listConnectedTargets,
   listJobs,
@@ -14,6 +15,7 @@ import {
 import { scopedActiveJob } from "./job-routes.js";
 import { liveEventVisible } from "./live/live-event-scope.js";
 import { PRODUCT_VERSION } from "./server-meta.js";
+import { railDemo } from "./rail-demo.js";
 import { json } from "./http.js";
 import type { createSseHub } from "./sse.js";
 import type { ServerRouteInput } from "./server-route-input.js";
@@ -33,6 +35,17 @@ export async function handleServerLivenessRoute(
 ): Promise<boolean> {
   const { method, pathname, url, request, response, scope, sse, liveness } = input;
 
+  if (method === "GET" && pathname === "/demo/rail" && scope.localTrusted) {
+    response.writeHead(200, {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Content-Security-Policy":
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
+    });
+    response.end(railDemo(url.searchParams.get("scenario")));
+    return true;
+  }
+
   if (method === "GET" && pathname === "/health") {
     const visibleActiveJobs = getActiveJobs().filter(
       (job) =>
@@ -47,6 +60,7 @@ export async function handleServerLivenessRoute(
     json(response, 200, {
       ok: true,
       product: "relay",
+      ...(scope.localTrusted ? { modelConfigured: localModelConfigured() } : {}),
       version: PRODUCT_VERSION,
       mode: "app-testing",
       pid: process.pid,
@@ -108,4 +122,9 @@ export async function handleServerLivenessRoute(
   }
 
   return false;
+}
+
+function localModelConfigured() {
+  const model = resolveActiveRelayModelProvider();
+  return model.provider === "openai-compatible" ? Boolean(model.baseURL) : Boolean(model.apiKey);
 }

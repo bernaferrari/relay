@@ -1,7 +1,7 @@
 import { InputNotDispatchedError, isTerminalInputError } from "../device/input-not-dispatched.js";
 import type { Device } from "../device/device.js";
 import { createHash } from "node:crypto";
-import { resolveStepPoint, type StepPoint } from "@relay/protocol";
+import { resolvePointForDevice, tapCaptureContext } from "./recipe-tap-geometry.js";
 import {
   pressIdentifier,
   pressRef,
@@ -45,112 +45,13 @@ import {
   reobserveScreenIdentities,
   resilientScreenIdentityMatch,
 } from "./recipe-runner-screen-identity.js";
-import {
-  nodeMatchesTarget,
-  refMatchesRecordedTarget,
-  resolveElementRelativePoint,
-} from "./recipe-target-match.js";
+import { nodeMatchesTarget, refMatchesRecordedTarget } from "./recipe-target-match.js";
 import type { RecipeStepContext } from "./recipe-runner-context.js";
 import { currentVerifiedScreen } from "./recipe-runner-context.js";
 import { rethrowIosMutationOutcomeUnknown } from "../ios/ios-mutation-policy.js";
-import { iosSnapshotInputEpoch } from "../ios/ios-snapshot-flight.js";
 import { currentTargetContext } from "../target/target-context.js";
-import { observeIosNativeViewport } from "../ios/ios-native-viewport.js";
-import { resolveIosLaunchBundleId } from "../ios/ios-app-launch.js";
 import { getRecipeAndroidLocalization } from "./recipe-localization.js";
 import { resolveLocalizedRecipeTarget } from "./recipe-localized-target.js";
-
-function snapshotBounds(nodes: SnapshotNode[]): { width: number; height: number } | undefined {
-  let width = 0;
-  let height = 0;
-  for (const node of nodes) {
-    if (!node.rect) continue;
-    width = Math.max(width, node.rect.x + node.rect.width);
-    height = Math.max(height, node.rect.y + node.rect.height);
-  }
-  return width > 0 && height > 0
-    ? { width: Math.round(width), height: Math.round(height) }
-    : undefined;
-}
-
-type RuntimeBoundsCacheEntry = {
-  inputEpoch: number;
-  pending: Promise<{ width: number; height: number } | undefined>;
-};
-
-/**
- * Legacy snapshot geometry for Android/browser callers. iOS reads the current
- * window for each distinct point action, including manual changes without a
- * confirmed Relay input. A tap reuses its resolved point within that action.
- */
-const runtimeBoundsCache = new WeakMap<Device, RuntimeBoundsCacheEntry>();
-
-async function runtimeBounds(
-  device: Device,
-  expectedIosAppBundleId?: string,
-): Promise<{ width: number; height: number } | undefined> {
-  let serial = "";
-  let context: ReturnType<typeof currentTargetContext> | undefined;
-  try {
-    context = currentTargetContext();
-    if (context.kind === "device") serial = context.serial;
-  } catch {
-    serial = "";
-  }
-  const iosTarget = context?.kind === "device" && context.platform === "ios" ? context : undefined;
-  if (iosTarget) {
-    try {
-      const origin = await rememberedTargetApplication(iosTarget);
-      const appBundleId = resolveIosLaunchBundleId(origin ?? "");
-      if (
-        expectedIosAppBundleId &&
-        appBundleId !== resolveIosLaunchBundleId(expectedIosAppBundleId)
-      )
-        throw new Error("Relay is not bound to the recorded application");
-      const inputEpoch = iosSnapshotInputEpoch(serial);
-      const bounds = await observeIosNativeViewport(serial, appBundleId);
-      const currentApplication = await rememberedTargetApplication(iosTarget);
-      if (iosSnapshotInputEpoch(serial) !== inputEpoch || currentApplication !== origin)
-        throw new Error("The application or confirmed input changed during the bounds read");
-      return bounds;
-    } catch (error) {
-      throw new InputNotDispatchedError(
-        "Relay could not verify the current application bounds before using this point. Check the device before trying again.",
-        { cause: error },
-      );
-    }
-  }
-  const inputEpoch = iosSnapshotInputEpoch(serial);
-  const cached = runtimeBoundsCache.get(device);
-  if (cached && cached.inputEpoch === inputEpoch) return cached.pending;
-  const pending = snapshot(device)
-    .then(snapshotBounds)
-    .catch(() => undefined);
-  runtimeBoundsCache.set(device, { inputEpoch, pending });
-  return pending;
-}
-
-async function resolvePointForDevice(
-  device: Device,
-  point: StepPoint,
-  mirrorX = false,
-  expectedIosAppBundleId?: string,
-): Promise<{ x: number; y: number }> {
-  if (point.relativeTo) {
-    const resolved = resolveElementRelativePoint(await snapshot(device), point.relativeTo);
-    return { x: resolved.x, y: resolved.y };
-  }
-  const bounds = await runtimeBounds(device, expectedIosAppBundleId);
-  const logicalPoint =
-    point.anchor && point.referenceBounds
-      ? resolveStepPoint(point, bounds ?? point.referenceBounds)
-      : { x: point.x, y: point.y };
-  // agent-device's XCTest runner accepts logical application coordinates even
-  // when raw snapshot children arrive in a portrait-native buffer.
-  return mirrorX && bounds
-    ? { x: Math.max(0, bounds.width - logicalPoint.x), y: logicalPoint.y }
-    : logicalPoint;
-}
 
 export function isRightToLeftRun(variables?: Record<string, string>): boolean {
   const locale = (variables?.language ?? variables?.locale ?? "").trim().toLowerCase();
@@ -262,6 +163,8 @@ async function tapTarget(
   method?: string;
   bounds?: { x: number; y: number; width: number; height: number };
   point?: { x: number; y: number };
+  tapAt?: number;
+  viewport?: { width: number; height: number };
   activationTransport?: ActivationTransportEvidence;
   selectorFailures?: NamedControlResolutionFailure[];
   treeQuality?: AccessibilityTreeQuality;
@@ -377,6 +280,7 @@ async function tapTarget(
   }
   if (named) {
     let pressed = named;
+    const capture = tapCaptureContext(device);
     try {
       if (verifiedNodes && selectedPlatform() === "android") {
         const sequence = activationTransportSequence();
@@ -403,6 +307,7 @@ async function tapTarget(
       method: pressed.method,
       bounds: pressed.bounds,
       point: pressed.point,
+      ...capture,
       ...(pressed.activationTransport ? { activationTransport: pressed.activationTransport } : {}),
       ...(pressed.selectorFailures ? { selectorFailures: pressed.selectorFailures } : {}),
       treeQuality: accessibilityTreeQuality(nodes),
@@ -428,6 +333,7 @@ async function tapTarget(
     );
   }
   const attempts: { strategy: string; run: () => Promise<void> }[] = [];
+  let capture: ReturnType<typeof tapCaptureContext> | undefined;
   let attemptedPoint: { x: number; y: number } | undefined;
   if (target.identifier)
     attempts.push({
@@ -461,6 +367,8 @@ async function tapTarget(
       run: async () => {
         const point = resolveSnapshotTargetPoint(await snapshot(device), target, region);
         if (!point) throw new Error("regional snapshot target was absent or ambiguous");
+        attemptedPoint = point;
+        capture = tapCaptureContext(device);
         await pressPoint(device, point.x, point.y, repeated);
       },
     });
@@ -484,6 +392,7 @@ async function tapTarget(
             context?.recordingIosAppBundleId,
           ));
         attemptedPoint = point;
+        capture = tapCaptureContext(device);
         await pressPoint(device, point.x, point.y, repeated);
       },
     });
@@ -495,13 +404,15 @@ async function tapTarget(
       return {
         strategy: a.strategy,
         method: a.strategy,
-        ...(attemptedPoint ? { point: attemptedPoint } : {}),
+        ...(attemptedPoint ? { point: attemptedPoint, ...capture } : {}),
       };
     } catch (err) {
       if (err instanceof InputNotDispatchedError) throw err;
       if (isTerminalInputError(err)) {
         throw err;
       }
+      attemptedPoint = undefined;
+      capture = undefined;
       rethrowIosMutationOutcomeUnknown(err);
       if (isCancel(err)) throw err;
       // Losing the device lane is not a locator problem. Folding it into
@@ -580,7 +491,13 @@ async function tapRecordedTarget(
           method: hit.method ?? hit.strategy,
           strategy: hit.strategy,
           ...(hit.bounds ? { bounds: hit.bounds } : {}),
-          ...(hit.point ? { point: hit.point } : {}),
+          ...(hit.point
+            ? {
+                point: hit.point,
+                tapAt: hit.tapAt,
+                ...(hit.viewport ? { viewport: hit.viewport } : {}),
+              }
+            : {}),
           ...(hit.activationTransport ? { activationTransport: hit.activationTransport } : {}),
           ...(hit.selectorFailures ? { selectorFailures: hit.selectorFailures } : {}),
           ...(hit.treeQuality ? { treeQuality: hit.treeQuality } : {}),

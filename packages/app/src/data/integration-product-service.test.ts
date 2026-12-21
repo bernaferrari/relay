@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  agentHandoff,
   composeProductIssue,
   createIntegrationsProductService,
 } from "./integration-product-service";
@@ -96,4 +97,31 @@ describe("integration and issue handoff product service", () => {
     expect(batch.source).toEqual({ kind: "batch", id: "batch-1" });
     expect(batch.body).not.toMatch(/rootDir|jobIds/iu);
   });
+});
+
+it("copies a bounded reproduction and only redacted evidence references", () => {
+  const text = agentHandoff({
+    runId: "run-1",
+    title: "Booking",
+    testId: "test-1",
+    outcome: "product-failure",
+    evidence: [],
+    timeline: [
+      {
+        id: "check",
+        title: "Receipt",
+        index: 1,
+        state: "failed",
+        expected: "Confirmed",
+        observed: "Sold out",
+        framePaths: ["https://example.com/frame?token=private"],
+        evidenceCount: 1,
+      },
+    ],
+  });
+  expect(text).toContain("relay run test-1");
+  expect(text).toContain("relay inspect run-1");
+  expect(text).toContain("Expected: Confirmed");
+  expect(text).toContain("Observed: Sold out");
+  expect(text).not.toContain("private");
 });

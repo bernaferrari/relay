@@ -1,3 +1,4 @@
+import { useRailDemo } from "./first-test";
 import { useNewTestPreviewSession } from "./use-new-test-preview-session";
 import { createRecordingSetupAdmission } from "../data/recording-setup-admission";
 import { useNativeAppStartContext } from "./use-native-app-start-context";
@@ -57,6 +58,7 @@ export function NewTestPage() {
   } = useRouteContext({
     from: "__root__",
   });
+  const demo = useRailDemo(platform);
   const rawSearch = useLocation({ select: (state) => state.search });
   const search = rawSearch as Readonly<Record<string, unknown>>;
   const requestedAppId = typeof search.app === "string" ? search.app : undefined;
@@ -123,6 +125,7 @@ export function NewTestPage() {
     requestedTargetId,
     startsFromPath,
     requestedSite,
+    deviceOnly: wantsDevice,
     spaces: savedBrowsers.data,
   });
   const deviceOnly =
@@ -580,6 +583,7 @@ export function NewTestPage() {
         {setupMode === "website" && setupOpen ? (
           <NewTestQuickStart
             recent={recentWebsites(savedBrowsers.data ?? [])}
+            sample={demo.data ?? undefined}
             setupStatus={
               accounts.isError || savedBrowsers.isError
                 ? "unavailable"

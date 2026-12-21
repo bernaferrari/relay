@@ -43,6 +43,7 @@ const authoringMethods = [
 ] as const;
 
 export function NewTestQuickStart({
+  sample,
   onDescribe,
   recent,
   progress,
@@ -61,6 +62,7 @@ export function NewTestQuickStart({
   onAddressChange,
 }: {
   /** Prefilled website, e.g. from "New test as this account". */
+  sample?: string;
   initialAddress?: string;
   address?: string;
   /** Preselected saved login for the prefilled website. */
@@ -197,15 +199,31 @@ export function NewTestQuickStart({
               id="new-test-address-hint"
               aria-live="polite"
             >
-              {invalidAddress
-                ? issue
-                : describing || missingAccount || setupStatus !== "ready"
-                  ? "Enter the page where the test should start."
-                  : account
-                    ? "Relay opens the site here using the selected account."
-                    : "Relay opens the site here in a fresh browser."}
+              {sample && !describing && value === sample
+                ? "Reserve seats, then add a check for “Booking confirmed”."
+                : invalidAddress
+                  ? issue
+                  : describing || missingAccount || setupStatus !== "ready"
+                    ? "Enter the page where the test should start."
+                    : account
+                      ? "Relay opens the site here using the selected account."
+                      : "Relay opens the site here in a fresh browser."}
             </p>
           </div>
+          {sample && !value && !describing ? (
+            <Button
+              type="button"
+              className="w-fit"
+              variant="outline"
+              disabled={busy}
+              onClick={() => {
+                changeAddress(sample);
+                setChosen("");
+              }}
+            >
+              Try the train booking sample
+            </Button>
+          ) : null}
           {setupStatus === "unavailable" ? (
             <div
               role="alert"

@@ -15,6 +15,10 @@ const QUOTED_TARGET = /\((?:label|text|identifier|id) "(.+?)"\)/u;
 /** Exact runner phrasings seen in persisted runs, as sentences a person can repeat. */
 const PHRASES: readonly [RegExp, (match: RegExpExecArray, line: string) => string][] = [
   [
+    /^"(?:text|label) "(.+)"" not visible after (\d+)s$/u,
+    (match) => `“${match[1]}” did not appear within ${match[2]} seconds.`,
+  ],
+  [
     /Text entry verification failed: the field readback does not match/iu,
     () => "Relay typed the text, but the field showed something different.",
   ],
@@ -150,4 +154,56 @@ function cleanLine(line: string): string {
       .replace(/^✗\s*/u, "")
       .trim()
   );
+}
+
+/** Describe a failed visible-text assertion from its own retained post-step
+ * headings. A heading is context, never proof of a replacement or a pass. */
+export function visibleCheckEvidence(
+  error: unknown,
+  step: { id?: unknown; title?: unknown; status?: unknown },
+  artifacts: readonly unknown[],
+): { expected: string; observed: string } | undefined {
+  if (
+    step.status !== "error" ||
+    typeof step.id !== "string" ||
+    !step.id ||
+    typeof error !== "string"
+  )
+    return;
+  const match = /^expect: "text "(.+)"" not visible after (\d+)s$/u.exec(error);
+  if (!match || step.title !== `check text "${match[1]}" visible`) return;
+  const headings = new Set<string>();
+  for (const artifact of artifacts) {
+    if (
+      !artifact ||
+      typeof artifact !== "object" ||
+      !("kind" in artifact) ||
+      artifact.kind !== "ui-tree" ||
+      !("data" in artifact)
+    )
+      continue;
+    const data = artifact.data as { stepId?: unknown; phase?: unknown; nodes?: unknown } | null;
+    if (data?.stepId !== step.id || data.phase !== "after" || !Array.isArray(data.nodes)) continue;
+    for (const node of data.nodes) {
+      if (node?.visibleToUser !== true || !["h1", "h2", "h3", "heading"].includes(node.role))
+        continue;
+      const label = node.content ?? node.label;
+      if (
+        typeof label !== "string" ||
+        !label.trim() ||
+        label.length > 80 ||
+        /[\r\n@]|https?:|\d{5,}|password|token|secret|authorization/iu.test(label)
+      )
+        continue;
+      headings.add(`“${label.trim()}”`);
+      if (headings.size === 3) break;
+    }
+    break;
+  }
+  return {
+    expected: match[1]!,
+    observed: headings.size
+      ? `Visible headings: ${[...headings].join(" · ")}`
+      : `Text did not appear within ${match[2]} seconds.`,
+  };
 }

@@ -598,6 +598,7 @@ export const coreOperationOutputSchemas = {
   "target-worker.list": z.object({ workers: z.array(targetWorkerOutputSchema) }).strict(),
   "system.health.get": z
     .object({
+      modelConfigured: z.boolean().optional(),
       ok: z.boolean(),
       product: z.string().min(1),
       version: z.string().min(1),

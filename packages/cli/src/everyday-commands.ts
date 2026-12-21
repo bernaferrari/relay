@@ -5,6 +5,7 @@
  */
 import { summarizeTargetOperationResult } from "@relay/protocol";
 import { tokenize, type ParsedTokens } from "./cli-argv.js";
+import { agentHost, setupAgent } from "./agent-setup.js";
 import { runCiCommand } from "./ci-command.js";
 import { parseCli } from "./config.js";
 import { classifyError, ExitCode, UsageError } from "./errors.js";
@@ -21,7 +22,9 @@ import {
 } from "./everyday-names.js";
 import { renderEverydayHelp } from "./everyday-help.js";
 import { runFixCommand } from "./fix-command.js";
-import { formatInitResult, runInitCommand } from "./init-command.js";
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { formatInitResult, runInitCommand, yamlFor } from "./init-command.js";
 import { invokeOperation, type ClientFactory } from "./invoke.js";
 import type { LocalServerResult } from "./local-server.js";
 import { cliPackageVersion } from "./outcome-runner.js";
@@ -78,7 +81,7 @@ const connectionFlags = [
 ] as const;
 const verbFlags: Record<Verb, readonly string[]> = {
   version: [],
-  init: ["--url"],
+  init: ["--url", "--agent"],
   apps: [],
   tests: ["--app"],
   runs: ["--app"],
@@ -102,7 +105,7 @@ function assertFlags(verb: Verb, tokens: ParsedTokens): void {
     "--version",
     "--wait",
     ...(verb === "devices" ? ["--all"] : []),
-    ...(verb === "init" ? ["--force"] : []),
+    ...(verb === "init" ? ["--force", "--verify", "--confirm"] : []),
     ...(verb === "ci" ? ["--confirm"] : []),
   ]);
   for (const flag of tokens.switches) {
@@ -239,8 +242,19 @@ export async function runEverydayCommand(
       else deps.streams.stdout.write(`relay ${version}\n`);
       return ExitCode.success;
     }
+    let setup:
+      | {
+          agent: Awaited<ReturnType<typeof setupAgent>>;
+          project: Awaited<ReturnType<typeof runInitCommand>>;
+        }
+      | undefined;
     if (verb === "init") {
       if (args.length) throw new UsageError("Expected: relay init [--url <url>] [--force]");
+      const selectedHost = tokens.values.get("--agent");
+      const host = selectedHost ? agentHost(selectedHost) : undefined;
+      const verify = tokens.switches.has("--verify");
+      if ((verify && !host) || (tokens.switches.has("--confirm") && !verify))
+        throw new UsageError("Use relay init --agent <host> --verify [--confirm]");
       const explicitUrl = tokens.values.get("--url");
       const result = await runInitCommand({
         cwd: callerCwd(deps.env),
@@ -248,8 +262,64 @@ export async function runEverydayCommand(
         force: tokens.switches.has("--force"),
         env: deps.env,
       });
-      output.result(operationId, result, true, formatInitResult(result));
-      return ExitCode.success;
+      if (host) {
+        const agent = await setupAgent(
+          callerCwd(deps.env),
+          host,
+          config.connection,
+          tokens.values.get("--credential-source") ?? deps.env.RELAY_CREDENTIAL_SOURCE,
+          Boolean(result.mobilePath),
+        );
+        result.nextSteps = result.nextSteps.filter(
+          (step) => !step.startsWith("Connect a coding agent"),
+        );
+        if (agent.modelConfigured !== null) {
+          result.needsModelKey = !agent.modelConfigured;
+          result.nextSteps = result.nextSteps.filter((step) => !step.startsWith("Set a model key"));
+          if (result.needsModelKey && result.scaffold)
+            result.nextSteps.unshift(
+              "Configure a model in Relay Settings for the starter check, or use relay guide record for model-free tests.",
+            );
+        }
+        const status = agent.connectorReady ? "READY" : "NOT READY";
+        if (verify && agent.connectorReady && result.scaffold) {
+          if (
+            agent.modelConfigured === false &&
+            (await readFile(resolve(callerCwd(deps.env), result.scaffold.testPath), "utf8")) ===
+              yamlFor(result.scaffold.url)
+          ) {
+            const next =
+              "Configure a model in Relay Settings and retry --verify, or record a model-free test using relay guide record.";
+            output.result(
+              operationId,
+              { ...result, nextSteps: [next], agent, verification: { status: "blocked", next } },
+              false,
+              [agent.file, agent.skill, "Connector READY. Starter test blocked.", next].join("\n"),
+            );
+            return ExitCode.blocked;
+          }
+          setup = { agent, project: result };
+          if (!json)
+            deps.streams.stdout.write(
+              [agent.file, agent.skill, status, "Running the browser smoke test…", ""].join("\n"),
+            );
+        } else {
+          if (verify && !result.scaffold)
+            throw new UsageError(
+              "Verification requires a website. Pass --url or use relay guide record for mobile.",
+            );
+          output.result(
+            operationId,
+            { ...result, agent },
+            agent.connectorReady,
+            [formatInitResult(result), agent.file, agent.skill, status, agent.next].join("\n"),
+          );
+          return agent.connectorReady ? ExitCode.success : ExitCode.connection;
+        }
+      } else {
+        output.result(operationId, result, true, formatInitResult(result));
+        return ExitCode.success;
+      }
     }
     if (config.ensureLocalServer) await deps.ensureServer(config.connection.url);
     const client = deps.createClient(config);
@@ -359,7 +429,10 @@ export async function runEverydayCommand(
       return ExitCode.success;
     }
     let tests = (tokens.values.get("--test") ?? "").split("\u0000").filter(Boolean);
-    let app = onlyArgument(verb, args, "app") ?? tokens.values.get("--app");
+    let app =
+      setup?.project.scaffold?.testPath ??
+      onlyArgument(verb, args, "app") ??
+      tokens.values.get("--app");
     // `relay ci relay/tests`: save the files, then run exactly those Tests.
     if (app && (await isPath(cwd, app))) {
       output.heartbeat("Saving test files…");
@@ -372,7 +445,7 @@ export async function runEverydayCommand(
       app = apps[0];
       tests = applied.map((item) => item.testId);
     }
-    const device = tokens.values.get("--device");
+    const device = setup ? "browser" : tokens.values.get("--device");
     const outputPath = tokens.values.get("--output");
     const junit = tokens.values.get("--junit");
     const ci = await runCiCommand({
@@ -393,7 +466,12 @@ export async function runEverydayCommand(
       signal: abort.signal,
       pollIntervalMs: deps.pollIntervalMs,
     });
-    output.result(operationId, ci.report, ci.exitCode === ExitCode.success, ci.text);
+    output.result(
+      operationId,
+      setup ? { ...setup, verification: ci.report } : ci.report,
+      ci.exitCode === ExitCode.success,
+      ci.text,
+    );
     return ci.exitCode;
   } catch (error) {
     const classified = classifyError(error);

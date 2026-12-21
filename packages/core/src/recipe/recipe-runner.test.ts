@@ -291,7 +291,8 @@ describe("runRecipeStep tap gestures", () => {
     const job = {
       artifacts: [] as {
         kind: string;
-        data: { method?: string; bounds?: unknown; point?: unknown };
+        capturedAt: number;
+        data: { method?: string; bounds?: unknown; point?: unknown; tapAt?: number };
       }[],
     };
     await runRecipeStep(
@@ -308,6 +309,7 @@ describe("runRecipeStep tap gestures", () => {
     const recorded = job.artifacts.find((artifact) => artifact.kind === "target-resolution");
     assert.equal(recorded?.data.method, "point");
     assert.deepEqual(recorded?.data.point, { x: 240, y: 720 });
+    assert.ok(recorded?.data.tapAt && recorded.data.tapAt <= recorded.capturedAt);
     assert.deepEqual(recorded?.data.bounds, { x: 240, y: 720, width: 1, height: 1 });
   });
 

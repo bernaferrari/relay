@@ -6,7 +6,7 @@ import { RunNetworkPanel } from "../components/run-network-panel";
 import { RunLogPanel } from "../components/run-log-panel";
 /** @jsxImportSource react */
 import { RunPerformancePanel, performanceStepAt } from "../components/run-performance-panel";
-import { traceVideoInterval } from "../data/run-report-media";
+import { RunVideoPanel } from "./run-video-panel";
 import { StepMedia } from "./run-step-media";
 import { ReportVideoInspector } from "../components/report-video-inspector";
 import { Button } from "@relay/ui-react/components/button";
@@ -136,13 +136,13 @@ export function RunWorkbench({
     : listedFrames[selectedCapture];
   const [playing, setPlaying] = useState(false);
   useEffect(() => {
-    if (!playing || requestedPanel === "captures") return;
+    if (!playing || requestedPanel === "captures" || (view ?? requestedPanel) === "video") return;
     const timer = setTimeout(() => {
       if (selectedStepIndex >= report.timeline.length - 1) setPlaying(false);
       else onSelectStep(selectedStepIndex + 1);
     }, 1000);
     return () => clearTimeout(timer);
-  }, [playing, selectedStepIndex, report.timeline.length, onSelectStep, requestedPanel]);
+  }, [playing, selectedStepIndex, report.timeline.length, onSelectStep, requestedPanel, view]);
   const logs = report.evidence.find((section) => section.id === "logs")?.items ?? [];
   const network = report.evidence.find((section) => section.id === "network");
   const step = report.timeline[selectedStepIndex] ?? report.timeline[0];
@@ -219,7 +219,11 @@ export function RunWorkbench({
         />
         {report.video ? (
           <div className="border-t border-border p-5">
-            <ReportVideoInspector video={report.video} diagnostics={report.diagnostics} />
+            {report.traceSteps?.length ? (
+              <RunVideoPanel report={report} video={report.video} />
+            ) : (
+              <ReportVideoInspector video={report.video} diagnostics={report.diagnostics} />
+            )}
           </div>
         ) : null}
         {report.evidence
@@ -253,6 +257,16 @@ export function RunWorkbench({
     >
       <Tabs value={panel} onValueChange={selectView} className="flex min-h-0 flex-1 flex-col gap-0">
         <RunViewTabs report={report} value={panel} onSelect={selectView} />
+        {panel === "video" && report.video ? (
+          <TabsContent value="video" className="min-h-0 overflow-auto">
+            <RunVideoPanel
+              report={report}
+              video={report.video}
+              selectedStepIndex={selectedStepIndex}
+              onSelectStep={onSelectStep}
+            />
+          </TabsContent>
+        ) : null}
         {panel === "network" || panel === "logs" ? (
           <TabsContent value={panel} className="flex min-h-0 flex-1 flex-col">
             {panel === "network" ? (
@@ -264,7 +278,9 @@ export function RunWorkbench({
         ) : null}
         <div
           className={
-            panel === "network" || panel === "logs" ? "hidden" : "flex min-h-0 min-w-0 flex-1"
+            panel === "video" || panel === "network" || panel === "logs"
+              ? "hidden"
+              : "flex min-h-0 min-w-0 flex-1"
           }
         >
           <TestWorkspace
@@ -629,15 +645,6 @@ export function RunWorkbench({
                           missing={reviewItems.length > 0}
                         />
                       )
-                    ) : null}
-                    {panel === "video" && report.video ? (
-                      <div className="border-t border-border p-5">
-                        <ReportVideoInspector
-                          video={report.video}
-                          diagnostics={report.diagnostics}
-                          interval={traceVideoInterval(step, report.video.clock)}
-                        />
-                      </div>
                     ) : null}
                     {panel === "details" ? <StepReportDetails step={step} /> : null}
                   </ScrollArea>

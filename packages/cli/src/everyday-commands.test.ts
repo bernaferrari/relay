@@ -531,3 +531,16 @@ test("CI carries reviews from the workflow into its report", async () => {
   assert.equal(ci.report.totals.pendingReview, 2);
   assert.equal(ci.exitCode, ExitCode.verificationIncomplete);
 });
+
+test("a pass distinguishes pending screenshot review from failed checks", () => {
+  const result = formatVerdict({
+    runId: "demo",
+    title: "Demo",
+    summary: "All checks passed",
+    status: "passed",
+    steps: [],
+    review: { pending: 2 },
+  });
+  assert.match(result, /PASSED/u);
+  assert.match(result, /2 screenshots awaiting review \(exit 10\)/u);
+});

@@ -86,7 +86,7 @@ for (const path of [
 ]) {
   const guide = await readFile(resolve(repositoryRoot, path), "utf8");
   const setup = bashBlocks(guide)[0];
-  if (!setup || !/^pnpm (?:run )?dev:(?:web|desktop)\s*$/mu.test(setup)) {
+  if (!setup || !/^pnpm (?:run )?(?:dev:(?:web|desktop)|quick-start)\s*$/mu.test(setup)) {
     violations.push(`${path} must open the workspace in its first setup example.`);
   }
 }

@@ -1,3 +1,4 @@
+import { developmentPorts } from "./local-websites.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createServer as createHttpServer } from "node:http";
@@ -149,4 +150,13 @@ export default {...app, root:import.meta.dirname, plugins:[], publicDir:import.m
     if (originalRelayUrl === undefined) delete process.env.RELAY_URL;
     else process.env.RELAY_URL = originalRelayUrl;
   }
+});
+
+test("development suggestions include local web runtimes only, without duplicate listeners", () => {
+  assert.deepEqual(
+    developmentPorts(
+      "cnode\nn127.0.0.1:3000\nn[::1]:3000\nn*:8787\ncpostgres\nn*:5173\ncbun\nn*:5173",
+    ),
+    ["3000", "5173"],
+  );
 });

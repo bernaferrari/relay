@@ -14,6 +14,7 @@ import type { ReviewAction } from "./recording-review-presentation";
 type RecordingRecovery = ComponentProps<typeof RecordingProblem>["recovery"];
 
 export function RecordingTimelineSidebar({
+  suggestion,
   supportsChecks,
   captureReady,
   recoveryKind,
@@ -31,6 +32,7 @@ export function RecordingTimelineSidebar({
   checking,
   recordedActions,
 }: {
+  suggestion?: { text: string; gone: boolean; navigated: boolean; accept(): void; dismiss(): void };
   supportsChecks: boolean;
   captureReady: boolean;
   recoveryKind: RecordingInputOutcome["kind"];
@@ -102,7 +104,25 @@ export function RecordingTimelineSidebar({
       {recordedActions.length ? (
         <ScrollArea className="min-h-0">
           <RecordingActionList actions={recordedActions} />
-          {supportsChecks && captureReady && recordedActions.length === 1 ? (
+          {suggestion && captureReady && !hasRecovery ? (
+            <section
+              className="m-3 grid gap-2 rounded-lg border bg-card p-3 text-sm"
+              aria-label="Suggested check"
+            >
+              <p aria-live="polite" className="wrap-anywhere">
+                {suggestion.navigated ? "New page · " : ""}Check that “{suggestion.text}”{" "}
+                {suggestion.gone ? "disappears" : "appears"}?
+              </p>
+              <div className="flex flex-wrap gap-1">
+                <Button size="sm" onClick={suggestion.accept}>
+                  Add check
+                </Button>
+                <Button size="sm" variant="ghost" onClick={suggestion.dismiss}>
+                  Dismiss
+                </Button>
+              </div>
+            </section>
+          ) : supportsChecks && captureReady && recordedActions.length === 1 ? (
             <p className="px-3 py-2 text-sm text-muted-foreground">
               Choose <strong className="font-medium text-foreground">Add check or wait</strong> to
               verify the result before you stop.

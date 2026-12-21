@@ -95,6 +95,12 @@ export function formatVerdict(verdict: Verdict): string {
     `${statusMark[verdict.status]} ${statusWord[verdict.status]}  ${verdict.title}${meta ? `  (${meta})` : ""}`,
     verdict.summary,
   ];
+  if (verdict.review?.pending) {
+    const count = verdict.review.pending;
+    lines.push(
+      `Review: ${count} screenshot${count === 1 ? "" : "s"} awaiting review${verdict.status === "passed" ? " (exit 10)" : ""}`,
+    );
+  }
   if (verdict.reason && verdict.reason !== verdict.summary) lines.push(`Why: ${verdict.reason}`);
   if (verdict.steps.length) {
     lines.push(

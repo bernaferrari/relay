@@ -17,6 +17,8 @@ import {
 import { Button } from "@relay/ui-react/components/button";
 import { ChevronRight, CircleDot, CircleX, Clock, Eye, Play, Plus, X } from "lucide-react";
 import { LibrarySearch } from "../components/library-toolbar";
+import { useLibraryHistory } from "./use-library-history";
+import { FirstTest } from "./first-test";
 import { EmptyState } from "../components/product-patterns";
 import { LibraryPage, PageHeader } from "../components/page-layout";
 import { runStateOf, type RunState } from "../components/run-status";
@@ -109,18 +111,7 @@ export function TestsPage() {
   });
   const inProgress = useInProgress(app);
 
-  const all = tests.data ?? [];
-  // A Test id can exist in two Apps; its App disambiguates links.
-  const shared = useMemo(() => {
-    const seen = new Set<string>();
-    const repeated = new Set<string>();
-    for (const test of all) (seen.has(test.id) ? repeated : seen).add(test.id);
-    return repeated;
-  }, [all]);
-  const byKey = useMemo(
-    () => new Map(all.map((test) => [`${test.appMapId}:${test.id}`, test])),
-    [all],
-  );
+  const { all, shared, byKey } = useLibraryHistory(catalogService, app, tests.data);
   const inApp = (test: ProductTestSummary) => !app || test.appMapId === app;
   const toReview = inbox.data?.entries
     .filter((entry) => !app || entry.appMapId === app)
@@ -218,7 +209,11 @@ export function TestsPage() {
     <LibraryPage onClickCapture={returnFocus.onClickCapture}>
       <PageHeader
         title="Tests"
-        description="Record or describe a flow, then run it again after each change."
+        description={
+          libraryEmpty && !app
+            ? undefined
+            : "Record or describe a flow, then run it again after each change."
+        }
         actions={
           <>
             <Button variant="outline" onClick={() => setE2EOpen(true)}>
@@ -230,6 +225,7 @@ export function TestsPage() {
             ) : (
               <Button
                 nativeButton={false}
+                variant={libraryEmpty && !app ? "outline" : "default"}
                 render={<Link to="/tests/new" search={{ app: app || undefined }} />}
               >
                 <Plus aria-hidden="true" /> New test
@@ -261,19 +257,21 @@ export function TestsPage() {
               ["plans", "Plans", plans.length],
               ["drafts", "Drafts", drafts.length + recordingDrafts.length],
             ] as const
-          ).map(([value, label, count]) => (
-            <TabsTrigger
-              key={value}
-              value={value}
-              data-library-view={value}
-              className="min-h-10 px-2 transition-colors"
-            >
-              {label}
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {(value === "plans" ? suites.data : tests.data) ? count : ""}
-              </span>
-            </TabsTrigger>
-          ))}
+          )
+            .filter(([value, , count]) => !libraryEmpty || value === "tests" || count > 0)
+            .map(([value, label, count]) => (
+              <TabsTrigger
+                key={value}
+                value={value}
+                data-library-view={value}
+                className="min-h-10 px-2 transition-colors"
+              >
+                {label}
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {(value === "plans" ? suites.data : tests.data) ? count : ""}
+                </span>
+              </TabsTrigger>
+            ))}
         </TabsList>
         <TabsContent value={view}>
           {/* Nothing to search yet: the empty state carries the one next step. */}
@@ -343,14 +341,12 @@ export function TestsPage() {
             </>
           ) : null}
 
-          {libraryEmpty ? (
+          {libraryEmpty && !app ? (
+            <FirstTest />
+          ) : libraryEmpty ? (
             <EmptyState
-              title={app ? "No tests for this app yet" : "No tests yet"}
-              detail={
-                app
-                  ? "Record a flow in your app or describe the steps you want Relay to check."
-                  : "Start with a website address or a connected phone. Record your actions, then add a check for the result."
-              }
+              title="No tests for this app yet"
+              detail="Record a flow in your app or describe the steps you want Relay to check."
               action={
                 <Button
                   nativeButton={false}

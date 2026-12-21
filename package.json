@@ -16,6 +16,7 @@
     "ensure:serve": "node scripts/ensure-server.mjs",
     "dev:mcp": "pnpm --filter @relay/mcp start",
     "dev:app": "node scripts/dev-app.mjs",
+    "quick-start": "node scripts/quick-start.mjs",
     "dev:web": "node scripts/dev-app.mjs",
     "dev:desktop": "pnpm --filter @relay/desktop dev",
     "dev:site": "pnpm --filter @relay/site dev",
@@ -51,6 +52,9 @@
     "test:golden:unit": "node --test scripts/golden-device.test.mjs",
     "ensure:acceptance": "node scripts/prepare-product-acceptance-server.mjs",
     "test:browser": "pnpm run ensure:acceptance && node scripts/product-browser-smoke.mjs",
+    "benchmark:agent-live": "node --import tsx scripts/recorded-browser-check.mjs --agent",
+    "benchmark:replay": "node --import tsx scripts/recorded-browser-check.mjs --reliability",
+    "test:rail": "node --import tsx scripts/recorded-browser-check.mjs --rail",
     "test:recorded-browser": "node --import tsx scripts/recorded-browser-check.mjs",
     "test:visual": "node scripts/product-visual-regression.mjs",
     "test:visual:update": "node scripts/product-visual-regression.mjs --update",
@@ -61,7 +65,7 @@
     "check:workflows": "go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12",
     "check:docs": "node scripts/check-docs.mjs",
     "check:architecture": "node scripts/verify-android-snapshot-helper.mjs && node scripts/check-source-budgets.mjs && node scripts/check-ios-mutation-boundaries.mjs && node scripts/check-canonical-product-model.mjs && node scripts/check-product-copy.mjs && node scripts/check-renderer-operation-transport.mjs && node scripts/check-global-styles.mjs && node scripts/check-restyle-contract.mjs && node scripts/check-public-degrokification.mjs",
-    "verify": "vp check && pnpm run check:workflows && pnpm run check:docs && pnpm run check:architecture && pnpm run test:architecture && pnpm typecheck && pnpm run ios-hid-tap:test && pnpm run ios-preview:test && pnpm run test:packages && pnpm run test:e2e && vitest run --config vite.config.ts && pnpm --filter @relay/app build && pnpm --filter @relay/desktop build && pnpm run test:visual && pnpm run test:browser && pnpm run test:electron && pnpm run ios-preview:verify",
+    "verify": "vp check && pnpm run check:workflows && pnpm run check:docs && pnpm run check:architecture && pnpm run test:architecture && pnpm typecheck && pnpm run ios-hid-tap:test && pnpm run ios-preview:test && pnpm run test:packages && pnpm run test:e2e && vitest run --config vite.config.ts && pnpm --filter @relay/app build && pnpm --filter @relay/desktop build && pnpm run test:visual && pnpm run test:browser && pnpm run test:rail && pnpm run test:electron && pnpm run ios-preview:verify",
     "test:e2e": "pnpm --filter @relay/e2e build && pnpm --filter @relay/e2e test && E2E_TELEMETRY_DISABLED=1 pnpm --filter @relay/e2e test:upstream"
   },
   "devDependencies": {

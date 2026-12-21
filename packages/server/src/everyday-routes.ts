@@ -7,7 +7,6 @@ import {
   listAppMaps,
   parseTestYaml,
   readAppMap,
-  readPersistedRun,
   runTestId,
   saveAppMapTest,
   stepsFromYaml,
@@ -17,6 +16,7 @@ import {
 import type { AppMap, AppMapScenarioTest, OperationInput } from "@relay/protocol";
 import { HttpError, json, matchPath, parseJsonBody } from "./http.js";
 import type { RequestContext } from "./security.js";
+import { loadScopedRun } from "./run/run-routes.js";
 import { applyAppMapMutation } from "./app-map/app-map-route-mutations.js";
 
 const PLAIN_ENGLISH_REASON = "Runs from its description. Record it to make it faster and exact.";
@@ -268,12 +268,10 @@ export async function handleEverydayRoute(input: RouteInput): Promise<boolean> {
 
   const verdict = matchPath(pathname, "/runs/:runId/verdict");
   if (method === "GET" && verdict) {
-    const run = await readPersistedRun(verdict.runId!);
-    if (!run || (run.projectId && run.projectId !== scope.projectId))
-      throw new HttpError(404, `Run ${verdict.runId} not found`);
+    const run = await loadScopedRun(verdict.runId!, scope);
     const appMapId = /^app-map:([^:]+):/u.exec(run.action)?.[1];
     const testId = runTestId(run);
-    const map = appMapId ? await readAppMap(scope.projectId, appMapId) : undefined;
+    const map = appMapId ? await readAppMap(run.projectId ?? scope.projectId, appMapId) : undefined;
     const test = testId ? map?.tests[testId] : undefined;
     json(response, 200, {
       verdict: buildRunVerdict(run, test ? { name: test.name, steps: test.steps } : undefined),

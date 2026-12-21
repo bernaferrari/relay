@@ -2,9 +2,13 @@
 
 Use the [local train booking example](../examples/rail) to check a reservation in Chrome, Chromium, or Edge. The example resets on each page load. It needs no account, payment details, or model key.
 
-## Start the two processes
+## Try the bundled sample
 
-Follow the [quick start](../README.md#quick-start) through `pnpm dev:web`. Leave Relay running. In a second terminal, from the same repository, start the sample website.
+Run `pnpm quick-start` from a fresh checkout. On the empty Tests page choose **Try sample → Start recording**. Click **Reserve seats**, then accept **Add check** for **Booking confirmed**. Stop, save, and run your test. The demo runs locally inside Relay.
+
+## Start the standalone sample to change the outcome
+
+Follow the [quick start](../README.md#quick-start) through `pnpm quick-start`. Leave Relay running. In a second terminal, from the same repository, start the sample website.
 
 ```bash
 node examples/rail/server.mjs
@@ -31,7 +35,7 @@ In the sample terminal, press Ctrl+C and restart the server with the seats unava
 node examples/rail/server.mjs --sold-out
 ```
 
-From the report, choose **Test details → Run** to repeat **Reserve train seats**. Open **Screenshots** in the report and choose the first step. The ticket says **Train sold out**. The second step waited for **Booking confirmed** and failed. Its planned screenshot is marked **Missing** because the check never passed.
+From the report, choose **Test details → Run** to repeat **Reserve train seats**. Use **Compare runs** to see both results or **Copy for agent** to copy the evidence and reproduction command. Open **Screenshots** in the report and choose the first step. The ticket says **Train sold out**. The second step waited for **Booking confirmed** and failed. Its planned screenshot is marked **Missing** because the check never passed.
 
 [![The failed run shows a sold-out ticket and the missing confirmation capture.](../packages/site/public/images/rail-failed.webp)](../packages/site/public/images/rail-failed.webp)
 

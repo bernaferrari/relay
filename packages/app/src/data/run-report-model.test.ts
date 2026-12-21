@@ -114,3 +114,35 @@ it("retains upstream project authority on imported e2e Runs", () => {
     sourceFile: "tests/settings.e2e.ts",
   });
 });
+
+it("maps only in-capture taps with a known logical viewport", () => {
+  const artifacts = [
+    { kind: "video-start", capturedAt: 1000, data: { path: "video/run.mp4" } },
+    {
+      kind: "video",
+      capturedAt: 2200,
+      data: { stoppedAt: 2000, files: [{ path: "video/run.webm", bytes: 1 }] },
+    },
+    ...[950, 1300, 2050].map((capturedAt) => ({
+      kind: "target-resolution",
+      capturedAt,
+      data: { point: { x: 50, y: 10 }, beforeFramePath: "before.png" },
+    })),
+    {
+      kind: "target-resolution",
+      capturedAt: 1850,
+      data: { point: { x: 111, y: 10 }, viewport: { width: 100, height: 50 } },
+    },
+  ];
+  const frames = [{ path: "before.png", width: 100, height: 80 }];
+  expect(
+    projectRunReport("android", { platform: "android", artifacts, frames }, {}).video?.taps,
+  ).toEqual([{ atMs: 300, x: 50, y: 10, viewport: { width: 100, height: 80 } }]);
+  expect(
+    projectRunReport("ios", { platform: "ios", artifacts, frames }, {}).video?.taps,
+  ).toBeUndefined();
+  expect(
+    projectRunReport("no-clock", { platform: "android", artifacts: artifacts.slice(1), frames }, {})
+      .video?.taps,
+  ).toBeUndefined();
+});

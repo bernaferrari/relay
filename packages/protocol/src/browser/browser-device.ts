@@ -128,6 +128,7 @@ export const browserDeviceSemanticOverlaySchema = z
     visualFingerprint: id,
     capturedAt: natural,
     candidates: z.array(browserDeviceSemanticCandidateSchema).max(128),
+    visibleText: z.array(z.string().min(2).max(80)).max(32).optional(),
     truncated: z.boolean(),
   })
   .strict();

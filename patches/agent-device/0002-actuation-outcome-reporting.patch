@@ -1,6 +1,6 @@
 diff --git a/packages/command-runtime/src/commands/interaction/runtime/actuation-outcome.test.ts b/packages/command-runtime/src/commands/interaction/runtime/actuation-outcome.test.ts
 new file mode 100644
-index 000000000..de9bbc9b5
+index 0000000000..de9bbc9b5d
 --- /dev/null
 +++ b/packages/command-runtime/src/commands/interaction/runtime/actuation-outcome.test.ts
 @@ -0,0 +1,141 @@
@@ -147,12 +147,13 @@ index 000000000..de9bbc9b5
 +});
 diff --git a/packages/command-runtime/src/commands/interaction/runtime/actuation-outcome.ts b/packages/command-runtime/src/commands/interaction/runtime/actuation-outcome.ts
 new file mode 100644
-index 000000000..30c48399e
+index 0000000000..11221360b1
 --- /dev/null
 +++ b/packages/command-runtime/src/commands/interaction/runtime/actuation-outcome.ts
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,108 @@
 +import {
 +  ACTUATION_COORDINATE_FALLBACK_DIRECT_DELEGATED,
++  ACTUATION_EXECUTORS,
 +  ACTUATION_OUTCOME_VERSION,
 +  type ActuationBackendFragment,
 +  type ActuationExecutor,
@@ -172,17 +173,7 @@ index 000000000..30c48399e
 + * never reaches a response.
 + */
 +
-+const ACTUATION_EXECUTORS: ReadonlySet<string> = new Set<ActuationExecutor>([
-+  'xctest-element-coordinate',
-+  'xctest-coordinate',
-+  'xctest-synthesized-touch',
-+  'android-adb-input',
-+  'android-uiautomation-helper',
-+  'android-provider-native',
-+  'provider-native',
-+  'keyboard',
-+  'unknown',
-+]);
++const ACTUATION_EXECUTOR_SET: ReadonlySet<string> = new Set<ActuationExecutor>(ACTUATION_EXECUTORS);
 +
 +/** The fragment a backend reported on its action result, or undefined when absent or malformed. */
 +export function extractActuationBackendFragment(
@@ -191,7 +182,7 @@ index 000000000..30c48399e
 +  const raw = backendResult?.actuation;
 +  if (!raw || typeof raw !== 'object') return undefined;
 +  const candidate = raw as Record<string, unknown>;
-+  if (typeof candidate.executor !== 'string' || !ACTUATION_EXECUTORS.has(candidate.executor)) {
++  if (typeof candidate.executor !== 'string' || !ACTUATION_EXECUTOR_SET.has(candidate.executor)) {
 +    return undefined;
 +  }
 +  const mechanismFallback = readFallbackFact(candidate.mechanismFallback);
@@ -269,7 +260,7 @@ index 000000000..30c48399e
 +  };
 +}
 diff --git a/packages/command-runtime/src/commands/interaction/runtime/gestures.ts b/packages/command-runtime/src/commands/interaction/runtime/gestures.ts
-index daf2d269f..f56b65d88 100644
+index daf2d269f4..f56b65d88a 100644
 --- a/packages/command-runtime/src/commands/interaction/runtime/gestures.ts
 +++ b/packages/command-runtime/src/commands/interaction/runtime/gestures.ts
 @@ -36,6 +36,11 @@ import {
@@ -330,7 +321,7 @@ index daf2d269f..f56b65d88 100644
      },
      observation,
 diff --git a/packages/command-runtime/src/commands/interaction/runtime/interactions.test.ts b/packages/command-runtime/src/commands/interaction/runtime/interactions.test.ts
-index 03dc29cfd..d331d8af7 100644
+index 388a169ada..df8104fab1 100644
 --- a/packages/command-runtime/src/commands/interaction/runtime/interactions.test.ts
 +++ b/packages/command-runtime/src/commands/interaction/runtime/interactions.test.ts
 @@ -32,7 +32,16 @@ test('runtime click taps an explicit point without requiring a snapshot', async
@@ -352,7 +343,7 @@ index 03dc29cfd..d331d8af7 100644
  
  test('runtime click with verify captures a baseline for point targets and reports evidence', async () => {
 diff --git a/packages/command-runtime/src/commands/interaction/runtime/interactions.ts b/packages/command-runtime/src/commands/interaction/runtime/interactions.ts
-index 0d5e3817d..1fa6c64bb 100644
+index 967e65563a..c3fcbf6ee6 100644
 --- a/packages/command-runtime/src/commands/interaction/runtime/interactions.ts
 +++ b/packages/command-runtime/src/commands/interaction/runtime/interactions.ts
 @@ -25,6 +25,11 @@ import { resolveInteractionTarget, type InteractionRequestTarget } from './resol
@@ -380,7 +371,7 @@ index 0d5e3817d..1fa6c64bb 100644
    } & PostActionObservationOptions;
  
  export type ClickCommandOptions = PressCommandOptions;
-@@ -133,6 +144,10 @@ export const fillCommand: RuntimeCommand<FillCommandOptions, FillCommandResult>
+@@ -134,6 +145,10 @@ export const fillCommand: RuntimeCommand<FillCommandOptions, FillCommandResult>
      nodeType && !isResolvedTextInput
        ? `fill target ${formatTargetForWarning(resolved)} resolved to "${nodeType}", attempting fill anyway.`
        : undefined;
@@ -391,7 +382,7 @@ index 0d5e3817d..1fa6c64bb 100644
    return await applyPostActionObservation(
      runtime,
      options,
-@@ -140,8 +155,11 @@ export const fillCommand: RuntimeCommand<FillCommandOptions, FillCommandResult>
+@@ -141,8 +156,11 @@ export const fillCommand: RuntimeCommand<FillCommandOptions, FillCommandResult>
      {
        ...resolved,
        text: options.text,
@@ -404,7 +395,7 @@ index 0d5e3817d..1fa6c64bb 100644
      },
      observation,
    );
-@@ -197,13 +215,21 @@ async function tapCommand(
+@@ -198,13 +216,21 @@ async function tapCommand(
      throw error;
    }
    const formattedBackendResult = toBackendResult(backendResult);
@@ -427,7 +418,7 @@ index 0d5e3817d..1fa6c64bb 100644
      },
      observation,
    );
-@@ -318,13 +344,20 @@ async function tapRefPlanCommand(
+@@ -319,13 +345,20 @@ async function tapRefPlanCommand(
    // sequence.points.
    const finalTarget: ResolvedInteractionTarget = members[0]!.atRest;
    const formattedBackendResult = toBackendResult(lastBackendResult);
@@ -450,7 +441,7 @@ index 0d5e3817d..1fa6c64bb 100644
      observation,
    );
 diff --git a/packages/command-runtime/src/commands/interaction/runtime/native-ref-interaction.ts b/packages/command-runtime/src/commands/interaction/runtime/native-ref-interaction.ts
-index 68bf80b5a..b33641977 100644
+index 68bf80b5a0..b33641977f 100644
 --- a/packages/command-runtime/src/commands/interaction/runtime/native-ref-interaction.ts
 +++ b/packages/command-runtime/src/commands/interaction/runtime/native-ref-interaction.ts
 @@ -26,6 +26,8 @@ import {
@@ -498,7 +489,7 @@ index 68bf80b5a..b33641977 100644
    };
  }
 diff --git a/packages/contracts/package.json b/packages/contracts/package.json
-index 0d3b1b1b9..4f7113dee 100644
+index b32e7df160..17b0ad9b99 100644
 --- a/packages/contracts/package.json
 +++ b/packages/contracts/package.json
 @@ -8,6 +8,10 @@
@@ -514,10 +505,10 @@ index 0d3b1b1b9..4f7113dee 100644
        "default": "./src/alert-contract.ts"
 diff --git a/packages/contracts/src/actuation-outcome.ts b/packages/contracts/src/actuation-outcome.ts
 new file mode 100644
-index 000000000..d0d192515
+index 0000000000..a7a252a9ae
 --- /dev/null
 +++ b/packages/contracts/src/actuation-outcome.ts
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,97 @@
 +/**
 + * Actuation outcome reporting: for every actuating interaction success, the
 + * response MAY carry an additive `actuation` object describing three
@@ -554,16 +545,19 @@ index 000000000..d0d192515
 +  | 'provider-element'
 +  | 'unknown';
 +
-+export type ActuationExecutor =
-+  | 'xctest-element-coordinate'
-+  | 'xctest-coordinate'
-+  | 'xctest-synthesized-touch'
-+  | 'android-adb-input'
-+  | 'android-uiautomation-helper'
-+  | 'android-provider-native'
-+  | 'provider-native'
-+  | 'keyboard'
-+  | 'unknown';
++export const ACTUATION_EXECUTORS = [
++  'xctest-element-coordinate',
++  'xctest-coordinate',
++  'xctest-synthesized-touch',
++  'android-adb-input',
++  'android-uiautomation-helper',
++  'android-provider-native',
++  'provider-native',
++  'keyboard',
++  'unknown',
++] as const;
++
++export type ActuationExecutor = (typeof ACTUATION_EXECUTORS)[number];
 +
 +/**
 + * A typed substitution fact. `reason` is the typed category; `detail` carries
@@ -577,6 +571,16 @@ index 000000000..d0d192515
 +
 +/** A direct platform dispatch attempt delegated to runtime resolution, so the semantic target was actuated through numeric input. */
 +export const ACTUATION_COORDINATE_FALLBACK_DIRECT_DELEGATED = 'direct-dispatch-delegated';
++
++/** A runner-resolved semantic target was actuated at a point because the platform reported the element non-hittable. */
++export const ACTUATION_COORDINATE_FALLBACK_NON_HITTABLE_COORDINATE = 'non-hittable-coordinate';
++
++/** A runner-resolved semantic target was actuated at the externally supplied expected point. */
++export const ACTUATION_COORDINATE_FALLBACK_EXPECTED_POINT = 'expected-point-coordinate';
++
++/** The synthesized-touch injector could not be used, so an XCTest coordinate injected the input. */
++export const ACTUATION_MECHANISM_FALLBACK_SYNTHESIZED_TOUCH_UNAVAILABLE =
++  'synthesized-touch-unavailable';
 +
 +/** A live preferred injector did not confirm the input, so a lesser injector substituted for it. */
 +export const ACTUATION_MECHANISM_FALLBACK_HELPER_INPUT_NOT_CONFIRMED =
@@ -603,7 +607,7 @@ index 000000000..d0d192515
 +  'executor' | 'executorDetail' | 'mechanismFallback'
 +>;
 diff --git a/packages/contracts/src/interaction.ts b/packages/contracts/src/interaction.ts
-index 12b499410..9cd53ceb1 100644
+index 139299eaba..0146191dee 100644
 --- a/packages/contracts/src/interaction.ts
 +++ b/packages/contracts/src/interaction.ts
 @@ -8,6 +8,7 @@ import type {
@@ -614,7 +618,7 @@ index 12b499410..9cd53ceb1 100644
  
  export type InteractionSelectorTarget = {
    kind: 'selector';
-@@ -398,6 +399,12 @@ type TouchResponseDataBase = {
+@@ -357,6 +358,12 @@ type TouchResponseDataBase = {
    maestroNonHittableCoordinateFallbackAllowed?: boolean;
    maestroNonHittableCoordinateFallbackUsed?: boolean;
    maestroFallbackReason?: 'non-hittable-coordinate';
@@ -627,7 +631,7 @@ index 12b499410..9cd53ceb1 100644
  };
  
  type TouchResponsePoint = TouchResponseDataBase & {
-@@ -499,6 +506,7 @@ export type PressSequenceSummary = {
+@@ -458,6 +465,7 @@ export type PressSequenceSummary = {
   */
  export type PressCommandResult = ResolvedInteractionTarget & {
    backendResult?: Record<string, unknown>;
@@ -635,7 +639,7 @@ index 12b499410..9cd53ceb1 100644
    message?: string;
    warning?: string;
    evidence?: InteractionEvidence;
-@@ -514,6 +522,7 @@ export type FillCommandResult = ResolvedInteractionTarget & {
+@@ -473,6 +481,7 @@ export type FillCommandResult = ResolvedInteractionTarget & {
    text: string;
    warning?: string;
    backendResult?: Record<string, unknown>;
@@ -643,7 +647,7 @@ index 12b499410..9cd53ceb1 100644
    message?: string;
    evidence?: InteractionEvidence;
    settle?: SettleObservation;
-@@ -526,6 +535,7 @@ export type FillCommandResult = ResolvedInteractionTarget & {
+@@ -485,6 +494,7 @@ export type FillCommandResult = ResolvedInteractionTarget & {
  export type LongPressCommandResult = ResolvedInteractionTarget & {
    durationMs?: number;
    backendResult?: Record<string, unknown>;
@@ -651,7 +655,7 @@ index 12b499410..9cd53ceb1 100644
    message?: string;
    warning?: string;
    settle?: SettleObservation;
-@@ -537,6 +547,7 @@ export type LongPressCommandResult = ResolvedInteractionTarget & {
+@@ -496,6 +506,7 @@ export type LongPressCommandResult = ResolvedInteractionTarget & {
   */
  export type HoverCommandResult = ResolvedInteractionTarget & {
    backendResult?: Record<string, unknown>;
@@ -660,7 +664,7 @@ index 12b499410..9cd53ceb1 100644
    warning?: string;
    settle?: SettleObservation;
 diff --git a/packages/daemon/src/__tests__/support/touch-command-surface-fake.ts b/packages/daemon/src/__tests__/support/touch-command-surface-fake.ts
-index 42ba420ea..0329672a6 100644
+index 42ba420ea5..0329672a63 100644
 --- a/packages/daemon/src/__tests__/support/touch-command-surface-fake.ts
 +++ b/packages/daemon/src/__tests__/support/touch-command-surface-fake.ts
 @@ -17,6 +17,7 @@ import type {
@@ -751,7 +755,7 @@ index 42ba420ea..0329672a6 100644
    config: AgentDeviceRuntimeConfig,
    resolved: ResolvedInteractionTarget,
 diff --git a/packages/daemon/src/core/fill-backend-result.ts b/packages/daemon/src/core/fill-backend-result.ts
-index dc85f0102..7d76dfbd3 100644
+index dc85f01022..7d76dfbd3e 100644
 --- a/packages/daemon/src/core/fill-backend-result.ts
 +++ b/packages/daemon/src/core/fill-backend-result.ts
 @@ -4,6 +4,7 @@ import {
@@ -782,7 +786,7 @@ index dc85f0102..7d76dfbd3 100644
  
  function readFillUnconfirmedVerification(
 diff --git a/packages/daemon/src/execution/interaction/internal/interaction-response-data-transform.ts b/packages/daemon/src/execution/interaction/internal/interaction-response-data-transform.ts
-index 556f945f7..98118ec94 100644
+index 556f945f79..98118ec94c 100644
 --- a/packages/daemon/src/execution/interaction/internal/interaction-response-data-transform.ts
 +++ b/packages/daemon/src/execution/interaction/internal/interaction-response-data-transform.ts
 @@ -12,6 +12,10 @@ const internalInteractionDiagnosticFieldNames = new Set([
@@ -798,10 +802,10 @@ index 556f945f7..98118ec94 100644
  export function stripInternalInteractionDiagnostics(
 diff --git a/packages/daemon/src/execution/interaction/internal/interaction-touch-actuation-outcome.test.ts b/packages/daemon/src/execution/interaction/internal/interaction-touch-actuation-outcome.test.ts
 new file mode 100644
-index 000000000..9e277382e
+index 0000000000..d173ddb913
 --- /dev/null
 +++ b/packages/daemon/src/execution/interaction/internal/interaction-touch-actuation-outcome.test.ts
-@@ -0,0 +1,177 @@
+@@ -0,0 +1,308 @@
 +import { beforeEach, expect, test } from 'vitest';
 +import { AppError } from '@agent-device/kernel/errors';
 +import { makeSessionStore } from '../../../__tests__/support/store-factory.ts';
@@ -816,16 +820,21 @@ index 000000000..9e277382e
 +  mockTapPoint,
 +  resetGetRuntimeFixture,
 +} from '../../__tests__/interaction-get-runtime-fixture.ts';
-+import { makeStaleRefSession, makeTwoButtonNodes } from './__tests__/interaction-touch-fixtures.ts';
++import {
++  contextFromFlags,
++  makeStaleRefSession,
++  makeTwoButtonNodes,
++} from './__tests__/interaction-touch-fixtures.ts';
 +import { handleInteractionCommands } from '../index.ts';
 +import { touchCreateCommandSurface } from '../../../__tests__/support/touch-command-surface-fake.ts';
-+import { contextFromFlags } from './__tests__/interaction-touch-fixtures.ts';
++import { mergeDirectIosRunnerActuation } from './interaction-actuation-runner.ts';
 +
 +/**
 + * The actuation outcome report on interaction success responses: the daemon
 + * owns targeting/geometry for runtime-resolved interactions, a delegated
 + * direct dispatch discloses its coordinateFallback, and the direct runner
-+ * payload path carries no report — the platform runner owns that outcome.
++ * payload path merges the runner's own outcome defensively. An old runner
++ * that omits the object reads unknown — never a purer mechanism.
 + */
 +
 +beforeEach(() => {
@@ -924,7 +933,7 @@ index 000000000..9e277382e
 +  expect(actuation?.mechanismFallback).toBeUndefined();
 +});
 +
-+test('the direct runner payload path carries no actuation report', async () => {
++test('an old direct runner reports unknown facts without a purity upgrade', async () => {
 +  const sessionStore = makeSessionStore();
 +  const sessionName = 'actuation-direct-success';
 +  publishTreeSession(sessionStore, sessionName);
@@ -938,7 +947,82 @@ index 000000000..9e277382e
 +  expect(mockTapPoint).not.toHaveBeenCalled();
 +  expect(response?.ok).toBe(true);
 +  if (!response?.ok) return;
-+  expect(response.data?.actuation).toBeUndefined();
++  expect(response.data?.actuation).toEqual({
++    version: 1,
++    targeting: 'element',
++    geometry: 'unknown',
++    executor: 'unknown',
++  });
++});
++
++test('a direct runner actuation report merges its targeting geometry executor and fallback facts', async () => {
++  const sessionStore = makeSessionStore();
++  const sessionName = 'actuation-direct-full-report';
++  publishTreeSession(sessionStore, sessionName);
++  mockTapElementSelector.mockResolvedValueOnce({
++    x: 60,
++    y: 40,
++    actuation: {
++      version: 1,
++      targeting: 'element',
++      geometry: 'runner-element-frame',
++      executor: 'xctest-synthesized-touch',
++      coordinateFallback: { reason: 'non-hittable-coordinate' },
++      mechanismFallback: {
++        reason: 'synthesized-touch-unavailable',
++        detail: 'event synthesis failed',
++      },
++    },
++  });
++
++  const response = await runInteraction(sessionStore, sessionName, 'click', ['label=Continue'], {
++    maestro: { allowNonHittableCoordinateFallback: true },
++  });
++
++  expect(response?.ok).toBe(true);
++  if (!response?.ok) return;
++  expect(response.data?.actuation).toEqual({
++    version: 1,
++    targeting: 'element',
++    geometry: 'runner-element-frame',
++    executor: 'xctest-synthesized-touch',
++    coordinateFallback: { reason: 'non-hittable-coordinate' },
++    mechanismFallback: {
++      reason: 'synthesized-touch-unavailable',
++      detail: 'event synthesis failed',
++    },
++  });
++});
++
++test('a malformed direct runner actuation slice is discarded field by field', async () => {
++  const sessionStore = makeSessionStore();
++  const sessionName = 'actuation-direct-malformed-report';
++  publishTreeSession(sessionStore, sessionName);
++  mockTapElementSelector.mockResolvedValueOnce({
++    x: 60,
++    y: 40,
++    actuation: {
++      targeting: 'not-a-targeting',
++      geometry: 'runner-expected-point',
++      executor: 'runner-magically-semantic',
++      coordinateFallback: { detail: 42 },
++      mechanismFallback: { reason: 'synthesized-touch-unavailable' },
++    },
++  });
++
++  const response = await runInteraction(sessionStore, sessionName, 'click', ['label=Continue'], {
++    maestro: { allowNonHittableCoordinateFallback: true },
++  });
++
++  expect(response?.ok).toBe(true);
++  if (!response?.ok) return;
++  expect(response.data?.actuation).toEqual({
++    version: 1,
++    targeting: 'element',
++    geometry: 'runner-expected-point',
++    executor: 'unknown',
++    mechanismFallback: { reason: 'synthesized-touch-unavailable' },
++  });
 +});
 +
 +test('the backend actuation fragment merges into the response outcome', async () => {
@@ -979,8 +1063,59 @@ index 000000000..9e277382e
 +    mechanismFallback: { reason: 'automation-helper-input-not-confirmed' },
 +  });
 +});
++
++test('an expected point supplied to the direct runner defaults to its coordinate fallback fact', () => {
++  expect(
++    mergeDirectIosRunnerActuation({
++      report: undefined,
++      expectedPointSupplied: true,
++      usedNonHittableCoordinateFallback: false,
++    }).coordinateFallback,
++  ).toEqual({ reason: 'expected-point-coordinate' });
++});
++
++test('a runner coordinate fallback fact wins over the daemon inference', () => {
++  expect(
++    mergeDirectIosRunnerActuation({
++      report: {
++        coordinateFallback: { reason: 'non-hittable-coordinate', detail: 'runner-detail' },
++      },
++      expectedPointSupplied: true,
++      usedNonHittableCoordinateFallback: false,
++    }).coordinateFallback,
++  ).toEqual({ reason: 'non-hittable-coordinate', detail: 'runner-detail' });
++});
++
++test('a skewed runner report cannot retarget the daemon-owned selector fact', () => {
++  expect(
++    mergeDirectIosRunnerActuation({
++      report: {
++        targeting: 'point',
++        geometry: 'runner-element-frame',
++        executor: 'xctest-coordinate',
++      },
++      expectedPointSupplied: false,
++      usedNonHittableCoordinateFallback: false,
++    }),
++  ).toEqual({
++    version: 1,
++    targeting: 'element',
++    geometry: 'runner-element-frame',
++    executor: 'xctest-coordinate',
++  });
++});
++
++test('contradictory runner geometry suppresses the expected-point inference', () => {
++  expect(
++    mergeDirectIosRunnerActuation({
++      report: { geometry: 'runner-element-frame', executor: 'xctest-coordinate' },
++      expectedPointSupplied: true,
++      usedNonHittableCoordinateFallback: false,
++    }).coordinateFallback,
++  ).toBeUndefined();
++});
 diff --git a/packages/daemon/src/execution/interaction/internal/interaction-touch-direct-ios.ts b/packages/daemon/src/execution/interaction/internal/interaction-touch-direct-ios.ts
-index f470e366e..d4ee94c3d 100644
+index f470e366ed..6b5584bccd 100644
 --- a/packages/daemon/src/execution/interaction/internal/interaction-touch-direct-ios.ts
 +++ b/packages/daemon/src/execution/interaction/internal/interaction-touch-direct-ios.ts
 @@ -1,6 +1,6 @@
@@ -991,7 +1126,15 @@ index f470e366e..d4ee94c3d 100644
  import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
  import {
    isDirectIosSelectorFallbackError,
-@@ -30,12 +30,23 @@ import {
+@@ -22,6 +22,7 @@ import {
+   readInteractionResponseDataTransformCommand,
+   transformTouchResponseData,
+ } from './interaction-touch-response.ts';
++import { mergeDirectIosRunnerActuation } from './interaction-actuation-runner.ts';
+ 
+ /**
+  * How the Maestro-compatible direct iOS selector route dispatches or
+@@ -30,12 +31,23 @@ import {
   * interaction-touch-direct-ios-eligibility.ts.
   */
  
@@ -1016,8 +1159,15 @@ index f470e366e..d4ee94c3d 100644
    const handlerParams = params;
    const extra = { selector: selector.raw };
    const actionStartedAt = Date.now();
-@@ -74,17 +85,20 @@ export async function dispatchDirectIosSelectorTap(
+@@ -72,19 +84,27 @@ export async function dispatchDirectIosSelectorTap(
+       extra: {
+         ...extra,
          ...maestroFallback.extra,
++        actuation: mergeDirectIosRunnerActuation({
++          report: data.actuation,
++          expectedPointSupplied: selector.expectedPoint !== undefined,
++          usedNonHittableCoordinateFallback: maestroFallback.used,
++        }),
        },
      });
 -    return finalizeTouchInteraction({
@@ -1048,7 +1198,7 @@ index f470e366e..d4ee94c3d 100644
    } catch (error) {
      const corroboratedResponse = await buildDirectIosCorroboratedResponse({
        error,
-@@ -93,7 +107,7 @@ export async function dispatchDirectIosSelectorTap(
+@@ -93,7 +113,7 @@ export async function dispatchDirectIosSelectorTap(
        positionals: [],
        actionStartedAt,
      });
@@ -1057,7 +1207,7 @@ index f470e366e..d4ee94c3d 100644
      // ADR 0011 delegation-on-error: only a failure disclosed `dispatched: no`
      // falls back to the tree path, which taps again; Maestro replay keeps the
      // runner's selector refusal shapes.
-@@ -101,7 +115,7 @@ export async function dispatchDirectIosSelectorTap(
+@@ -101,7 +121,7 @@ export async function dispatchDirectIosSelectorTap(
        delegateSemanticFailures: selector.allowNonHittableCoordinateFallback !== true,
      });
      if (!fallback) {
@@ -1066,7 +1216,7 @@ index f470e366e..d4ee94c3d 100644
      }
      emitDiagnostic({
        level: 'debug',
-@@ -111,7 +125,7 @@ export async function dispatchDirectIosSelectorTap(
+@@ -111,7 +131,7 @@ export async function dispatchDirectIosSelectorTap(
          error: error instanceof Error ? error.message : String(error),
        },
      });
@@ -1076,7 +1226,7 @@ index f470e366e..d4ee94c3d 100644
  }
  
 diff --git a/packages/daemon/src/execution/interaction/internal/interaction-touch-press.ts b/packages/daemon/src/execution/interaction/internal/interaction-touch-press.ts
-index b668b41a8..f7260fe3f 100644
+index 44ec03c5a6..f8a5454739 100644
 --- a/packages/daemon/src/execution/interaction/internal/interaction-touch-press.ts
 +++ b/packages/daemon/src/execution/interaction/internal/interaction-touch-press.ts
 @@ -72,18 +72,23 @@ export async function dispatchTargetedTouchViaRuntime(
@@ -1122,7 +1272,7 @@ index b668b41a8..f7260fe3f 100644
        }),
      afterRun: async (result, readiness, afterAction) => {
        if (session.lease?.leaseProvider) return undefined;
-@@ -173,6 +180,8 @@ async function runTargetedTouchInteraction(params: {
+@@ -174,6 +181,8 @@ async function runTargetedTouchInteraction(params: {
    expectedResolvedTarget?: ReplayTargetGuardDenotation;
    /** #1654: a mutating `find`'s already-resolved node; see daemon/daemon-request.ts. */
    preresolvedTarget?: PreresolvedInteractionTarget;
@@ -1131,7 +1281,7 @@ index b668b41a8..f7260fe3f 100644
  }): Promise<TargetedTouchResult> {
    const { runtime, command, target, sessionName, requestId, flags, expectedResolvedTarget } =
      params;
-@@ -203,6 +212,7 @@ function pressRuntimeOptions(
+@@ -204,6 +213,7 @@ function pressRuntimeOptions(
      flags: CommandFlags | undefined;
      refs: readonly string[] | undefined;
      preresolvedTarget?: PreresolvedInteractionTarget;
@@ -1139,7 +1289,7 @@ index b668b41a8..f7260fe3f 100644
    },
    shared: {
      session: string;
-@@ -232,6 +242,7 @@ function pressRuntimeOptions(
+@@ -233,6 +243,7 @@ function pressRuntimeOptions(
      ...(flags?.maestro?.allowNonHittableCoordinateFallback === true
        ? { allowNonHittableCoordinateFallback: true }
        : {}),
@@ -1148,7 +1298,7 @@ index b668b41a8..f7260fe3f 100644
  }
  
 diff --git a/packages/daemon/src/execution/interaction/internal/interaction-touch-targets.ts b/packages/daemon/src/execution/interaction/internal/interaction-touch-targets.ts
-index ffb637294..1f9c9b15f 100644
+index ffb6372942..1f9c9b15f0 100644
 --- a/packages/daemon/src/execution/interaction/internal/interaction-touch-targets.ts
 +++ b/packages/daemon/src/execution/interaction/internal/interaction-touch-targets.ts
 @@ -294,7 +294,14 @@ export function interactionResultExtra(
@@ -1168,10 +1318,22 @@ index ffb637294..1f9c9b15f 100644
      return {
        ref: stripAtPrefix(result.target.ref),
 diff --git a/packages/platform-android/src/__tests__/text-input-fill.test.ts b/packages/platform-android/src/__tests__/text-input-fill.test.ts
-index ed8e6bb30..e36608eca 100644
+index ed8e6bb30b..c3b1f4b1a2 100644
 --- a/packages/platform-android/src/__tests__/text-input-fill.test.ts
 +++ b/packages/platform-android/src/__tests__/text-input-fill.test.ts
-@@ -331,6 +331,7 @@ test('fillAndroid returns target-bound unconfirmed evidence when an input mask r
+@@ -306,7 +306,10 @@ test('fillAndroid fills but reports the resolved identity unverified when the pr
+   );
+ 
+   assert.equal(value, '42');
+-  assert.deepEqual(result!, { targetIdentity: 'unverified' });
++  assert.deepEqual(result!, {
++    targetIdentity: 'unverified',
++    actuation: { executor: 'android-provider-native' },
++  });
+ });
+ 
+ test('fillAndroid returns target-bound unconfirmed evidence when an input mask reformats text', async () => {
+@@ -331,6 +334,7 @@ test('fillAndroid returns target-bound unconfirmed evidence when an input mask r
        const result = await fillAndroid(ANDROID_EMULATOR, 100, 50, '0501234567');
  
        assert.deepEqual(result, {
@@ -1180,7 +1342,7 @@ index ed8e6bb30..e36608eca 100644
          requested: '0501234567',
          before: '12 123 4567',
 diff --git a/packages/platform-android/src/__tests__/text-input-test-ime-retry.test.ts b/packages/platform-android/src/__tests__/text-input-test-ime-retry.test.ts
-index 62054998f..f435028d6 100644
+index 62054998fc..f435028d6d 100644
 --- a/packages/platform-android/src/__tests__/text-input-test-ime-retry.test.ts
 +++ b/packages/platform-android/src/__tests__/text-input-test-ime-retry.test.ts
 @@ -72,7 +72,11 @@ test('fillAndroid rebinds when the clear lands and the text then reaches no edit
@@ -1197,7 +1359,7 @@ index 62054998f..f435028d6 100644
    assert.deepEqual(
      calls.filter((args) => args[1] === 'ime').map((args) => args[2]),
 diff --git a/packages/platform-android/src/__tests__/text-input-test-ime.test.ts b/packages/platform-android/src/__tests__/text-input-test-ime.test.ts
-index 2f1e41b6f..8cfee3d92 100644
+index 2f1e41b6fd..8cfee3d921 100644
 --- a/packages/platform-android/src/__tests__/text-input-test-ime.test.ts
 +++ b/packages/platform-android/src/__tests__/text-input-test-ime.test.ts
 @@ -378,7 +378,7 @@ test.each([true, false])(
@@ -1223,7 +1385,7 @@ index 2f1e41b6f..8cfee3d92 100644
      assert.equal(calls.filter((args) => args.includes(INPUT_ACTION)).length, 2);
      assert.deepEqual(
 diff --git a/packages/platform-android/src/__tests__/touch-executor.test.ts b/packages/platform-android/src/__tests__/touch-executor.test.ts
-index 94ec9061e..a5e007dad 100644
+index 94ec9061e2..a5e007dade 100644
 --- a/packages/platform-android/src/__tests__/touch-executor.test.ts
 +++ b/packages/platform-android/src/__tests__/touch-executor.test.ts
 @@ -29,7 +29,11 @@ test('provider-native touch receives the plan as its only source of truth', asyn
@@ -1241,10 +1403,10 @@ index 94ec9061e..a5e007dad 100644
  test('provider-native touch receives linear one-pointer samples at the Android transport cadence', async () => {
 diff --git a/packages/platform-android/src/actuation-outcome.test.ts b/packages/platform-android/src/actuation-outcome.test.ts
 new file mode 100644
-index 000000000..088b24a61
+index 0000000000..501fd96665
 --- /dev/null
 +++ b/packages/platform-android/src/actuation-outcome.test.ts
-@@ -0,0 +1,161 @@
+@@ -0,0 +1,170 @@
 +import { afterEach, expect, test } from 'vitest';
 +import { withAndroidAdbProvider } from './adb-executor.ts';
 +import { fillAndroid } from './text-input.ts';
@@ -1383,8 +1545,17 @@ index 000000000..088b24a61
 +  expect(f.calls.some((args) => args[0] === 'shell' && args[2] === 'text')).toBe(false);
 +});
 +
-+test('a fill displaced to the shell writer by an unconfirmed helper reports both facts', async () => {
++test('a missing editable field stops fill before shell fallback', async () => {
 +  const f = fixture(refused);
++  await withAndroidAdbProvider(f.provider, { serial: device.id }, async () => {
++    await readAndroidFillTargetBeforeMutation(device, 10, 10, helper);
++    await expect(fillAndroid(device, 10, 10, 'chips', 0, helper)).rejects.toThrow(refused.message);
++  });
++  expect(f.calls.some((args) => args[0] === 'shell' && args[2] === 'text')).toBe(false);
++});
++
++test('a fill displaced to the shell writer by an unconfirmed helper reports both facts', async () => {
++  const f = fixture({ ...refused, message: 'Helper unavailable before dispatch' });
 +  let fragment: ActuationFragment | undefined;
 +  await withAndroidAdbProvider(f.provider, { serial: device.id }, async () => {
 +    await readAndroidFillTargetBeforeMutation(device, 10, 10, helper);
@@ -1407,7 +1578,7 @@ index 000000000..088b24a61
 +  expect(fragment).toEqual({ executor: 'android-adb-input' });
 +});
 diff --git a/packages/platform-android/src/automation-helper.ts b/packages/platform-android/src/automation-helper.ts
-index 2eaa8fab4..eb1dae961 100644
+index d98294d431..cb49946834 100644
 --- a/packages/platform-android/src/automation-helper.ts
 +++ b/packages/platform-android/src/automation-helper.ts
 @@ -57,6 +57,18 @@ const INPUT_ANSWER_MARGIN_MS = 5_000;
@@ -1430,7 +1601,7 @@ index 2eaa8fab4..eb1dae961 100644
  export function runAndroidAutomationHelper(
    device: DeviceInfo,
 diff --git a/packages/platform-android/src/input-actions.ts b/packages/platform-android/src/input-actions.ts
-index 4e509966e..c3d1c0fae 100644
+index 012c8b5481..abab423de8 100644
 --- a/packages/platform-android/src/input-actions.ts
 +++ b/packages/platform-android/src/input-actions.ts
 @@ -45,20 +45,35 @@ export async function pressAndroid(
@@ -1476,7 +1647,7 @@ index 4e509966e..c3d1c0fae 100644
      throw discloseAdbInputDispatch(error);
    }
 diff --git a/packages/platform-android/src/text-input.ts b/packages/platform-android/src/text-input.ts
-index c4cd6507f..21c469217 100644
+index c4cd6507f7..2ce7c6b824 100644
 --- a/packages/platform-android/src/text-input.ts
 +++ b/packages/platform-android/src/text-input.ts
 @@ -46,6 +46,7 @@ import {
@@ -1493,7 +1664,7 @@ index c4cd6507f..21c469217 100644
  
 +export type FillAndroidResult =
 +  | (FillTargetIdentityEvidence & FillUnconfirmedVerification & { actuation?: ActuationBackendFragment })
-+  | (FillTargetIdentityEvidence & { actuation: ActuationBackendFragment })
++  | (FillTargetIdentityEvidence & { actuation?: ActuationBackendFragment })
 +  | void;
 +
  /**
@@ -1630,7 +1801,7 @@ index c4cd6507f..21c469217 100644
  
  /** Only a daemon-session fill dispatches its input over the helper session. */
 diff --git a/packages/platform-android/src/touch-executor.ts b/packages/platform-android/src/touch-executor.ts
-index b42515536..b0b689587 100644
+index b425155368..b0b6895875 100644
 --- a/packages/platform-android/src/touch-executor.ts
 +++ b/packages/platform-android/src/touch-executor.ts
 @@ -30,9 +30,14 @@ export async function executeAndroidTouchPlan(

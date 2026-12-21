@@ -5,21 +5,17 @@ description: Set up the local workspace, choose desktop or web, and configure on
 
 ## Open the workspace
 
-Install **Git**, **Node.js 24+**, **pnpm 12** and a browser such as Chrome, Chromium or Edge. Run these commands once to build the device runtime and open the web app.
+Install **Git**, **Node.js 24+**, and **pnpm 12**. The launcher uses Chrome, Chromium or Edge if installed and downloads Chromium if needed. Run these commands once to build the device runtime and open the web app.
 
 ```bash
 git clone https://github.com/bernaferrari/relay.git
 cd relay
-pnpm run agent-device:install
-pnpm run agent-device:build
-pnpm install --frozen-lockfile
-pnpm run doctor --web
-pnpm dev:web
+pnpm quick-start
 ```
 
-Open the local URL printed by the web launcher. Leave that terminal running. Next time, run only `pnpm dev:web` from the Relay folder.
+Open the local URL printed by the web launcher. Leave that terminal running. Next time, run `pnpm quick-start --launch-only` from the Relay folder.
 
-For the desktop app, use `pnpm dev:desktop` instead of `pnpm dev:web`. Both interfaces start or reuse the same local service.
+For the desktop app, add `--desktop` to the quick-start command. Both interfaces start or reuse the same local service.
 
 ## Troubleshoot startup
 

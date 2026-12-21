@@ -2,6 +2,8 @@ import type {
   ReportDiagnosticEvent,
   ReportEvidenceItem,
   ReportVideoMedia,
+  ReportVideoTap,
+  ReportTimelineItem,
 } from "./run-report-model";
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -55,22 +57,75 @@ export function reportVideoMedia(runId: string, rawRun: unknown): ReportVideoMed
       const bytes = finite(record(item)?.bytes);
       const match = /^video\/([^/]+)\.(mp4|webm)$/iu.exec(path ?? "");
       return match && bytes !== undefined && bytes > 0
-        ? [{ file: match[1]!, ext: match[2]!.toLowerCase() as "mp4" | "webm" }]
+        ? [
+            {
+              path,
+              file: match[1]!,
+              ext: match[2]!.toLowerCase() as "mp4" | "webm",
+              finishedAt: finite(record(artifact?.data)?.stoppedAt) ?? finite(artifact?.capturedAt),
+            },
+          ]
         : [];
     });
   })[0];
   if (!file) return undefined;
-  const startedAt = artifacts
-    .map((value) =>
-      text(record(value)?.kind) === "video-start" ? finite(record(value)?.capturedAt) : undefined,
+  const starts = artifacts.map(record).filter((item) => item?.kind === "video-start");
+  // The browser recorder writes WebM for the requested MP4 basename.
+  const matches = starts.filter((item) => {
+    const path = text(record(item?.data)?.path);
+    return path === file.path || (file.ext === "webm" && path === `video/${file.file}.mp4`);
+  });
+  const start =
+    matches.length === 1
+      ? matches[0]
+      : starts.length === 1 && !text(record(starts[0]?.data)?.path)
+        ? starts[0]
+        : undefined;
+  const startedAt = finite(start?.capturedAt);
+  const finishedAt = file.finishedAt;
+  const run = record(rawRun);
+  const profile = record(run?.targetProfile);
+  const fallbackViewport =
+    record(record(run?.browserCaseProfile)?.viewport) ?? record(profile?.viewport);
+  // Android input and full-resolution screenshots share pixels. A Retina
+  // raster alone cannot tell us the logical iOS input viewport.
+  const androidFrames = new Map(
+    (run?.platform === "android" ? array(run.frames) : [])
+      .map(record)
+      .filter((frame) => finite(frame?.width) && finite(frame?.height))
+      .map((frame) => [text(frame?.path), frame]),
+  );
+  const taps: ReportVideoTap[] = [];
+  for (const artifact of artifacts.map(record)) {
+    if (artifact?.kind !== "target-resolution" || startedAt === undefined) continue;
+    const data = record(artifact.data);
+    const at = finite(data?.tapAt) ?? finite(artifact.capturedAt);
+    const framePath = text(data?.beforeFramePath);
+    const viewport =
+      record(data?.viewport) ??
+      (framePath ? androidFrames.get(framePath) : undefined) ??
+      fallbackViewport;
+    const width = finite(viewport?.width);
+    const height = finite(viewport?.height);
+    const point = record(data?.point);
+    const x = finite(point?.x);
+    const y = finite(point?.y);
+    if (
+      at === undefined ||
+      at < startedAt ||
+      (finishedAt !== undefined && at > finishedAt) ||
+      !width ||
+      !height ||
+      x === undefined ||
+      y === undefined ||
+      x >= width ||
+      y >= height
     )
-    .find((value): value is number => value !== undefined);
-  const finishedAt = artifacts
-    .map((value) =>
-      text(record(value)?.kind) === "video" ? finite(record(value)?.capturedAt) : undefined,
-    )
-    .find((value): value is number => value !== undefined);
+      continue;
+    taps.push({ atMs: at - startedAt, x, y, viewport: { width, height } });
+  }
   return {
+    ...(taps.length ? { taps: taps.sort((a, b) => a.atMs - b.atMs) } : {}),
     kind: "video",
     src: `/runs/${encodeURIComponent(runId)}/video/${encodeURIComponent(`${file.file}.${file.ext}`)}`,
     mime: file.ext === "webm" ? "video/webm" : "video/mp4",
@@ -142,4 +197,40 @@ export function traceVideoInterval(
       ? { endMs: end - clock.startedAt }
       : {}),
   };
+}
+
+export type VideoStep = { id: string; title: string; startMs: number; endMs?: number };
+
+export function videoSteps(
+  items: readonly ReportTimelineItem[],
+  clock: ReportVideoMedia["clock"],
+): VideoStep[] {
+  return items
+    .flatMap((item) => {
+      const interval = traceVideoInterval(item, clock);
+      return interval ? [{ id: item.id, title: item.title, ...interval }] : [];
+    })
+    .sort((a, b) => a.startMs - b.startMs);
+}
+
+/** Nested traces take precedence while active. An open interval ends at the next start. */
+export function videoStepAt(steps: readonly VideoStep[], ms: number) {
+  for (let index = steps.length - 1; index >= 0; index--) {
+    const step = steps[index]!;
+    if (
+      step.startMs <= ms &&
+      (ms === step.startMs || ms < (step.endMs ?? steps[index + 1]?.startMs ?? Infinity))
+    )
+      return step;
+  }
+  return undefined;
+}
+
+export function videoTapAt(taps: readonly ReportVideoTap[] | undefined, ms: number) {
+  if (!taps) return undefined;
+  for (let index = taps.length - 1; index >= 0; index--) {
+    const tap = taps[index]!;
+    if (tap.atMs <= ms) return ms - tap.atMs < 650 ? tap : undefined;
+  }
+  return undefined;
 }

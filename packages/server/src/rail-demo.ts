@@ -1,5 +1,9 @@
-<!doctype html>
-<html lang="en">
+/** Shared by the bundled demo and the standalone first-test server. */
+export function railDemo(mode?: string | null, standalone = false) {
+  const scenario =
+    mode === "sold-out" || mode === "missing" || mode === "slow" ? mode : "available";
+  return `<!doctype html>
+<html lang="en" data-scenario="${scenario}">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -145,12 +149,15 @@
     <script>
       const button = document.querySelector("button");
       const receipt = document.querySelector("h2");
+      const mode = document.documentElement.dataset.scenario;
+      if (mode === "missing") button.remove();
       button.onclick = async () => {
         button.disabled = true;
         try {
-          const result = await fetch("/reserve", { method: "POST" });
-          receipt.textContent = await result.text();
-          receipt.classList.toggle("error", !result.ok);
+          if (mode === "slow") await new Promise(resolve => setTimeout(resolve, 2500));
+          const result = ${standalone ? 'await fetch("/reserve", {method:"POST"})' : "null"};
+          receipt.textContent = result ? await result.text() : mode === "sold-out" ? "Train sold out" : "Booking confirmed";
+          receipt.classList.toggle("error", result ? !result.ok : mode === "sold-out");
           receipt.hidden = false;
           button.hidden = true;
         } catch {
@@ -161,3 +168,5 @@
     </script>
   </body>
 </html>
+`;
+}

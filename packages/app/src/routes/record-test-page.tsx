@@ -40,7 +40,8 @@ import { LiveTargetCanvas } from "./live-target-canvas";
 import { PageLoading, ReconnectLiveViewButton, targetLabel } from "./recording-shared";
 import { TalkBackModeSelect, TalkBackOverlay, useTalkBackReview } from "./talkback-review-panel";
 import { currentAccessibilityInspection } from "../data/talkback-overlay";
-import { conditionTextSuggestions } from "../data/recording-condition-suggestions";
+import { useTargetPresentation } from "./use-target-presentation";
+import { useSuggestedCheck } from "./use-suggested-check";
 import { useRecordingInputReceipt } from "./use-recording-input-receipt";
 import { useRecordingConditionRecovery } from "./use-recording-condition-recovery";
 import { prepareRecordingStop, recordingStopBlockedReason } from "../data/recording-stop-state";
@@ -264,7 +265,7 @@ function RecordingWorkspace({ workflowId }: { workflowId: string }) {
     enabled: previewAvailable,
     selectedTarget,
     createLiveTarget: productService.liveTarget,
-    inspectAccessibility: talkBack.on && !liveInputBusy && !action.isPending,
+    inspectAccessibility: talkBack.on && !action.isPending,
   });
   const liveToolsDisabled =
     liveStatus !== "streaming" ||
@@ -278,13 +279,7 @@ function RecordingWorkspace({ workflowId }: { workflowId: string }) {
     selectedTarget?.kind === "browser"
       ? currentAccessibilityInspection(talkBack.on ? browserAccessibility : undefined)
       : talkBack.inspection;
-  const targetPresentation = useQuery({
-    queryKey: recordingQueryKeys.targetPresentation(selectedTargetId ?? "unselected"),
-    queryFn: () => productService.presentTargets([selectedTarget!]),
-    enabled: Boolean(selectedTarget),
-    staleTime: 30_000,
-  });
-
+  const targetPresentation = useTargetPresentation(productService, selectedTarget);
   const liveInputOutcome = useRef<Promise<RecordingInputOutcome>>(
     Promise.resolve({ kind: "confirmed" }),
   );
@@ -354,12 +349,17 @@ function RecordingWorkspace({ workflowId }: { workflowId: string }) {
     return outcome;
   }
 
-  // Physical devices expose inspection through reviewTalkBack rather than the
-  // browser live transport. Refresh when opening the picker and use that same
-  // current inspection for both hover labels and condition suggestions.
-  const screenText =
-    inspection.conditionSuggestions ?? conditionTextSuggestions(inspection.overlayItems);
-
+  const checks = useSuggestedCheck(
+    inspection,
+    recordedActions.length,
+    browserContext?.pageUrl,
+    talkBack.on && liveStatus === "streaming",
+    !liveToolsDisabled &&
+      allowed.has("checkpoint") &&
+      Boolean(productService.recordCondition) &&
+      !conditionOpen,
+    (condition) => action.mutate({ action: "condition", condition }),
+  );
   function sendLiveInput(input: Parameters<LiveTargetSession["input"]>[0]): Promise<boolean> {
     const queued = liveInputOutcome.current
       .catch(() => ({ kind: "confirmed" as const }))
@@ -380,6 +380,7 @@ function RecordingWorkspace({ workflowId }: { workflowId: string }) {
               "An earlier interaction is still unconfirmed. Observe the app before sending more input.",
           };
         }
+        checks.remember();
         setLiveInputBusy(true);
         try {
           const outcome = await dispatchRecordingInput({
@@ -583,6 +584,7 @@ function RecordingWorkspace({ workflowId }: { workflowId: string }) {
                 retrying={recording.isFetching}
                 checking={action.isPending || snapshot?.progress.label === "Finishing interaction…"}
                 recordedActions={recordedActions}
+                suggestion={checks.suggestion}
               />
             }
             stage={
@@ -666,7 +668,7 @@ function RecordingWorkspace({ workflowId }: { workflowId: string }) {
                                     )
                                   : undefined
                               }
-                              suggestions={screenText}
+                              suggestions={checks.text}
                               onSubmit={(condition) =>
                                 action.mutate({ action: "condition", condition })
                               }

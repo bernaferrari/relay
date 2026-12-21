@@ -13,23 +13,21 @@
 
 ## Quick start
 
-For a website test, install **Git**, **Node.js 24+**, **pnpm 12**, and **Chrome, Chromium, or Edge**. Run these commands from a terminal. The first two pnpm scripts prepare the device runtime used by Relay.
+Install Git, Node.js 24+ and pnpm 12. From a terminal, run
 
 ```bash
 git clone https://github.com/bernaferrari/relay.git
 cd relay
-pnpm run agent-device:install
-pnpm run agent-device:build
-pnpm install --frozen-lockfile
-pnpm run doctor --web
-pnpm dev:web
+pnpm quick-start
 ```
 
-Open the URL printed by the launcher and leave the terminal running. Next time, just run `pnpm dev:web` from the Relay folder. For the desktop app, use `pnpm dev:desktop`. See [installation](./packages/site/content/docs/getting-started/installation.mdx) for other setups.
+This prepares the device runtime, installs dependencies from the lockfile, checks your setup and starts Relay. If no supported browser is installed, the launcher downloads Chromium using Playwright. Open the local URL printed in the terminal. Next time, use `pnpm quick-start --launch-only`. Add `--desktop` to launch the desktop app. See [installation](./packages/site/content/docs/getting-started/installation.mdx) for manual setup.
 
-### Try the train booking
+On a new workspace, choose **Try sample → Start recording**. Click **Reserve seats** and accept the suggested check for **Booking confirmed**. Choose **Stop and review**, name the test, save it and select **Run**. The bundled sample makes no real purchases. For a website of your own, use the address field or select a detected local port.
 
-In a second terminal, run the [sample site](./examples/rail) from the Relay folder. It only runs on your machine and makes no real bookings.
+### Test different train booking outcomes
+
+To control the outcome, record a separate test against the standalone sample. In a second terminal, run the [sample site](./examples/rail) from the Relay folder. It only runs on your machine and makes no real bookings.
 
 ```bash
 node examples/rail/server.mjs
@@ -58,9 +56,24 @@ From the report, choose **Test details → Run**. The click still works, but the
   </picture>
 </a>
 
+Use `--missing` to remove the reservation button or `--slow` to delay the confirmation by 2.5 seconds. Stop the sample to test an offline server. Run `pnpm test:rail` to check all five outcomes in an isolated workspace.
+
+### Measure setup and replay reliability
+
+- In a fresh checkout, run `node scripts/quick-start.mjs --benchmark`. It times installation, startup, recording the bundled sample and getting the first passing replay. The check fails after a result over two minutes. Cloning the repository and installing Node and pnpm are outside the timer. Local caches affect the result.
+- Run `pnpm benchmark:replay` for 100 consecutive replays of one saved Chrome test. At least 99 must pass. Relay then checks the sold-out, missing-button, slow and offline outcomes separately. Each replay needs its own report. This measures repeatability on this machine and sample.
+
 Restart the sample without `--sold-out` and rerun the saved test to see it pass again. The [walkthrough](./docs/FIRST_TEST.md) explains how to read the result and adapt the test to your app.
 
 ## For coding agents
+
+[Connect your agent](./packages/site/content/docs/agents/start.mdx) with one command once Relay is running. From the project under test, replace the path and choose `codex`, `claude`, or `cursor`.
+
+```bash
+node /absolute/path/to/relay/scripts/relay.mjs init --agent codex --url http://localhost:3000
+```
+
+Explore offline with `pnpm relay search login`, `pnpm relay examples checkout`, `pnpm relay guide --agent` and `pnpm relay manifest --json` from this checkout.
 
 Claude Code, Cursor, and Codex can use the same local tests and reports through the CLI or MCP. With Relay and the sample running, try this from the Relay folder in another terminal.
 
@@ -120,3 +133,9 @@ The browser check records a local checkout, breaks it, and verifies the repair i
 ## License
 
 [MIT](./LICENSE) © Bernardo Ferrari
+
+### Evaluate a live coding agent
+
+Build the connector with `pnpm --filter @relay/mcp build`. Run `pnpm benchmark:agent-live` for a scripted Chrome baseline, or `node --import tsx scripts/recorded-browser-check.mjs --agent --interactive` for an agent session. The harness creates a temporary website and Relay workspace, records checkout, and changes the outcome between three rounds. It deletes the workspace on exit.
+
+In interactive mode, read the JSON lines with the available tools and task. Send one JSON line per call, for example `{"tool":"relay_status","arguments":{"targetKind":"browser"}}`. Return `{"answer":{"runId":"…","status":"passed"}}` or include `expected` and `saw` for failures. Inspect failures before answering. Use only the fixture browser. The evaluator allows 16 calls per round and five minutes total. The final JSON reports correct answers, tool sequences, response bytes and elapsed time. Keep only that summary when comparing agents. The scripted baseline measures the connector independently of model performance.

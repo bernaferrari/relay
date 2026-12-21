@@ -156,6 +156,15 @@ export const relayEverydayTools = Object.freeze([
     annotations: writes,
   },
   {
+    name: "relay_status",
+    title: "Check workspace readiness",
+    description:
+      "Discover Apps, available targets, model configuration and the next call. Filter by targetKind to avoid unrelated device discovery.",
+    requiresConfirmation: false,
+    inputSchema: z.object({ targetKind: z.enum(["device", "browser"]).optional() }).strict(),
+    annotations: readOnly,
+  },
+  {
     name: "relay_list_tests",
     title: "List Tests",
     description:
@@ -222,6 +231,7 @@ const object = (value: unknown): Record<string, unknown> =>
 
 export async function invokeRelayEverydayTool(input: {
   name: RelayEverydayToolName;
+  profile?: string;
   argumentsValue: Record<string, unknown>;
   confirmed: boolean;
   invoker: OperationInvoker;
@@ -267,15 +277,54 @@ export async function invokeRelayEverydayTool(input: {
     });
     return presentOutcomeForAgent(input.name, parsed, inspected, context);
   }
-  if (input.name === "relay_list_tests") {
-    const appMapId = await resolveAppId(parsed.app as string | undefined, context);
-    const map = object(
-      object(await input.invoker.invoke("app-map.get", { appMapId }, { signal: input.signal }))
-        .appMap,
-    );
+  if (input.name === "relay_status" || input.name === "relay_list_tests") {
+    const apps = await listApps(context);
+    const start = { tool: "relay_get_guide", arguments: { topic: "start" } };
+    if (input.name === "relay_status") {
+      const health = object(
+        await input.invoker.invoke("system.health.get", {}, { signal: input.signal }),
+      );
+      const profile = input.profile ?? "qa";
+      const kind = parsed.targetKind;
+      const connected = object(
+        await input.jobs.connect({
+          kind: "connect-target",
+          ...(kind === "browser" || kind === "device" ? { targetKind: kind } : {}),
+        }),
+      );
+      const targets = Array.isArray(connected.targets) ? connected.targets : [];
+      const one = apps.length === 1 && typeof apps[0]?.id === "string" ? apps[0].id : undefined;
+      const candidates = one ? await appTests(one, context) : undefined;
+      return {
+        profile,
+        serviceReady: health.ok === true,
+        modelConfigured: health.modelConfigured ?? null,
+        capabilities: { record: profile !== "qa", proof: profile === "full", replay: true },
+        appCount: apps.length,
+        apps: apps.slice(0, 20).map(({ id, name }) => ({ id, name })),
+        ...(candidates
+          ? { testCount: candidates.length, readyTests: candidates.filter((t) => t.ready).length }
+          : {}),
+        targets,
+        ...(targets.length
+          ? {}
+          : {
+              guidance:
+                "No ready target. Open Devices in Relay to set up a browser or connect a phone.",
+            }),
+        next:
+          !apps.length || candidates?.length === 0
+            ? start
+            : one
+              ? { tool: "relay_list_tests", arguments: { app: one } }
+              : { tool: "relay_list_apps", arguments: {} },
+      };
+    }
+    if (!apps.length && !parsed.app) return { tests: [], next: start };
+    const appMapId = await resolveAppId(parsed.app as string | undefined, context, apps);
     return {
       appId: appMapId,
-      tests: testCandidates(map).map(({ id, name, steps, ready }) => ({
+      tests: (await appTests(appMapId, context)).map(({ id, name, steps, ready }) => ({
         testId: id,
         name,
         steps,
@@ -413,11 +462,30 @@ function testCandidates(appMap: Record<string, unknown>): TestCandidate[] {
   });
 }
 
-async function resolveAppId(app: string | undefined, context: RunWaitContext): Promise<string> {
+async function appTests(appMapId: string, context: RunWaitContext) {
+  const response = object(
+    await context.invoker.invoke("app-map.get", { appMapId }, { signal: context.signal }),
+  );
+  return testCandidates(object(response.appMap));
+}
+
+async function listApps(context: RunWaitContext) {
   const listed = object(
     await context.invoker.invoke("app-map.list", {}, { signal: context.signal }),
   );
-  const apps = (Array.isArray(listed.appMaps) ? listed.appMaps : []).map(object);
+  if (!Array.isArray(listed.appMaps)) throw new TypeError("Relay returned an invalid App list.");
+  return listed.appMaps.map(object);
+}
+async function resolveAppId(
+  app: string | undefined,
+  context: RunWaitContext,
+  known?: Record<string, unknown>[],
+): Promise<string> {
+  const apps = known ?? (await listApps(context));
+  if (!apps.length)
+    throw new TypeError(
+      "No Apps yet. Use relay_get_guide with topic start to create your first Test.",
+    );
   if (!app) {
     if (apps.length === 1 && typeof apps[0]!.id === "string") return apps[0]!.id;
     throw new TypeError(
@@ -545,6 +613,7 @@ function summarizeOutcome(outcome: Record<string, unknown>): Record<string, unkn
     status: verdict.status,
     runId: verdict.runId,
     summary: verdict.summary,
+    ...(outcome.review || verdict.review ? { review: outcome.review ?? verdict.review } : {}),
     ...(verdict.reason ? { reason: verdict.reason } : {}),
     ...(failing ? { failingStep: failing } : {}),
   };

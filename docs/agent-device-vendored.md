@@ -1,8 +1,8 @@
 # Vendored `agent-device`
 
 Relay pins the `vendor/agent-device` submodule to upstream
-[`1a22820`](https://github.com/callstack/agent-device/commit/1a22820a532e81fc1e9a5dd3e62c1e30ed444630)
-(`0.22.2-dev`). The numbered patches in `patches/agent-device/` carry Relay's changes.
+[`f54842b`](https://github.com/callstack/agent-device/commit/f54842b7e25ff94290048bad9e4ed2b0950f7eee)
+(`0.22.9-dev`). The numbered patches in `patches/agent-device/` carry Relay's changes.
 
 ## Installing the fork
 

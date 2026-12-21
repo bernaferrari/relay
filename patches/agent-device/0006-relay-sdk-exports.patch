@@ -1,5 +1,5 @@
 diff --git a/package.json b/package.json
-index c00a13e4dc..86ffeb9b78 100644
+index 68762c30cf..94224816d9 100644
 --- a/package.json
 +++ b/package.json
 @@ -22,6 +22,10 @@
@@ -14,27 +14,27 @@ index c00a13e4dc..86ffeb9b78 100644
        "types": "./dist/src/contracts.d.ts",
        "import": "./dist/src/contracts.js"
 diff --git a/scripts/build-entries.ts b/scripts/build-entries.ts
-index 4b915b927e..7d29ec1cf1 100644
+index 86eef3af24..165d7c9286 100644
 --- a/scripts/build-entries.ts
 +++ b/scripts/build-entries.ts
-@@ -3,6 +3,7 @@ export const buildEntries = {
-   plugins: 'src/sdk/plugins.ts',
+@@ -4,6 +4,7 @@ export const buildEntries = {
    contracts: 'src/sdk/contracts.ts',
    selectors: 'src/sdk/selectors.ts',
+   'internal/app-log-redaction-worker': 'packages/capture-kit/src/app-log-redaction-worker.ts',
 +  'android-adb': 'src/sdk/android-adb.ts',
    'internal/bin': 'src/bin.ts',
    'internal/companion-tunnel': 'packages/react-native/src/companion/companion-tunnel.ts',
    'internal/daemon': 'src/daemon.ts',
 diff --git a/src/sdk/index.ts b/src/sdk/index.ts
-index d220ccbe5c..06f464bb4b 100644
+index cb3f9c5ecd..f08f2f2f37 100644
 --- a/src/sdk/index.ts
 +++ b/src/sdk/index.ts
-@@ -12,6 +12,8 @@ export type {
-   DeviceBootOptions,
-   LeaseAllocateOptions,
-   LeaseScopedOptions,
+@@ -18,6 +18,8 @@ export type {
+   LogsOptions,
+   LogsReadResult,
+   LogsStartResult,
 +  ModeFreePermissionUpdateOptions,
 +  SettingsUpdateOptions,
    PressOptions,
  } from '@agent-device/contracts/client';
- export { formatPinnedRef, type SnapshotNode } from '@agent-device/kernel/snapshot';
+ export type {

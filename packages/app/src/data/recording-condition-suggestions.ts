@@ -29,3 +29,20 @@ export function snapshotConditionSuggestions(snapshot: {
   });
   return conditionTextSuggestions(reviewAndroidTalkBack(nodes).items);
 }
+
+/** Suggest only a new visible label. Disappearing labels alone can mean a loading state. */
+export function suggestedCheck(before: readonly string[], after: readonly string[]) {
+  if (!before.length) return undefined;
+  const added = after.filter(
+    (text) =>
+      !before.includes(text) &&
+      !/^(loading|saving|please wait|processing|connecting|submitting|waiting)\b|@|https?:|\d{5,}|^[\d\W]+$/iu.test(
+        text,
+      ),
+  );
+  return (
+    added.find((text) =>
+      /\b(confirmed|successful|complete|completed|saved|sent|added|created|success)\b/iu.test(text),
+    ) ?? added[0]
+  );
+}

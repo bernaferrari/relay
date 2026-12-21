@@ -2,6 +2,7 @@
  * Dev: esbuild (main/preload) + Vite+ (renderer) + Electron.
  * Avoids electron-vite, which is incompatible with vite-plus-core.
  */
+import { localWebsites } from "../../../scripts/local-websites.mjs";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createNetServer } from "node:net";
@@ -58,6 +59,7 @@ async function main() {
   if (process.platform === "darwin") ensureElectronBinary(resolveElectronCli());
 
   const watchers = await bundleElectron({ watch: true });
+  process.env.VITE_RELAY_LOCAL_PORTS = localWebsites();
   const server = await createServer({
     configFile: resolve(root, "vite.config.ts"),
     server: {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { plainRunReason } from "./run-reason.js";
+import { visibleCheckEvidence, plainRunReason } from "./run-reason.js";
 
 test("plain reasons translate runner phrasing seen in real runs", () => {
   const cases: [string, string][] = [
@@ -56,4 +56,27 @@ test("plain reasons keep an already plain sentence as is", () => {
   const sentence = "The iOS press may already have reached the device. Relay did not retry it.";
   assert.equal(plainRunReason(sentence), sentence);
   assert.equal(plainRunReason("   "), undefined);
+});
+
+test("a visible check uses only headings captured after the same failed step", () => {
+  const error = 'expect: "text "Confirmed"" not visible after 10s';
+  const step = { id: "check", status: "error", title: 'check text "Confirmed" visible' };
+  const tree = (stepId: string, phase: string, content: string) => ({
+    kind: "ui-tree",
+    data: { stepId, phase, nodes: [{ role: "h2", content, visibleToUser: true }] },
+  });
+  assert.equal(plainRunReason(error), "“Confirmed” did not appear within 10 seconds.");
+  assert.deepEqual(
+    visibleCheckEvidence(error, step, [
+      tree("other", "after", "Wrong"),
+      tree("check", "before", "Earlier"),
+      tree("check", "after", "Sold out"),
+    ]),
+    { expected: "Confirmed", observed: "Visible headings: “Sold out”" },
+  );
+  assert.equal(
+    visibleCheckEvidence(error, step, [tree("check", "after", "token=abc")])?.observed,
+    "Text did not appear within 10 seconds.",
+  );
+  assert.equal(visibleCheckEvidence(error, { ...step, status: "ok" }, []), undefined);
 });

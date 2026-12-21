@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { localWebsites } from "./local-websites.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
@@ -91,6 +92,7 @@ async function main() {
   const port = await chooseAppPort(configured);
   const env = {
     ...process.env,
+    VITE_RELAY_LOCAL_PORTS: localWebsites(),
     RELAY_ALLOWED_BROWSER_ORIGINS: relayDevelopmentOrigins(configured, port).reduce(
       (configuredOrigins, allowedOrigin) =>
         allowedBrowserOriginsWith(allowedOrigin, configuredOrigins),

@@ -5,6 +5,8 @@ description: Let an agent run, inspect, or record Tests in the same local worksp
 
 The MCP connector uses the same service operations as the app and CLI. Choose a small tool profile for the task, connect it to the intended Relay service, and verify readiness before sending device input.
 
+For project-local setup, [install the connector and skill](/docs/agents/start). Use the manual steps below for custom services.
+
 ## Build the connector
 
 From the [installed Relay checkout](/docs/getting-started/installation), build the connector and ensure the service is running.
@@ -86,7 +88,7 @@ and any missing evidence. Keep human screenshot review pending.
 
 The normal tool sequence is:
 
-1. `relay_health`, `relay_list_apps`, and `relay_list_devices`.
+1. `relay_status` for Apps, targets, profile and model setup. Use `targetKind: "browser"` for websites. A null model flag means the service did not report it.
 2. `relay_list_tests` for the selected App.
 3. `relay_run_test` with that App, Test, and target.
 4. `relay_get_verdict` and, on failure, `relay_inspect_failure`. [Fix a failing run](/docs/agents/fix) describes the same evidence handoff and verification discipline.

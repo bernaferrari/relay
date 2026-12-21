@@ -266,7 +266,7 @@ async function chooseUrl(
   return undefined;
 }
 
-function yamlFor(url: string): string {
+export function yamlFor(url: string): string {
   return `# Relay smoke test. Plain-English checks use Relay's model-backed runner.\nname: Home page loads\nurl: ${url}\nsteps:\n  - check: The home page renders without an error page\n`;
 }
 
@@ -307,8 +307,8 @@ function nextSteps(input: {
     steps.push(`Start the app: ${input.devCommand ?? "start your development server"}`);
   if (input.needsModelKey)
     steps.push("Set a model key, for example: export ANTHROPIC_API_KEY=<your Anthropic key>");
-  steps.push("Run the first check: relay ci .relay/tests --confirm");
-  steps.push("Add Relay to Claude Code: claude mcp add relay -- npx -y @relay/mcp");
+  steps.push("Run the first check: relay ci .relay/tests/smoke.yaml --confirm");
+  steps.push("Connect a coding agent: relay init --agent codex (or claude, cursor)");
   return steps;
 }
 

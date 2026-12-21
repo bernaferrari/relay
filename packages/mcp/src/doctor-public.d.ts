@@ -16,6 +16,7 @@ export type RelayMcpDoctorReport = {
     readonly actorKind: "agent";
     readonly profile: RelayMcpProfile;
   };
+  readonly modelConfigured?: boolean;
   readonly proofTools: readonly string[];
   readonly checks: readonly RelayMcpDoctorCheck[];
 };

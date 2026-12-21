@@ -6,6 +6,7 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   root: import.meta.dirname,
   plugins: [react(), tailwindcss()],
+  resolve: { dedupe: ["react", "react-dom"] },
   publicDir: resolve(import.meta.dirname, "public"),
   server: {
     host: "0.0.0.0",

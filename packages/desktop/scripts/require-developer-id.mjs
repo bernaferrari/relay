@@ -6,7 +6,7 @@ const DEVELOPER_ID_APPLICATION =
   /"((?:Developer ID Application):[^"\n]+?)\s*\(([A-Z0-9]{6,32})\)"/g;
 
 const MISSING_DEVELOPER_ID =
-  "A Developer ID Application identity is required to ship a signed operator build. Apple Development is not enough. Morning review stays on the Vite UI and local server until that identity exists.";
+  "Install a valid Developer ID Application certificate and its private key in Keychain to package Relay. Apple Development is not enough. For local testing, run pnpm dev:desktop.";
 
 /**
  * Fail closed before electron-builder. Apple Development and ad-hoc signing

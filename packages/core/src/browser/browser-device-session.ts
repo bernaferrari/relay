@@ -517,6 +517,16 @@ export async function inspectBrowserDevice(
         visualFingerprint: frame.visualFingerprint,
         capturedAt: frame.capturedAt,
         candidates: projected.candidates,
+        // Assertion targets stay separate from interactive overlay candidates.
+        visibleText: [
+          ...new Set(
+            snapshot.nodes.flatMap((node) => {
+              if (node.hittable !== false || !node.visibleToUser) return [];
+              const text = (node.content ?? node.label ?? "").trim();
+              return text.length >= 2 && text.length <= 80 ? [text] : [];
+            }),
+          ),
+        ].slice(0, 32),
         truncated: snapshot.truncated || projected.truncated,
       },
     };

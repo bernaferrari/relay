@@ -2256,6 +2256,7 @@ test("qa exposes the describe, run, verdict loop and accurate discovery", async 
       "relay_get_verdict",
       "relay_inspect_failure",
       "relay_check_change",
+      "relay_status",
       "relay_list_tests",
       "relay_list_devices",
       "relay_list_sign_ins",

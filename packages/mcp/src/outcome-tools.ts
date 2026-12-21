@@ -400,6 +400,7 @@ export const relayOutcomeTools = Object.freeze([
 export const relayFullOutcomeTools = proofOutcomeTools;
 
 export async function invokeRelayOutcomeTool(input: {
+  profile?: string;
   name: RelayOutcomeToolDescriptor["name"];
   argumentsValue: Record<string, unknown>;
   confirmed: boolean;

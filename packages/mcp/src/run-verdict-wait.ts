@@ -151,11 +151,13 @@ export async function waitForRunVerdict(
     next:
       verdict.status === "running"
         ? `Still running; call relay_get_verdict {runId:"${runId}"} later.`
-        : verdict.status === "failed"
-          ? `Call relay_inspect_failure {runId:"${runId}"} for evidence and repair options.`
-          : Number(object(snapshot.review).pending ?? 0) > 0
-            ? `Review the pending screenshots for run ${runId}.`
-            : "Done.",
+        : verdict.status === "blocked"
+          ? `Call relay_inspect_failure {runId:"${runId}"}. Resolve the setup problem before rerunning this test.`
+          : verdict.status === "failed"
+            ? `Call relay_inspect_failure {runId:"${runId}"} for evidence and repair options.`
+            : Number(object(snapshot.review).pending ?? 0) > 0
+              ? `Review the pending screenshots for run ${runId}.`
+              : "Done.",
   };
 }
 

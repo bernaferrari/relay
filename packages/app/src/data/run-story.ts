@@ -3,6 +3,7 @@
  * actions Relay performed and what it saw. Works for a live job (steps stream
  * in) and for a saved report (steps grouped by the authored Test step).
  */
+import { visibleCheckEvidence } from "@relay/protocol";
 import type { RunTestStepEvidence } from "@relay/protocol";
 import type { ReportTimelineItem } from "./run-report-model";
 import { layoutTracePresentation } from "./layout-trace-presentation";
@@ -26,6 +27,7 @@ export type StoryAction = {
   label: string;
   state: StoryState;
   durationMs?: number;
+  capturedAt?: number;
   /** Most useful frame to show for this action (after, else before). */
   framePath?: string;
   detail?: string;
@@ -219,6 +221,7 @@ export function storyFromReport(input: {
       state: stateOf(item.state),
       ...(item.durationMs !== undefined ? { durationMs: item.durationMs } : {}),
       ...(framePath ? { framePath } : {}),
+      ...(item.finishedAt ? { capturedAt: item.finishedAt } : {}),
       ...(targeted ? { target: targeted } : {}),
       ...(item.expected ? { expected: item.expected } : {}),
       ...(item.observed ? { observed: plainObservation(item.observed) } : {}),
@@ -472,6 +475,11 @@ export function reportTraceSteps(rawRun: unknown): ReportTimelineItem[] {
         id: asText(step.id) ?? `trace-${index}`,
         index: asFinite(step.index) ?? index,
         title: layout?.title ?? title,
+        ...visibleCheckEvidence(
+          asRecord(rawRun)?.error,
+          { id: step.id, title, status },
+          asArray(asRecord(rawRun)?.artifacts),
+        ),
         state:
           status === "error" || step.tone === "fail"
             ? ("failed" as const)
@@ -483,6 +491,10 @@ export function reportTraceSteps(rawRun: unknown): ReportTimelineItem[] {
         ...(asFinite(step.durationMs) !== undefined
           ? { durationMs: asFinite(step.durationMs)! }
           : {}),
+        ...(asFinite(step.startedAt) === undefined ? {} : { startedAt: asFinite(step.startedAt) }),
+        ...(asFinite(step.finishedAt) === undefined
+          ? {}
+          : { finishedAt: asFinite(step.finishedAt) }),
         evidenceCount: framePaths.length,
         ...(framePaths.length ? { framePaths } : {}),
         ...(asText(step.log) ? { log: asText(step.log) } : {}),

@@ -343,6 +343,7 @@ test("every profile registers the whole qa loop and its orientation tools", () =
     "relay_get_verdict",
     "relay_inspect_failure",
     "relay_check_change",
+    "relay_status",
     "relay_list_tests",
     "relay_list_devices",
     "relay_list_sign_ins",
@@ -525,4 +526,30 @@ test("agent-facing qa descriptions avoid internal names and engine jargon", () =
     const sentences = tool.description.split(/(?<=[.!?])(?<!vs\.)\s+/u).filter(Boolean);
     assert.ok(sentences.length <= 2, `${tool.name}: ${sentences.length} sentences`);
   }
+});
+
+test("an empty workspace offers a guide and never pretends there is a runnable test", async () => {
+  const input = {
+    argumentsValue: {},
+    confirmed: false,
+    invoker: stubInvoker({
+      "app-map.list": () => ({ appMaps: [] }),
+      "system.health.get": () => ({ ok: true, modelConfigured: false }),
+    }),
+    jobs: { connect: async () => ({ targets: [] }) } as unknown as RelayOutcomeJobs,
+    signal: new AbortController().signal,
+  };
+  const next = { tool: "relay_get_guide", arguments: { topic: "start" } };
+  assert.deepEqual(await invokeRelayEverydayTool({ ...input, name: "relay_list_tests" }), {
+    tests: [],
+    next,
+  });
+  const status = (await invokeRelayEverydayTool({
+    ...input,
+    name: "relay_status",
+    profile: "device",
+  })) as Record<string, unknown>;
+  assert.equal(status.modelConfigured, false);
+  assert.deepEqual(status.next, next);
+  assert.deepEqual(status.capabilities, { record: true, replay: true, proof: false });
 });

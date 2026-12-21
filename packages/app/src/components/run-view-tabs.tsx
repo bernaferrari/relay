@@ -30,6 +30,7 @@ export function RunViewTabs({
   ];
   const details: [string, string][] = [
     ["steps", "Steps"],
+    ...(report.video ? ([["video", "Video"]] as [string, string][]) : []),
     ...(report.timeline.some((step) => step.expected?.trim())
       ? ([["details", "Checks"]] as [string, string][])
       : []),

@@ -485,7 +485,7 @@ async function run(options) {
         await page.locator(".relay-route-pending").waitFor({ state: "hidden" });
         if (fixture.id === "home-empty") {
           await page
-            .getByText("No tests yet")
+            .getByRole("heading", { name: "What would you like to test?" })
             .waitFor({ state: "visible", timeout: START_TIMEOUT_MS });
         }
         // Layout and accessibility probes may leave focus on the skip link.

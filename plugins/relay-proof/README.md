@@ -37,8 +37,8 @@ published to npm.
 Before publication, build the MCP artifact from this repository:
 
 ```bash
-npm pack --silent ./packages/mcp
-npm install --global ./relay-mcp-0.1.0.tgz
+(cd packages/mcp && pnpm pack --pack-destination "$HOME")
+(cd "$HOME" && npm install --global ./relay-mcp-0.1.0.tgz)
 ```
 
 After a public release exists, use your approved exact `@relay/mcp` version.
@@ -72,7 +72,7 @@ control and recording.
 
 ## First useful task
 
-1. Call `relay_health`, then `relay_list_apps` and `relay_list_tests` (or
+1. Call `relay_status` to discover targets, capabilities and next steps. Use `relay_list_apps` and `relay_list_tests` (or
    `relay_panel`, which shows Tests and recent Runs in hosts with MCP Apps).
 2. Call `relay_create_test` with a sentence and the `url` or `app`. It saves
    the Test and returns the exact `relay_run_test` call.

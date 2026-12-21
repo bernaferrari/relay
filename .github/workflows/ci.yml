@@ -140,6 +140,9 @@ jobs:
       - name: Run Product browser acceptance
         run: pnpm run test:browser
 
+      - name: Verify recorded train booking outcomes
+        run: pnpm run test:rail
+
       - name: Run Product desktop acceptance
         run: xvfb-run --auto-servernum pnpm run test:electron
 

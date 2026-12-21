@@ -66,8 +66,11 @@ export function AgentConnectSettings() {
   return (
     <SettingsGroup title="Coding agents">
       <p className="pb-3 text-sm leading-5 text-muted-foreground">
-        Let your coding agent record, run, and check tests on your devices. It needs the{" "}
-        <code className="font-mono text-xs">relay-mcp</code> command on this computer.
+        Run saved tests and inspect results. For recording, change qa to device. These commands
+        require the <code className="font-mono text-xs">relay-mcp</code> command on this computer.
+        From a source installation, run{" "}
+        <code>node /path/to/relay/scripts/relay.mjs init --agent codex</code> in your project
+        instead. Choose codex, claude or cursor.
       </p>
       <div className="grid min-w-0 gap-4">
         {AGENTS.map((agent) => (

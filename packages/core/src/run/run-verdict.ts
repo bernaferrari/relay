@@ -6,7 +6,11 @@
  */
 import { join } from "node:path";
 import type { AppMapScenarioTestStep } from "@relay/protocol";
-import { failingStepFrame, plainRunReason as plainReason } from "@relay/protocol";
+import {
+  visibleCheckEvidence,
+  failingStepFrame,
+  plainRunReason as plainReason,
+} from "@relay/protocol";
 import type { PersistedRun } from "./run-store.js";
 import { e2eRunVerdict } from "./e2e-run-verdict.js";
 
@@ -232,6 +236,22 @@ export function buildRunVerdict(
     // The step that stopped the run shows the screen at that moment.
     const failureShot = failureScreenshot(entry);
     if (failureShot && run.dir) base.screenshot = join(run.dir, failureShot);
+    const trace = run.steps.find(
+      (item) =>
+        item.status === "error" &&
+        run.testStepEvidence?.some(
+          (join) => join.traceStepId === item.id && join.testStepId === id,
+        ),
+    );
+    const evidence = trace && visibleCheckEvidence(run.error, trace, run.artifacts ?? []);
+    if (evidence)
+      return {
+        ...base,
+        kind: "check" as const,
+        status: "failed" as const,
+        expected: evidence.expected,
+        saw: evidence.observed,
+      };
     const saw =
       (meta?.kind === "check" && typeof failedJudgement?.summary === "string"
         ? failedJudgement.summary
@@ -253,10 +273,34 @@ export function buildRunVerdict(
     }
   }
 
+  // A destination guard can fail after a successful input, before the
+  // next authored assertion runs. Keep the original step id for evidence.
+  const mismatch = /^Expected “(.+?)”, but saw “(.+?)”\.?$/u.exec(runReason ?? "");
+  const transition = steps.find(
+    (step) =>
+      step.status === "failed" &&
+      step.kind === "action" &&
+      run.steps.some(
+        (trace) =>
+          trace.status === "error" &&
+          trace.recipeStepId?.startsWith("relay-destination-") &&
+          planArtifact?.stepProvenance?.some(
+            (p) => p.recipeStepId === trace.recipeStepId && p.testStepId === step.id,
+          ),
+      ),
+  );
+  if (transition && mismatch) {
+    transition.expected = mismatch[1]!;
+    transition.saw = mismatch[2]!;
+    transition.title = `Screen after ${transition.title.replace(/^Click /u, "clicking ")}`;
+    transition.kind = "check";
+  }
   const passedCount = steps.filter((step) => step.status === "passed").length;
   // Steps after a failure that the runner marked blocked simply did not run.
   const failedStep = steps.find((step) => step.status === "failed");
   const title = authored?.name ?? run.title ?? testIdFor(run) ?? run.action;
+  const failureDetail = transition && mismatch ? runReason : (failedStep?.saw ?? runReason);
+  const failedTitle = failedStep?.title.includes("“") ? failedStep.title : `“${failedStep?.title}”`;
   const summary =
     status === "passed"
       ? `Passed · ${passedCount} of ${steps.length} steps`
@@ -264,7 +308,7 @@ export function buildRunVerdict(
         ? `Running · ${passedCount} of ${steps.length} steps so far`
         : status === "cancelled"
           ? "Cancelled"
-          : `${status === "failed" ? "Failed" : "Blocked"}${failedStep ? ` at “${failedStep.title}”` : ""}${(failedStep?.saw ?? runReason) ? `: ${failedStep?.saw ?? runReason}` : ""}`;
+          : `${status === "failed" ? "Failed" : "Blocked"}${failedStep ? ` at ${failedTitle}` : ""}${failureDetail ? `: ${failureDetail}` : ""}`;
   const replayedSteps = steps.filter((step) => step.replay?.source === "cache").length;
   const reResolvedSteps = steps.filter((step) => step.replay?.source === "re-resolved").length;
   return {
@@ -272,9 +316,7 @@ export function buildRunVerdict(
     title,
     status,
     summary,
-    ...(status !== "passed" && (failedStep?.saw ?? runReason)
-      ? { reason: failedStep?.saw ?? runReason }
-      : {}),
+    ...(status !== "passed" && failureDetail ? { reason: failureDetail } : {}),
     ...(run.durationMs !== undefined ? { durationMs: run.durationMs } : {}),
     ...(run.deviceName || run.serial ? { device: run.deviceName ?? run.serial } : {}),
     ...(replayedSteps ? { replayedSteps } : {}),
