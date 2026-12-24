@@ -9,6 +9,7 @@ out/
 .vite/
 .pnpm-store/
 .relay/
+.relay-e2e-*.mjs
 coverage/
 packages/*/coverage.lcov
 # Reviewed Grok QA inventories (not Vitest HTML).

@@ -138,3 +138,56 @@ it("requires explicit project trust, displays authoritative source, and opens re
     "Account settings · web",
   );
 });
+
+it("shows the latest verdict separately from import success and lets users inspect an older run", async () => {
+  fixture.queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const failed = {
+    ...execution,
+    id: "newer",
+    startedAt: 2,
+    upstreamStatus: "failed",
+    exitCode: 1,
+    runIds: ["failed-run"],
+    results: [{ runId: "failed-run", title: "Failed account check", status: "failed" }],
+  };
+  fixture.list.mockResolvedValue({ projects: [project], executions: [failed, execution] });
+  fixture.execution.mockImplementation(async (id: string) => ({
+    execution: id === failed.id ? failed : execution,
+  }));
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  const onMatchCount = vi.fn();
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={fixture.queryClient!}>
+        <E2EProjectLibrary
+          open={false}
+          onOpenChange={vi.fn()}
+          search="WEB"
+          onCount={vi.fn()}
+          onMatchCount={onMatchCount}
+          initialProjectId={project.id}
+          onProjectClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    ),
+  );
+  const panel = () => document.querySelector('[aria-label="e2e execution"]')!;
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(panel()?.textContent).toContain("Failed");
+  });
+  expect(onMatchCount).toHaveBeenLastCalledWith(1);
+  expect(panel().textContent).toContain("Evidence imported");
+  expect(panel().querySelector('a[href="/runs/failed-run"]')).not.toBeNull();
+  const picker = document.querySelector<HTMLSelectElement>(
+    'select[aria-label="Choose execution"]',
+  )!;
+  await act(async () => {
+    picker.value = execution.id;
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(panel().textContent).toContain("Passed");
+  expect(panel().querySelector('a[href="/runs/retained"]')).not.toBeNull();
+});

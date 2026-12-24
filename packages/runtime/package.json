@@ -32,10 +32,10 @@
     "prepack": "node scripts/build.mjs"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "4.0.110",
-    "@ai-sdk/google": "4.0.128",
-    "@ai-sdk/openai": "4.0.125",
-    "@ai-sdk/openai-compatible": "3.0.96",
+    "@ai-sdk/anthropic": "4.0.128",
+    "@ai-sdk/google": "4.0.149",
+    "@ai-sdk/openai": "4.0.144",
+    "@ai-sdk/openai-compatible": "3.0.112",
     "@openrouter/ai-sdk-provider": "^3.1.0",
     "@yume-chan/adb": "2.6.4",
     "@yume-chan/adb-scrcpy": "2.3.2",
@@ -43,8 +43,8 @@
     "@yume-chan/fetch-scrcpy-server": "1.0.0",
     "@yume-chan/scrcpy": "2.3.0",
     "@yume-chan/stream-extra": "2.6.1",
-    "ai": "^7.0.183",
-    "playwright-core": "^1.65.1",
+    "ai": "^7.1.20",
+    "playwright-core": "^1.66.1",
     "pngjs": "^7.0.0",
     "yaml": "^2.9.1",
     "zod": "4.6.7"

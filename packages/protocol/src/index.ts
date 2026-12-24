@@ -96,8 +96,10 @@ export type EvidenceManifest = {
   schemaVersion: 1;
   runId: string;
   target: {
-    kind: "device" | "browser";
-    platform: "android" | "ios" | "browser";
+    kind: "device" | "browser" | "desktop" | "upstream";
+    platform: "android" | "ios" | "browser" | "macos" | "electron" | "upstream";
+    /** Original platform label for a custom e2e target. */
+    upstreamPlatform?: string;
     id?: string;
     profileId?: string;
   };

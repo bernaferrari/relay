@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { RootProvider } from "fumadocs-ui/provider/next";
+import { StaticSearchDialog } from "@/components/static-search-dialog";
 import localFont from "next/font/local";
 import { siteDescription, siteOrigin } from "@/lib/site";
 import "./globals.css";
@@ -70,7 +71,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <RootProvider
           theme={{ defaultTheme: "light", enableSystem: false, disableTransitionOnChange: true }}
           search={{
-            options: { type: "static", api: "/api/search" },
+            SearchDialog: StaticSearchDialog,
             links: [
               ["Your first test", "/docs/getting-started/first-test"],
               ["Connect a device", "/docs/devices/android"],

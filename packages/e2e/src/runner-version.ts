@@ -1,1 +1,1 @@
-export const pinnedRunnerVersion = "0.25.0";
+export const pinnedRunnerVersion = "0.26.1";

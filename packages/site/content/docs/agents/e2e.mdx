@@ -3,9 +3,9 @@ title: Use upstream e2e
 description: Open an existing code project, run its original Tests, and review retained screenshots in Relay.
 ---
 
-Use **Relay** for visually managed Tests and **e2e** for code-managed Tests. Your `.e2e.ts` files remain authoritative: Relay invokes the project's installed `e2e@0.25.0`, preserves its result, and adds evidence review around it.
+Use **Relay** for visually managed Tests and **e2e** for code-managed Tests. Your `.e2e.ts` files remain authoritative: Relay invokes the project's installed `e2e@0.26.1`, preserves its result, and adds evidence review around it.
 
-This source-checkout pilot qualifies **web engines**. Mobile project execution, recording-to-code generation, authentication fixtures, and a public reporter release still need qualification. Arbitrary TypeScript is executable; it is not automatically visually editable.
+Relay runs the targets defined by your project, including web, native macOS, Electron, iOS, Android, and custom engines. The project supplies the engine, any device settings and the model for agent steps. Deterministic tests can run without a model.
 
 ## Open and run a project
 
@@ -13,17 +13,30 @@ This source-checkout pilot qualifies **web engines**. Mobile project execution, 
 
    ```bash
    pnpm --filter @relay/e2e build
-   pnpm --filter @relay/e2e exec e2e-web install chromium
    ```
 
-2. Your existing project must install **e2e 0.25.0**, its configured engine and matching browser, and an `e2e.config.ts`, `e2e.config.mjs`, or `e2e.config.js` at its root.
-3. In Relay, open **Tests → Open project** and enter its absolute folder path.
+2. Your existing project must install **e2e 0.26.1**, the engines it uses, and their prerequisites. Put `e2e.config.ts`, `e2e.config.mts`, `e2e.config.js`, or `e2e.config.mjs` at its root.
+3. In Relay, open **Tests → Import code tests** and enter its absolute folder path.
 4. Choose **Trust project and open**. Collection executes configuration and Test modules with local process permissions. Only open code you trust; a child process is not a sandbox.
-5. Inspect the discovered Tests and configured targets. **Source** displays the original file. Edit it in your project, then choose **Refresh Tests**.
+5. Inspect the discovered Tests and configured targets. **Source** displays the original file. Edit it in your project, then choose **Refresh tests**.
 6. Choose **Run project**, or run a configured case individually. **Stop** forwards cancellation to upstream. e2e owns fixtures, hooks, assertions, attempts, retries, engine cleanup, and its verdict.
 7. Open a result to inspect its steps and screenshots in Relay's existing Run screen. Captures remain pending until a person reviews them. Results also appear in **Runs** and the screenshot review queue.
 
 Relay temporarily adds its reporter through a configuration wrapper. It does not rewrite your configuration or Test source. Upstream output is retained inside the trusted project at `.relay/e2e/`; Relay imports its reports and local artifacts into its own workspace. Add `.relay/` to your project's ignore rules if it is not already ignored.
+
+## Desktop and mobile targets
+
+For a native Mac app, [configure the desktop engine](https://e2e.com/docs/desktop) and grant the test host Accessibility and Screen Recording permissions. It launches its own copy of the app. Enabling `physicalInput` gives the app focus and uses the real pointer and keyboard. The [Electron engine](https://e2e.com/docs/electron) requires a build that allows its debugger switches. Both engines are experimental.
+
+Try the [Calculator and Cursor examples](https://github.com/bernaferrari/relay/tree/main/packages/e2e/examples) from a source checkout. Import `packages/e2e/examples/calculator` for a keypad check and screenshot. Import `packages/e2e/examples/cursor` for a read-only check of the running Mac app’s English sidebar. Import `packages/e2e/examples/cursor-fresh` to launch a temporary Cursor profile and verify the login and signup controls. The Cursor examples use a [custom e2e engine](https://e2e.com/docs/writing-an-engine) that reads the running app through macOS Accessibility. All need Swift and Accessibility permission. Tests against an existing session also require one open Cursor window and the agent-device submodule.
+
+To exercise the import and run workflow in Relay Desktop itself, run `pnpm test:e2e:relay-desktop` on an unlocked Mac with Calculator and Cursor installed. The suite uses a separate local server and temporary Relay data.
+
+**Live sign-in and messaging** runs separately. Import `packages/e2e/examples/cursor-fresh-live` and choose **Run project**, or run `pnpm test:e2e:relay-desktop:live` to drive the entire Relay UI. Sign in when prompted in the browser. The test waits up to five minutes, verifies that the desktop session is active, sends a real message in a new local scratch chat, then checks the reply. A run can consume account quota and leave a conversation in history. The temporary desktop profile is removed at the end.
+
+**Messaging in an existing session** is available in `packages/e2e/examples/cursor-message`. Each run brings Cursor forward, checks the existing signed-in session, sends a real prompt in a new local scratch chat and verifies the reply. This can use account quota and leaves the conversation in history. Run it from the repository root with `pnpm test:e2e:cursor:message`.
+
+For [mobile targets](https://e2e.com/docs/mobile), configure the SDK and devices in the upstream project. Running the whole project can control all configured devices. Pick an individual case to limit execution to its target. Use devices that are free of other sessions.
 
 ## Execution, evidence, and review
 
@@ -60,7 +73,7 @@ To require specific captures, add `relay.evidence.json` to the trusted project:
 }
 ```
 
-Use the **exact Test ID from the upstream report**, target name, and `app.screenshot()` label. `occurrence` is one-based within the final attempt. Specify `agent` and `repeat` when variants require them. Repeated labels without an occurrence, overlapping declarations, or ambiguous variants remain unsatisfied. Serial-group capture declarations are not yet qualified.
+Use the **exact Test ID from the upstream report**, target name, and `app.screenshot()` label. `occurrence` is one-based within the final attempt. Specify `agent` and `repeat` when variants require them. Repeated labels without an occurrence, overlapping declarations, or ambiguous variants remain unsatisfied. For serial groups, use the individual member’s Test ID. Screenshots are matched to that member’s steps in the final group attempt.
 
 Run the full project when it has a capture plan. Requirements and human-review policy are frozen for that execution: retrying import with different requirements fails rather than changing the denominator. An intentional plan change belongs to a new execution.
 
@@ -109,6 +122,6 @@ The reporter constructor has no filesystem effects. Live events enter a bounded 
 pnpm run test:e2e
 ```
 
-This explicitly builds the integration and runs both importer tests and the real upstream web parity experiment. It covers fixtures, hooks, branches, data variants, assertion failure, screenshot-only execution, retry, and cancellation. Mobile qualification is a separate milestone.
+This explicitly builds the integration and runs both importer tests and the real upstream web parity experiment. It covers fixtures, hooks, branches, data variants, assertion failure, screenshot-only execution, retry, and cancellation.
 
 See the [integration README](https://github.com/bernaferrari/relay/tree/main/packages/e2e) for retained-file details and ownership boundaries.

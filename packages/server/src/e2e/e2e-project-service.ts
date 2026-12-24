@@ -89,7 +89,7 @@ export function createE2EProjectService(
   async function config(path: string, chosen?: string) {
     for (const candidate of chosen
       ? [chosen]
-      : ["e2e.config.ts", "e2e.config.mjs", "e2e.config.js"]) {
+      : ["e2e.config.ts", "e2e.config.mts", "e2e.config.js", "e2e.config.mjs"]) {
       const file = await realpath(resolve(path, candidate)).catch(() => undefined);
       if (file && inside(path, file)) return relative(path, file);
     }
@@ -279,7 +279,7 @@ export function createE2EProjectService(
     const evidence = join(directory, "import");
     await writeFile(
       configurationPath,
-      `import config from ${JSON.stringify(pathToFileURL(resolve(p.path, p.configFile)).href)};\nimport {relayReporter} from ${JSON.stringify(pathToFileURL(reporter).href)};\nif(!Array.isArray(config.targets) || config.targets.some(target=>target.engine?.platform!=='web')) throw new Error('Relay project execution currently qualifies web engines only. Mobile ownership qualification is pending.');\nexport default {...config,reporters:[...(config.reporters??['list']),relayReporter(${JSON.stringify({ directory: evidence, ...requirements })})]};\n`,
+      `import config from ${JSON.stringify(pathToFileURL(resolve(p.path, p.configFile)).href)};\nimport {relayReporter} from ${JSON.stringify(pathToFileURL(reporter).href)};\nexport default {...config,reporters:[...(config.reporters??['list']),relayReporter(${JSON.stringify({ directory: evidence, ...requirements })})]};\n`,
       { flag: "wx", mode: 0o600 },
     );
     const value: ExecutionRecord = {

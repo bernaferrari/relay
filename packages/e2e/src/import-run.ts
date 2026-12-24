@@ -46,7 +46,7 @@ export async function importFinishedRun(
   if (
     run.report.schemaVersion !== "report-1" ||
     run.report.run.runner.name !== "e2e" ||
-    !["0.20.0", pinnedRunnerVersion].includes(run.report.run.runner.version)
+    !["0.20.0", "0.25.0", pinnedRunnerVersion].includes(run.report.run.runner.version)
   )
     throw new Error("Unsupported e2e report or runner version");
   if (run.status !== run.report.run.status || run.exitCode !== run.report.run.exitCode)

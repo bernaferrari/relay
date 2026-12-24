@@ -2,12 +2,22 @@ import type { ImportableRun } from "./import-run.js";
 import type { ImportedArtifact } from "./artifacts.js";
 import type { CaptureObligation } from "./import-spec.js";
 
+type ResolvedCapture = CaptureObligation & {
+  state: "missing" | "ambiguous" | "available";
+  artifactIds: string[];
+  resultId?: string;
+  ownerId?: string;
+  ownerKind?: "result" | "serial-group";
+  attemptId?: string;
+  stepId?: string;
+};
+
 export function resolveCaptureObligations(
   run: Pick<ImportableRun, "report">,
   artifacts: readonly ImportedArtifact[],
   obligations?: readonly CaptureObligation[],
 ) {
-  const resolved = obligations?.map((obligation) => {
+  const resolved = obligations?.map<ResolvedCapture>((obligation) => {
     const results = run.report.run.results.filter(
       (result) =>
         result.testId === obligation.testId &&
@@ -20,28 +30,47 @@ export function resolveCaptureObligations(
       return {
         ...obligation,
         state: results.length ? "ambiguous" : "missing",
-        artifactIds: [] as string[],
+        artifactIds: [],
       };
     const result = results[0]!;
-    const attempt = result.attempts.at(-1);
+    // Serial members keep their own step IDs, but the group owns the artifacts.
+    const group = result.serialGroupId
+      ? run.report.run.serialGroups.find(
+          (entry) =>
+            entry.id === result.serialGroupId &&
+            entry.targetId === result.targetId &&
+            entry.agent === result.agent &&
+            entry.repeat === result.repeat,
+        )
+      : undefined;
+    const groupAttempt = group?.attempts.at(-1);
+    const ordinary = result.serialGroupId ? undefined : result.attempts.at(-1);
+    const attempt = groupAttempt ?? ordinary;
+    const ownerId = result.serialGroupId ?? result.id;
+    const ownerKind = result.serialGroupId ? "serial-group" : "result";
+    const steps = groupAttempt
+      ? groupAttempt.members.find((member) => member.testId === result.testId)?.steps
+      : ordinary?.steps;
     const candidates =
-      attempt?.steps.filter(
+      steps?.filter(
         (step) => step.api === "app.screenshot" && step.label === obligation.stepLabel,
       ) ?? [];
     if (obligation.occurrence === undefined && candidates.length > 1)
       return {
         ...obligation,
         resultId: result.id,
+        ownerId,
+        ownerKind,
         attemptId: attempt?.id,
         state: "ambiguous",
-        artifactIds: [] as string[],
+        artifactIds: [],
       };
     const step = candidates[(obligation.occurrence ?? 1) - 1];
     const matches = step
       ? artifacts.filter(
           (item) =>
-            item.ownerKind === "result" &&
-            item.ownerId === result.id &&
+            item.ownerKind === ownerKind &&
+            item.ownerId === ownerId &&
             item.attemptId === attempt?.id &&
             item.source.kind === "screenshot" &&
             item.source.producer.kind === "step" &&
@@ -52,6 +81,8 @@ export function resolveCaptureObligations(
       ...obligation,
       state: matches.some((item) => item.state === "available") ? "available" : "missing",
       resultId: result.id,
+      ownerId,
+      ownerKind,
       attemptId: attempt?.id,
       ...(step ? { stepId: step.id } : {}),
       artifactIds: matches.map((item) => item.source.id),
@@ -59,12 +90,12 @@ export function resolveCaptureObligations(
   });
   const identities = new Map<string, number>();
   for (const item of resolved ?? []) {
-    if (!("stepId" in item) || !item.stepId) continue;
+    if (!item.stepId) continue;
     const key = JSON.stringify([item.resultId, item.attemptId, item.stepId]);
     identities.set(key, (identities.get(key) ?? 0) + 1);
   }
-  return resolved?.map((item) => {
-    if (!("stepId" in item) || !item.stepId) return item;
+  return resolved?.map<ResolvedCapture>((item) => {
+    if (!item.stepId) return item;
     const key = JSON.stringify([item.resultId, item.attemptId, item.stepId]);
     return (identities.get(key) ?? 0) > 1 ? { ...item, state: "ambiguous", artifactIds: [] } : item;
   });

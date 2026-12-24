@@ -9,8 +9,15 @@ export function e2eRunEvidence(
   >,
 ): EvidenceManifest {
   const platform = run.platform;
-  if (platform !== "browser" && platform !== "android" && platform !== "ios")
-    throw new Error("Unknown upstream platform; cannot project a device identity");
+  if (!platform) throw new Error("Missing upstream platform");
+  const target: EvidenceManifest["target"] =
+    platform === "browser"
+      ? { kind: "browser", platform }
+      : platform === "ios" || platform === "android"
+        ? { kind: "device", platform }
+        : platform === "macos" || platform === "electron"
+          ? { kind: "desktop", platform }
+          : { kind: "upstream", platform: "upstream", upstreamPlatform: platform };
   const names: EvidenceChannel[] = [
     "input",
     "screenshot",
@@ -54,11 +61,7 @@ export function e2eRunEvidence(
   return {
     schemaVersion: 1,
     runId: run.id,
-    target: {
-      kind: run.platform === "browser" ? "browser" : "device",
-      platform,
-      id: run.serial,
-    },
+    target: { ...target, id: run.serial },
     startedAt: run.startedAt ?? 0,
     finishedAt: run.finishedAt,
     channels,

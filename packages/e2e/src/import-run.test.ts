@@ -18,7 +18,7 @@ async function fixture(artifacts: Artifact[] = []) {
     schemaVersion: "report-1",
     run: {
       id: "upstream-run",
-      runner: { name: "e2e", version: "0.25.0" },
+      runner: { name: "e2e", version: "0.26.1" },
       status: "passed",
       exitCode: 0,
       results: [
@@ -367,27 +367,28 @@ test("partial import can resume from retained evidence without upstream actions 
   assert.equal(recovered.receipt.acceptance.humanReview, "pending");
 });
 
-test("retained 0.20.0 report evidence round-trips and unsupported versions reject", async () => {
-  const { run, output } = await fixture([artifact()]);
-  const legacy = {
-    ...run.report,
-    run: { ...run.report.run, runner: { name: "e2e", version: "0.20.0" } },
-  };
-  const legacyRun = { ...run, report: legacy };
-  const { receipt } = await importFinishedRun(legacyRun, { directory: output }, signal());
-  assert.equal(receipt.upstream.runner.version, "0.20.0");
-
-  for (const bad of [
-    { name: "e2e", version: "99.0.0" },
-    { name: "other-runner", version: "0.25.0" },
-  ]) {
-    const rejected = {
+for (const version of ["0.20.0", "0.25.0"])
+  test(`retained ${version} report evidence round-trips and unsupported versions reject`, async () => {
+    const { run, output } = await fixture([artifact()]);
+    const legacy = {
       ...run.report,
-      run: { ...run.report.run, runner: bad },
+      run: { ...run.report.run, runner: { name: "e2e", version } },
     };
-    await assert.rejects(
-      importFinishedRun({ ...run, report: rejected }, { directory: output }, signal()),
-      /Unsupported e2e report or runner version/,
-    );
-  }
-});
+    const legacyRun = { ...run, report: legacy };
+    const { receipt } = await importFinishedRun(legacyRun, { directory: output }, signal());
+    assert.equal(receipt.upstream.runner.version, version);
+
+    for (const bad of [
+      { name: "e2e", version: "99.0.0" },
+      { name: "other-runner", version: "0.26.1" },
+    ]) {
+      const rejected = {
+        ...run.report,
+        run: { ...run.report.run, runner: bad },
+      };
+      await assert.rejects(
+        importFinishedRun({ ...run, report: rejected }, { directory: output }, signal()),
+        /Unsupported e2e report or runner version/,
+      );
+    }
+  });

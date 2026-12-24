@@ -1,7 +1,12 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { DocsBody, DocsDescription, DocsPage, DocsTitle } from "fumadocs-ui/page";
-import { MarkdownCopyButton } from "fumadocs-ui/layouts/docs/page";
+import {
+  DocsBody,
+  DocsDescription,
+  DocsPage,
+  DocsTitle,
+  MarkdownCopyButton,
+} from "fumadocs-ui/layouts/docs/page";
 import { getMDXComponents } from "@/mdx-components";
 import { source } from "@/lib/source";
 import { repositoryUrl } from "@/lib/site";
@@ -25,10 +30,10 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function DocumentationPage({ params }: Props) {
   const page = source.getPage((await params).slug);
   if (!page) notFound();
-  const Body = page.data.body;
+  const { body: Body, toc } = await page.data.load();
   const markdownUrl = `${page.url === "/docs" ? "/docs/index" : page.url}.md`;
   return (
-    <DocsPage toc={page.data.toc} id="main-content" className="max-w-3xl">
+    <DocsPage toc={toc} id="main-content" className="max-w-3xl">
       {page.url === "/docs" ? (
         <div className="mb-3 flex items-center gap-3 text-xs font-medium uppercase tracking-widest text-muted-foreground">
           <span className="h-0.5 w-8 bg-primary" aria-hidden="true" /> The Relay field guide

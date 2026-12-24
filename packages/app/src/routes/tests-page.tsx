@@ -59,6 +59,7 @@ export function TestsPage() {
   };
   const navigate = useNavigate({ from: "/tests" });
   const [e2eOpen, setE2EOpen] = useState(false);
+  const [codeMatches, setCodeMatches] = useState(0);
   const [codeTestCount, setCodeTestCount] = useState(0);
   const [query, setQuery] = useState(() => (typeof search.q === "string" ? search.q : ""));
   const deferredQuery = useDeferredValue(query.trim().toLocaleLowerCase());
@@ -157,6 +158,7 @@ export function TestsPage() {
   const saved = scoped.filter((test) => !isTestDraft(test));
   const testCount = all.filter(inApp).length;
 
+  const codeResults = view === "tests" && !app && result === "all" ? codeMatches : 0;
   const flat = Boolean(deferredQuery) || result !== "all";
   const matches = all
     .filter(
@@ -169,6 +171,9 @@ export function TestsPage() {
     )
     .sort((left, right) => runTime(right.recentRun) - runTime(left.recentRun));
 
+  const showMatches = Boolean(tests.data) && view !== "plans" && flat;
+  const matchKind = view === "drafts" ? "draft" : "test";
+  const matchCount = matches.length + matchingRecordings.length + codeResults;
   const returnFocus = useCollectionReturnFocus(
     "relay:focus:/tests",
     tests.data ? `${view}:${flat}:${matches.length}:${plans.length}` : undefined,
@@ -290,16 +295,55 @@ export function TestsPage() {
             </div>
           )}
 
-          <E2EProjectLibrary
-            open={e2eOpen}
-            onOpenChange={setE2EOpen}
-            search={deferredQuery}
-            onCount={setCodeTestCount}
-            visible={view === "tests" && !app && result === "all"}
-            initialProjectId={typeof search.e2eProject === "string" ? search.e2eProject : undefined}
-            onProjectClose={() => updateSearch({ e2eProject: undefined })}
-          />
+          <section aria-label={showMatches ? `Matching ${matchKind}s` : undefined}>
+            {showMatches ? (
+              <div className="mt-3 flex items-center justify-between gap-3">
+                <p className="text-sm text-muted-foreground">
+                  {matchCount} {matchKind}
+                  {matchCount === 1 ? "" : "s"}
+                  {result === "failed" ? " failing" : ""}
+                </p>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setQuery("");
+                    updateSearch({ q: "", result: "all" });
+                  }}
+                >
+                  <X aria-hidden="true" /> Clear
+                </Button>
+              </div>
+            ) : null}
+            <E2EProjectLibrary
+              open={e2eOpen}
+              onOpenChange={setE2EOpen}
+              search={deferredQuery}
+              onCount={setCodeTestCount}
+              onMatchCount={setCodeMatches}
+              visible={view === "tests" && !app && result === "all"}
+              initialProjectId={
+                typeof search.e2eProject === "string" ? search.e2eProject : undefined
+              }
+              onProjectClose={() => updateSearch({ e2eProject: undefined })}
+            />
 
+            {showMatches ? (
+              <div className="mt-4">
+                <RecordingDraftList drafts={matchingRecordings} />
+                {matches.length ? (
+                  <TestList tests={matches} shared={shared} showAppName={!app} />
+                ) : !codeResults &&
+                  !matchingRecordings.length &&
+                  (view !== "drafts" || (!recordings.isPending && !recordings.isError)) ? (
+                  <EmptyState
+                    title={view === "drafts" ? "No matching drafts" : "No matching tests"}
+                    detail="Try another search or clear the filter."
+                  />
+                ) : null}
+              </div>
+            ) : null}
+          </section>
           {tests.isPending ? <PageLoading label="Loading tests…" /> : null}
           <RecordingProblem
             error={tests.data === undefined ? tests.error : null}
@@ -356,47 +400,6 @@ export function TestsPage() {
                 </Button>
               }
             />
-          ) : null}
-
-          {tests.data && view !== "plans" && flat ? (
-            <section
-              className="mt-4"
-              aria-label={view === "drafts" ? "Matching drafts" : "Matching tests"}
-            >
-              <div className="mb-2 flex items-center justify-between gap-3">
-                <p className="text-sm text-muted-foreground">
-                  {matches.length + matchingRecordings.length}{" "}
-                  {view === "drafts"
-                    ? matches.length + matchingRecordings.length === 1
-                      ? "draft"
-                      : "drafts"
-                    : matches.length === 1
-                      ? "test"
-                      : "tests"}
-                  {result === "failed" ? " failing" : ""}
-                </p>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    setQuery("");
-                    updateSearch({ q: "", result: "all" });
-                  }}
-                >
-                  <X aria-hidden="true" /> Clear
-                </Button>
-              </div>
-              <RecordingDraftList drafts={matchingRecordings} />
-              {matches.length ? (
-                <TestList tests={matches} shared={shared} showAppName={!app} />
-              ) : !matchingRecordings.length &&
-                (view !== "drafts" || (!recordings.isPending && !recordings.isError)) ? (
-                <EmptyState
-                  title={view === "drafts" ? "No matching drafts" : "No matching tests"}
-                  detail="Try another search or clear the filter."
-                />
-              ) : null}
-            </section>
           ) : null}
 
           {tests.data && (testCount > 0 || view === "drafts") && !flat && view !== "plans" ? (

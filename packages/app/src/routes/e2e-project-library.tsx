@@ -11,9 +11,63 @@ import {
 } from "@relay/ui-react/components/dialog";
 import { Field, FieldLabel, FieldError } from "@relay/ui-react/components/field";
 import { Input } from "@relay/ui-react/components/input";
-import { ChevronRight, FileCode, FolderOpen, Play, RefreshCw, Square } from "lucide-react";
-import type { E2EExecution } from "@relay/protocol";
+import {
+  ChevronRight,
+  FileCode,
+  FolderCode,
+  Play,
+  RefreshCw,
+  Square,
+  Target,
+  History,
+  ArrowUpRight,
+} from "lucide-react";
+import { StatusPill, type RunState } from "../components/run-status";
+import { relativeTime } from "./test-library-presentation";
+import { libraryRowSurface } from "../components/library-row-styles";
+import { currentE2ERunnerVersion, type E2EProject, type E2EExecution } from "@relay/protocol";
 import { createE2EProjectService } from "../data/e2e-project-service";
+
+const busy = (e: E2EExecution) => e.status === "running" || e.status === "importing";
+
+function Verdict({ execution }: { execution?: E2EExecution }) {
+  if (!execution) return <StatusPill state="not-run" />;
+  if (busy(execution))
+    return (
+      <StatusPill
+        state="running"
+        label={execution.status === "importing" ? "Importing" : "Running"}
+      />
+    );
+  const verdicts: Record<string, RunState> = {
+    passed: "passed",
+    failed: "failed",
+    blocked: "blocked",
+    interrupted: "cancelled",
+    cancelled: "cancelled",
+    flaky: "review",
+  };
+  const status = execution.upstreamStatus;
+  return (
+    <StatusPill
+      state={(status && verdicts[status]) || "blocked"}
+      label={status ? status[0]?.toUpperCase() + status.slice(1) : "Interrupted"}
+    />
+  );
+}
+
+function matchingCount(project: E2EProject, search: string) {
+  const all = project.name.toLocaleLowerCase().includes(search);
+  return new Set(
+    project.tests
+      .filter(
+        (t) =>
+          all ||
+          [t.title, t.target, t.file, t.agent].some((v) => v.toLocaleLowerCase().includes(search)),
+      )
+      .map((t) => JSON.stringify([t.file, t.titlePath])),
+  ).size;
+}
 
 const key = ["e2e-projects"] as const;
 export function E2EProjectLibrary({
@@ -21,6 +75,7 @@ export function E2EProjectLibrary({
   onOpenChange,
   search,
   onCount,
+  onMatchCount,
   visible = true,
   initialProjectId,
   onProjectClose,
@@ -29,6 +84,7 @@ export function E2EProjectLibrary({
   onOpenChange(value: boolean): void;
   search: string;
   onCount(count: number): void;
+  onMatchCount?(count: number): void;
   visible?: boolean;
   initialProjectId?: string;
   onProjectClose(): void;
@@ -38,14 +94,19 @@ export function E2EProjectLibrary({
   const [path, setPath] = useState("");
   const [selected, setSelected] = useState<string | undefined>(initialProjectId);
   const [source, setSource] = useState<{ file: string; text: string }>();
-  const [executionId, setExecutionId] = useState<string>();
+  const [choice, setChoice] = useState<{ projectId: string; id: string }>();
   const projects = useQuery({
     queryKey: key,
     queryFn: service.list,
     staleTime: 15000,
+    refetchInterval: (q) => (q.state.data?.executions.some(busy) ? 2500 : false),
     retry: false,
   });
   const current = projects.data?.projects.find((p) => p.id === selected);
+  const saved = projects.data?.executions.filter((e) => e.projectId === selected) ?? [];
+  const live = saved.find(busy);
+  const executionId =
+    live?.id ?? (choice?.projectId === selected ? choice?.id : undefined) ?? saved[0]?.id;
   const refreshLibrary = () => queryClient.invalidateQueries({ queryKey: key });
   const add = useMutation({
     mutationFn: () => service.open(path.trim()),
@@ -53,6 +114,7 @@ export function E2EProjectLibrary({
     onSuccess: async ({ project }) => {
       await refreshLibrary();
       setSelected(project.id);
+      setChoice(undefined);
       onOpenChange(false);
       setPath("");
     },
@@ -66,7 +128,8 @@ export function E2EProjectLibrary({
     mutationFn: (testId?: string) => service.run(current!.id, testId),
     retry: false,
     onSuccess: ({ execution }) => {
-      setExecutionId(execution.id);
+      queryClient.setQueryData([...key, "execution", execution.id], { execution });
+      setChoice(execution);
       void refreshLibrary();
     },
   });
@@ -78,7 +141,7 @@ export function E2EProjectLibrary({
   const active = useQuery({
     queryKey: [...key, "execution", executionId],
     queryFn: () => service.execution(executionId!),
-    enabled: Boolean(executionId),
+    enabled: Boolean(executionId && selected),
     refetchInterval: (q) =>
       ["running", "importing"].includes(q.state.data?.execution.status ?? "") ? 750 : false,
     retry: false,
@@ -99,13 +162,10 @@ export function E2EProjectLibrary({
     },
   });
   useEffect(() => {
-    onCount(
-      (projects.data?.projects ?? []).reduce(
-        (n, p) => n + new Set(p.tests.map((t) => JSON.stringify([t.file, t.titlePath]))).size,
-        0,
-      ),
-    );
-  }, [projects.data, onCount]);
+    const items = projects.data?.projects ?? [];
+    onCount(items.reduce((n, p) => n + matchingCount(p, ""), 0));
+    onMatchCount?.(items.reduce((n, p) => n + matchingCount(p, search.toLocaleLowerCase()), 0));
+  }, [projects.data, onCount, onMatchCount, search]);
   useEffect(() => {
     if (
       active.data?.execution.status === "complete" ||
@@ -124,14 +184,14 @@ export function E2EProjectLibrary({
     stop.error ||
     retry.error ||
     active.error;
-  const running = active.data?.execution;
-  const saved = projects.data?.executions.filter((e) => e.projectId === selected) ?? [];
+  const running = active.data?.execution ?? saved.find((e) => e.id === executionId);
+  const disabled =
+    refresh.isPending || run.isPending || Boolean(live || (running && busy(running)));
   const matches = (projects.data?.projects ?? []).filter(
     (p) =>
       !search ||
-      [p.name, ...p.tests.map((t) => t.title)].some((text) =>
-        text.toLowerCase().includes(search.toLowerCase()),
-      ),
+      p.name.toLocaleLowerCase().includes(search.toLocaleLowerCase()) ||
+      matchingCount(p, search.toLocaleLowerCase()) > 0,
   );
   return (
     <>
@@ -141,11 +201,11 @@ export function E2EProjectLibrary({
           if (!add.isPending) onOpenChange(value);
         }}
       >
-        <DialogContent showCloseButton={false}>
+        <DialogContent showCloseButton={false} className="sm:max-w-md grid-cols-1">
           <DialogTitle>Import code tests</DialogTitle>
           <DialogDescription>
-            Point Relay at a project that uses e2e 0.20 for the web. Its tests and config run as
-            code on this computer, so only import projects you trust.
+            Choose a trusted e2e {currentE2ERunnerVersion} project. Its tests and configuration run
+            on this computer and can control browsers, desktop apps, and mobile devices.
           </DialogDescription>
           <form
             className="grid gap-4"
@@ -177,28 +237,36 @@ export function E2EProjectLibrary({
                 Cancel
               </Button>
               <Button type="submit" disabled={!path.trim() || add.isPending}>
-                {add.isPending ? "Discovering Tests…" : "Trust project and open"}
+                {add.isPending ? "Discovering tests…" : "Trust project and open"}
               </Button>
             </div>
           </form>
         </DialogContent>
       </Dialog>
+      {visible && projects.error ? (
+        <div role="alert" className="mt-4 flex items-center justify-between gap-2 text-sm">
+          <span>Couldn’t load code projects.</span>
+          <Button variant="outline" size="sm" onClick={() => void projects.refetch()}>
+            Try again
+          </Button>
+        </div>
+      ) : null}
       {visible && matches.length ? (
         <section className="mt-4" aria-label="e2e projects">
           <h2 className="mb-2 text-sm font-medium text-muted-foreground">Code projects</h2>
-          <ul className="overflow-hidden divide-y rounded-lg border border-border">
+          <ul className="overflow-hidden divide-y divide-border rounded-xl border border-border bg-card">
             {matches.map((project) => {
-              const testCount = new Set(
-                project.tests.map((test) => JSON.stringify([test.file, test.titlePath])),
-              ).size;
-              const targetCount = new Set(project.tests.map((test) => test.target)).size;
+              const testCount = matchingCount(project, "");
+              const found = matchingCount(project, search.toLocaleLowerCase());
+              const targets = [...new Set(project.tests.map((t) => t.target))];
+              const latest = projects.data?.executions.find((e) => e.projectId === project.id);
               return (
                 <li key={project.id}>
                   <button
-                    className="flex min-h-14 w-full items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+                    className={`flex min-h-16 w-full items-center gap-3 px-3 py-3 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring ${libraryRowSurface}`}
                     onClick={() => {
                       setSelected(project.id);
-                      setExecutionId(undefined);
+                      setChoice(undefined);
                       run.reset();
                       refresh.reset();
                       readSource.reset();
@@ -206,17 +274,28 @@ export function E2EProjectLibrary({
                       retry.reset();
                     }}
                   >
-                    <FolderOpen
-                      aria-hidden="true"
-                      className="size-4 shrink-0 text-muted-foreground"
-                    />
-                    <span className="grid min-w-0 flex-1 gap-0.5 sm:flex sm:items-center sm:justify-between sm:gap-3">
-                      <span className="truncate text-sm font-medium">{project.name}</span>
-                      <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground tabular-nums">
-                        e2e · {testCount} {testCount === 1 ? "test" : "tests"} · {targetCount}{" "}
-                        {targetCount === 1 ? "target" : "targets"}
+                    <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
+                      <FolderCode aria-hidden="true" className="size-5" />
+                    </span>
+                    <span className="grid min-w-0 flex-1 gap-0.5">
+                      <span className="truncate text-sm font-medium" title={project.path}>
+                        {project.name}
+                      </span>
+                      <span className="truncate text-xs text-muted-foreground tabular-nums">
+                        {found < testCount ? `${found} of ` : ""}
+                        {testCount} {testCount === 1 ? "test" : "tests"}
+                        {targets.length ? " · " + targets.join(", ") : ""}
                       </span>
                     </span>
+                    {latest ? (
+                      <time
+                        dateTime={new Date(latest.startedAt).toISOString()}
+                        className="hidden text-xs text-muted-foreground tabular-nums sm:block"
+                      >
+                        {relativeTime(latest.startedAt)}
+                      </time>
+                    ) : null}
+                    <Verdict execution={latest} />
                     <ChevronRight
                       aria-hidden="true"
                       className="size-4 shrink-0 text-muted-foreground"
@@ -237,54 +316,64 @@ export function E2EProjectLibrary({
           }
         }}
       >
-        <DialogContent className="max-h-dvh overflow-y-auto sm:max-w-3xl">
-          <DialogTitle>{current?.name ?? "e2e project"}</DialogTitle>
-          <DialogDescription>
-            e2e {current?.version} · {current?.configFile}. Edit the source files to change these
-            Tests.
-          </DialogDescription>
+        <DialogContent className="flex max-h-11/12 min-w-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
+          <div className="flex items-center gap-3 border-b px-5 py-4 pr-12">
+            <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
+              <FolderCode aria-hidden="true" className="size-5" />
+            </span>
+            <div className="grid min-w-0 gap-1">
+              <DialogTitle className="truncate">{current?.name ?? "e2e project"}</DialogTitle>
+              <DialogDescription className="truncate text-xs" title={current?.path}>
+                e2e {current?.version} · {current?.configFile}
+              </DialogDescription>
+            </div>
+          </div>
           {current ? (
-            <>
+            <div className="grid min-w-0 gap-4 overflow-y-auto p-5 grid-cols-1">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-sm text-muted-foreground">
-                  {current.tests.length} configured{" "}
-                  {current.tests.length === 1 ? "Test case" : "Test cases"}
-                </span>
-                <div className="flex gap-2">
-                  <Button
-                    variant="ghost"
-                    disabled={refresh.isPending || run.isPending || running?.status === "running"}
-                    onClick={() => refresh.mutate()}
-                  >
-                    <RefreshCw className="size-4" />
-                    Refresh Tests
+                <h3 className="text-sm font-medium tabular-nums">
+                  {current.tests.length} {current.tests.length === 1 ? "test case" : "test cases"}
+                </h3>
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="ghost" disabled={disabled} onClick={() => refresh.mutate()}>
+                    <RefreshCw
+                      className={refresh.isPending ? "animate-spin motion-reduce:animate-none" : ""}
+                    />
+                    Refresh tests
                   </Button>
                   <Button
-                    disabled={
-                      run.isPending || ["running", "importing"].includes(running?.status ?? "")
-                    }
+                    disabled={disabled || !current.tests.some((t) => t.disposition === "run")}
                     onClick={() => run.mutate(undefined)}
                   >
-                    <Play className="size-4" />
-                    Run project
+                    <Play />
+                    {run.isPending && !run.variables ? "Starting…" : "Run project"}
                   </Button>
                 </div>
               </div>
               {error ? <FieldError>{error.message}</FieldError> : null}
-              <ul className="overflow-hidden divide-y rounded-lg border border-border">
+              <ul className="overflow-hidden divide-y divide-border rounded-xl border border-border bg-card">
                 {current.tests.map((test) => (
                   <li
                     key={test.id}
                     className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
                   >
-                    <span className="grid min-w-0 flex-1 gap-1">
-                      <span className="font-medium">{test.title}</span>
-                      <span className="break-all text-xs text-muted-foreground">
-                        {test.file} · {test.target} · {test.agent}
-                        {test.disposition === "skip" ? " · Skipped" : ""}
+                    <span className="grid min-w-0 flex-1 basis-56 gap-1.5">
+                      <span className="font-medium wrap-anywhere">{test.title}</span>
+                      <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                        <span className="inline-flex min-w-0 items-center gap-1 rounded-md bg-muted px-1.5 py-0.5">
+                          <Target aria-hidden="true" className="size-3 shrink-0" />
+                          <span className="truncate">{test.target}</span>
+                        </span>
+                        {test.agent !== "default" ? (
+                          <span className="truncate">{test.agent}</span>
+                        ) : null}
+                        <span className="truncate" title={test.file}>
+                          {test.file}
+                        </span>
+                        {test.disposition === "skip" ? <span>Skipped</span> : null}
                       </span>
                     </span>
-                    <div className="flex gap-1">
+                    <div className="ml-auto flex gap-1">
                       <Button
                         variant="ghost"
                         size="sm"
@@ -297,11 +386,7 @@ export function E2EProjectLibrary({
                       <Button
                         variant="outline"
                         size="sm"
-                        disabled={
-                          test.disposition !== "run" ||
-                          run.isPending ||
-                          ["running", "importing"].includes(running?.status ?? "")
-                        }
+                        disabled={test.disposition !== "run" || disabled}
                         onClick={() => run.mutate(test.id)}
                       >
                         <Play className="size-4" />
@@ -311,29 +396,40 @@ export function E2EProjectLibrary({
                   </li>
                 ))}
               </ul>
+              {saved.length > 1 || running ? (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="flex items-center gap-2 font-medium">
+                    <History className="size-4 text-muted-foreground" aria-hidden="true" />
+                    Run history
+                  </h3>
+                  {saved.length > 1 && !live ? (
+                    <select
+                      aria-label="Choose execution"
+                      className="max-w-full rounded-md border bg-popover px-2 py-1.5 text-xs tabular-nums"
+                      value={executionId}
+                      onChange={(event) =>
+                        setChoice({ projectId: current.id, id: event.currentTarget.value })
+                      }
+                    >
+                      {saved.map((e) => (
+                        <option key={e.id} value={e.id}>
+                          {new Date(e.startedAt).toLocaleString()} · {e.upstreamStatus ?? e.status}
+                        </option>
+                      ))}
+                    </select>
+                  ) : null}
+                </div>
+              ) : null}
               {running ? (
                 <Execution
+                  key={running.id}
                   execution={running}
                   onStop={() => stop.mutate()}
                   onRetry={() => retry.mutate()}
                   pending={stop.isPending || retry.isPending}
                 />
               ) : null}
-              {!running && saved.length ? (
-                <div>
-                  <h3 className="mb-2 text-sm font-medium">Recent executions</h3>
-                  <ul className="grid gap-2">
-                    {saved.slice(0, 5).map((e) => (
-                      <li key={e.id}>
-                        <Button variant="ghost" onClick={() => setExecutionId(e.id)}>
-                          {new Date(e.startedAt).toLocaleString()} · {e.upstreamStatus ?? e.status}
-                        </Button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ) : null}
-            </>
+            </div>
           ) : null}
         </DialogContent>
       </Dialog>
@@ -343,10 +439,10 @@ export function E2EProjectLibrary({
           if (!value) setSource(undefined);
         }}
       >
-        <DialogContent className="max-h-dvh overflow-y-auto sm:max-w-3xl">
-          <DialogTitle>{source?.file}</DialogTitle>
+        <DialogContent className="max-h-11/12 overflow-y-auto sm:max-w-3xl grid-cols-1">
+          <DialogTitle className="break-all pr-8">{source?.file}</DialogTitle>
           <DialogDescription>
-            Code-managed Test. Edit this file in your project, then refresh Tests in Relay.
+            Edit this file in your project, then refresh tests in Relay.
           </DialogDescription>
           <pre className="overflow-x-auto rounded-lg bg-muted p-4 text-xs leading-relaxed">
             <code>{source?.text}</code>
@@ -370,14 +466,26 @@ function Execution({
   const labels = {
     running: "Running with e2e…",
     importing: "Importing evidence…",
-    complete: "Evidence imported",
+    complete:
+      execution.availableCaptures || execution.requiredCaptures
+        ? "Evidence imported"
+        : "Results imported",
     interrupted: "Execution needs attention",
     "import-incomplete": "Evidence incomplete",
   };
   return (
-    <section className="grid gap-3 rounded-xl border p-4" aria-label="e2e execution">
+    <section
+      className="grid min-w-0 gap-3 rounded-xl border bg-card p-4 grid-cols-1"
+      aria-label="e2e execution"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-medium">{labels[execution.status]}</h3>
+        <div role="status" className="flex flex-wrap items-center gap-2">
+          <Verdict execution={execution} />
+          <span className="text-xs text-muted-foreground">{labels[execution.status]}</span>
+        </div>
+        <span className="text-xs text-muted-foreground tabular-nums">
+          {new Date(execution.startedAt).toLocaleString()}
+        </span>
         {execution.status === "running" ? (
           <Button variant="outline" size="sm" disabled={pending} onClick={onStop}>
             <Square className="size-4" />
@@ -385,13 +493,8 @@ function Execution({
           </Button>
         ) : null}
       </div>
-      {execution.upstreamStatus ? (
-        <p className="text-sm">
-          Upstream: {execution.upstreamStatus}
-          {execution.exitCode !== undefined ? ` · exit ${execution.exitCode}` : ""}
-        </p>
-      ) : null}
-      {execution.availableCaptures !== undefined ? (
+      {execution.availableCaptures !== undefined &&
+      (execution.availableCaptures > 0 || execution.requiredCaptures !== undefined) ? (
         <p className="text-sm text-muted-foreground">
           {execution.requiredCaptures === undefined
             ? `${execution.availableCaptures} ${execution.availableCaptures === 1 ? "capture" : "captures"} produced`
@@ -403,33 +506,43 @@ function Execution({
             : ""}
         </p>
       ) : null}
-      {execution.error ? <p className="text-sm text-destructive">{execution.error}</p> : null}
+      {execution.error ? (
+        <p className="text-sm text-destructive wrap-anywhere">{execution.error}</p>
+      ) : null}
       {["import-incomplete", "interrupted"].includes(execution.status) ? (
         <Button variant="outline" disabled={pending} onClick={onRetry}>
           {pending ? "Importing…" : "Retry evidence import"}
         </Button>
       ) : null}
       {execution.runIds.length ? (
-        <div className="flex flex-wrap gap-2">
-          {execution.runIds.map((runId, index) => (
-            <Button
-              key={runId}
-              variant="outline"
-              nativeButton={false}
-              render={<Link to="/runs/$runId" params={{ runId }} />}
-            >
-              {execution.results?.find((result) => result.runId === runId)?.title ??
-                `Open result ${index + 1}`}
-            </Button>
-          ))}
+        <div className="grid min-w-0 divide-y divide-border border-y">
+          {execution.runIds.map((runId, index) => {
+            const result = execution.results?.find((r) => r.runId === runId);
+            return (
+              <Link
+                key={runId}
+                to="/runs/$runId"
+                params={{ runId }}
+                className="flex min-w-0 items-center gap-2 py-2 text-sm hover:underline focus-visible:outline-ring"
+              >
+                <span className="min-w-0 flex-1 wrap-anywhere">
+                  {result?.title ?? `Open result ${index + 1}`}
+                </span>
+                <ArrowUpRight
+                  aria-hidden="true"
+                  className="size-4 shrink-0 text-muted-foreground"
+                />
+              </Link>
+            );
+          })}
         </div>
       ) : null}
       {execution.logs ? (
-        <details>
+        <details className="min-w-0">
           <summary className="cursor-pointer text-sm text-muted-foreground">
             Execution output
           </summary>
-          <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap text-xs leading-relaxed">
+          <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-3 text-xs leading-relaxed wrap-anywhere">
             {execution.logs}
           </pre>
         </details>

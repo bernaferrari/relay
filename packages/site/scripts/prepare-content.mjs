@@ -16,7 +16,7 @@ await writeFile(
     "",
     "> Relay is local verification for coding agents on web, Android, and iOS. Tests can be kept as plain-English YAML in Git, recorded interactions replay deterministically, and evidence stays in the local workspace.",
     "",
-    "Upstream e2e integration is an opt-in prototype.",
+    "Import trusted e2e projects to run web, desktop, and mobile tests.",
     "",
     "## Documentation",
     "",

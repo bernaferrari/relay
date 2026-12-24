@@ -8,15 +8,40 @@ allowBuilds:
   "@tailwindcss/oxide": true
 
 catalog:
-  vite: npm:@voidzero-dev/vite-plus-core@8.3.8001
-  vite-plus: 1.8.0
-  typescript: ^7.0.2
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.5000
+  vite-plus: 1.12.0
+  typescript: ^7.1.2
 
 minimumReleaseAgeExclude:
-  - "@types/react-dom@19.2.7"
-  - e2e@0.25.0
-  - fumadocs-core@16.17.2
-  - fumadocs-ui@16.17.2
+  - "@ai-sdk/anthropic@4.0.128"
+  - "@ai-sdk/gateway@4.0.180"
+  - "@ai-sdk/google@4.0.149"
+  - "@ai-sdk/openai-compatible@3.0.112"
+  - "@ai-sdk/openai@4.0.144"
+  - "@ai-sdk/provider-utils@5.0.99"
+  - "@fumari/image-size@0.1.2"
+  - "@tanstack/history@1.162.6"
+  - "@tanstack/react-router@1.172.1"
+  - "@tanstack/router-core@1.173.1"
+  - "@ungap/structured-clone@1.4.1"
+  - "@voidzero-dev/vite-plus-core@8.4.5000"
+  - "@voidzero-dev/vite-plus-darwin-arm64@1.12.0"
+  - "@voidzero-dev/vite-plus-darwin-x64@1.12.0"
+  - "@voidzero-dev/vite-plus-linux-arm64-gnu@1.12.0"
+  - "@voidzero-dev/vite-plus-linux-arm64-musl@1.12.0"
+  - "@voidzero-dev/vite-plus-linux-x64-gnu@1.12.0"
+  - "@voidzero-dev/vite-plus-linux-x64-musl@1.12.0"
+  - "@voidzero-dev/vite-plus-win32-arm64-msvc@1.12.0"
+  - "@voidzero-dev/vite-plus-win32-x64-msvc@1.12.0"
+  - "ai@7.1.20"
+  - "fumadocs-core@17.0.6"
+  - "fumadocs-ui@17.0.6"
+  - "imapflow@2.15.2"
+  - "node-releases@2.0.71"
+  - "seroval@1.9.6"
+  - "strtok3@10.11.0"
+  - "update-browserslist-db@1.4.1"
+  - "vite-plus@1.12.0"
 
 overrides:
   vite: "catalog:"

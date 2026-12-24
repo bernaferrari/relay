@@ -23,8 +23,8 @@
     "app/src/main/res/values/strings.xml",
     "app/src/main/res/values/styles.xml"
   ],
-  "sourceDigest": "sha256:58c521dff57e56f18278ed156c5b5938f0480cbdba43d9deab4d8b11127dd433",
-  "sourceSha256": "35eeb3b27d1ba1490024d3d2ee23b068d114d3795c619fab5b0a320211e211a1",
-  "artifactDigest": "sha256:c4157e58f88a236b7bfe1aaf25138739c2519221b463e1b36410a48f0d4fe9b2",
+  "sourceDigest": "sha256:1ff7fb3ed91bfc7ebe9e5c76a993b352a8e237a6f0ca5a59c13efcee3a9da6ce",
+  "sourceSha256": "40f2b741b2a6c6ea1094b89eb51ab583af5b789ffd13259f2c632fa18e93e3b7",
+  "artifactDigest": "sha256:0841c1de5febc4bcc1a478551807e5509b1cea7c0aac2565f8e3afe874e7bb45",
   "reproducible": true
 }

@@ -35,6 +35,10 @@ export async function projectE2ERuns(input: {
   ];
   for (const { kind, owner } of owners) {
     const id = `e2e-${digest([input.projectId, input.sourceProjectId, report.run.id, imported.receipt.requirementsHash, kind, owner.id]).slice(0, 32)}`;
+    const configuration =
+      owner.platform === "web"
+        ? { app: input.projectName, browser: owner.targetId }
+        : { app: `${input.projectName} · ${owner.targetId} (${owner.platform})` };
     const dir = join(input.runsRoot, id);
     await mkdir(join(dir, "frames"), { recursive: true });
     await mkdir(join(dir, "provenance"), { recursive: true });
@@ -59,6 +63,7 @@ export async function projectE2ERuns(input: {
               ? { sourceFile: owner.file, ...("testId" in owner ? { testId: owner.testId } : {}) }
               : {}),
             targetId: owner.targetId,
+            platform: owner.platform,
             upstreamStatus: owner.status,
             finalAttempt: (owner.attempts.at(-1)?.index ?? -1) + 1,
           },
@@ -111,7 +116,7 @@ export async function projectE2ERuns(input: {
                   ...(step ? { stepId: step.id } : {}),
                   invocation: owner.id,
                   attempt: attempt.index + 1,
-                  configuration: { app: input.projectName, browser: owner.targetId },
+                  configuration,
                   status: "missing",
                   reason: source.reason ?? source.state,
                 },
@@ -152,7 +157,7 @@ export async function projectE2ERuns(input: {
                 ...(step ? { stepId: step.id } : {}),
                 invocation: owner.id,
                 attempt: attempt.index + 1,
-                configuration: { app: input.projectName, browser: owner.targetId },
+                configuration,
               },
             });
         }
@@ -184,10 +189,8 @@ export async function projectE2ERuns(input: {
       }
       for (const slot of imported.receipt.coverage.obligations ?? []) {
         if (
-          !("testId" in owner) ||
-          !("resultId" in slot) ||
-          slot.resultId !== owner.id ||
-          slot.testId !== owner.testId ||
+          slot.ownerKind !== kind ||
+          slot.ownerId !== owner.id ||
           slot.targetId !== owner.targetId ||
           (slot.agent !== undefined && slot.agent !== owner.agent) ||
           (slot.repeat !== undefined && slot.repeat !== owner.repeat)
@@ -195,6 +198,7 @@ export async function projectE2ERuns(input: {
           continue;
         const candidates = imported.receipt.artifacts.filter(
           (a) =>
+            a.ownerKind === kind &&
             a.ownerId === owner.id &&
             a.attemptId === finalAttempt?.id &&
             slot.artifactIds.includes(a.source.id) &&
@@ -217,7 +221,7 @@ export async function projectE2ERuns(input: {
             requirementId: imported.receipt.requirementsHash,
             invocation: owner.id,
             attempt: (finalAttempt?.index ?? 0) + 1,
-            configuration: { app: input.projectName, browser: owner.targetId },
+            configuration,
             ...(frame
               ? { framePath: frame.path, imageSha256: source?.sha256, stepId: frame.stepId }
               : { status: "missing" }),

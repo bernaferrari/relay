@@ -54,7 +54,7 @@ The dev/build command prepares Markdown first. If checking fresh content without
 run `node packages/site/scripts/prepare-content.mjs` first.
 
 Keep release claims grounded in the current repository. Relay is currently installed from
-source, and upstream e2e support is a reporter/process integration prototype. The landing
+source, and upstream e2e projects use their installed runner and the Relay reporter. The landing
 page previews and guide screenshots are real captures from an owned local demo; they never
 control a browser or device on the documentation site.
 

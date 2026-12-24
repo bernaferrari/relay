@@ -54,8 +54,8 @@ const faqs = [
     question: "Can I use my existing e2e tests?",
     answer: (
       <>
-        The web pilot runs your existing e2e project and adds screenshot review to its results.{" "}
-        <Link href="/docs/agents/e2e">See the supported scope.</Link>
+        Relay runs your e2e project across web, desktop, and mobile targets and collects screenshots
+        for review. <Link href="/docs/agents/e2e">See the supported scope.</Link>
       </>
     ),
   },
