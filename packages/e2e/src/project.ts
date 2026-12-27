@@ -21,31 +21,38 @@ export type DiscoveredE2ETest = {
   file: string;
   title: string;
   titlePath: string[];
+  kind?: string;
   target: string;
   agent: string;
   disposition: "run" | "skip";
   source?: { file: string; line: number; column: number };
 };
 
+// Allow long generated case names and paths (the runner repeats each in its
+// source, title, and identity). Still bound collection before JSON parsing.
+const maxInventoryBytes = 8 * 1024 * 1024;
+
 /** Upstream collects its own code. Call only after explicit project trust. */
 export async function discoverE2EProject(
   projectRoot: string,
   configFile: string,
   signal: AbortSignal,
+  selection?: readonly ["--grep", string, "--target", string, "--", string],
 ) {
   const { root, executable } = await pinnedE2EProject(projectRoot);
   signal.throwIfAborted();
   const output = await new Promise<string>((done, reject) => {
     const child = spawn(
       process.execPath,
-      [executable, "list", "--config", configFile, "--reporter", "json"],
+      [executable, "list", "--config", configFile, "--reporter", "json", ...(selection ?? [])],
       {
         cwd: root,
         stdio: ["ignore", "pipe", "pipe"],
         env: { ...process.env, E2E_TELEMETRY_DISABLED: "1" },
       },
     );
-    let stdout = "";
+    const chunks: Buffer[] = [];
+    let bytes = 0;
     let stderr = "";
     let escalation: ReturnType<typeof setTimeout> | undefined;
     const abort = () => {
@@ -55,8 +62,9 @@ export async function discoverE2EProject(
     };
     signal.addEventListener("abort", abort, { once: true });
     child.stdout.on("data", (chunk) => {
-      stdout += String(chunk);
-      if (stdout.length > 1024 * 1024) abort();
+      bytes += chunk.length;
+      if (bytes > maxInventoryBytes) abort();
+      else chunks.push(chunk);
     });
     child.stderr.on("data", (chunk) => {
       stderr = (stderr + String(chunk)).slice(-8192);
@@ -66,10 +74,10 @@ export async function discoverE2EProject(
       clearTimeout(escalation);
       signal.removeEventListener("abort", abort);
       if (signal.aborted) reject(signal.reason);
-      else if (stdout.length > 1024 * 1024)
+      else if (bytes > maxInventoryBytes)
         reject(new Error("Project discovery output exceeds its limit"));
       else if (code !== 0) reject(new Error(stderr || "e2e could not discover Tests"));
-      else done(stdout);
+      else done(Buffer.concat(chunks).toString("utf8"));
     });
   });
   const parsed = JSON.parse(output);

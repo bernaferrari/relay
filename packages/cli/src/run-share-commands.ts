@@ -10,8 +10,8 @@ export const runEvidenceCommandDescriptors: readonly CliOperationDescriptor[] = 
   },
   {
     operationId: "app-map.observed",
-    exclusion: "ui-only",
-    reason: "The Map view's observed-screens projection; the CLI reads screens with map get.",
+    exclusion: "internal",
+    reason: "relay gaps reads the same observed screens as the Map view.",
   },
   {
     operationId: "app-map.test.draft",

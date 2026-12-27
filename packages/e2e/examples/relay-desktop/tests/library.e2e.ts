@@ -70,7 +70,12 @@ test("Run one native test and find its result after reopening", async ({ app, sc
   await expect(screen.getByText("No matching tests")).toBeHidden();
   await app.screenshot("Code project search");
   await project.tap();
-  await expect(screen.getByRole("link", /Calculator adds two numbers/)).toBeVisible();
+  const latest = screen.getByRole("link", /Open latest result for Calculator adds two numbers/);
+  const recorded = screen
+    .getByRole("region", "e2e execution")
+    .getByRole("link", /Calculator adds two numbers/);
+  await expect(latest).toBeVisible();
+  await expect(recorded).toBeVisible();
 });
 
 test("Launch a fresh Cursor project from a compact Relay window", async ({

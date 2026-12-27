@@ -205,6 +205,7 @@ Everyday:
   relay run <test> [--app <name>] [--device ios]   Run one Test and show each step's result
   relay ci [<app>] --output result.json            Run every ready Test (for CI)
   relay apps                                       Your apps
+  relay gaps [<app>] [--base <ref>] [--out <dir>]  Find missing checks and suggest Tests for a change
   relay tests [<app>]                              An app's Tests and whether each is ready
   relay runs [<app>]                               Recent runs
   relay devices                                    Connected phones, simulators, and browsers

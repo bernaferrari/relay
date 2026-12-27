@@ -1,9 +1,13 @@
 import type { E2EConfig } from "e2e";
-import { cursorEngine } from "./engine.ts";
+import { embeddedDesktop } from "../../desktop/engine.ts";
 
 export default {
   targets: [
-    { name: "cursor", engine: cursorEngine(), app: { bundleId: "com.todesktop.230313mzl4w4u92" } },
+    {
+      name: "cursor",
+      engine: embeddedDesktop({ attach: "read" }),
+      app: { bundleId: "com.todesktop.230313mzl4w4u92" },
+    },
   ],
   workers: 1,
   cache: "off",

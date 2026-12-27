@@ -24,6 +24,7 @@ export const desktopLocatorKinds = [
   "link",
   "radio",
   "heading",
+  "group",
   "text",
 ] as const;
 const coordinate = z.int().min(0).max(32767);
@@ -52,12 +53,34 @@ export const desktopKeys = [
   "Shift+Tab",
   "Escape",
   "Meta+a",
+  "Meta+f",
+  "Meta+k",
+  "Meta+,",
+  "Meta+Shift+p",
+  "Meta+Enter",
+  "Shift+Enter",
+  "Space",
   "ArrowUp",
   "ArrowDown",
   "ArrowLeft",
   "ArrowRight",
 ] as const;
 const click = z.strictObject({ kind: z.literal("click"), target });
+const drag = z
+  .strictObject({
+    kind: z.literal("drag"),
+    width: coordinate.positive(),
+    height: coordinate.positive(),
+    path: z
+      .array(z.strictObject({ x: coordinate, y: coordinate }))
+      .min(2)
+      .max(64),
+  })
+  .refine(
+    ({ path, width, height }) =>
+      path.every((p) => p.x < width && p.y < height) &&
+      path.some((p) => p.x !== path[0]?.x || p.y !== path[0]?.y),
+  );
 const press = z.strictObject({ kind: z.literal("press"), key: z.enum(desktopKeys) });
 const scroll = z.strictObject({
   kind: z.literal("scroll"),
@@ -72,17 +95,55 @@ const input = z.strictObject({
     .max(512)
     .regex(/^[^\p{Cc}]+$/u),
 });
-export const desktopStepSchema = z.discriminatedUnion("kind", [click, press, scroll, input]);
+// Assertions belong to review, never to native capture. Scoping keeps a
+// notification or the user's own draft from satisfying the wrong check.
+const check = z.strictObject({
+  kind: z.literal("check"),
+  role: z.enum(desktopLocatorKinds),
+  label,
+  scope: label.optional(),
+  state: z.enum(["visible", "hidden"]).optional(),
+  timeoutMs: z.int().min(1000).max(300000).optional(),
+});
+// The handoff URL and session belong to the local runner. Neither crosses IPC
+// or becomes part of a saved project.
+const browser = z.strictObject({
+  kind: z.literal("browser"),
+  origin: z
+    .string()
+    .max(2048)
+    .refine((value) => {
+      const url = URL.parse(value);
+      return (
+        url?.origin === value &&
+        (url.protocol === "https:" || (url.protocol === "http:" && url.hostname === "127.0.0.1"))
+      );
+    }, "Use the exact HTTPS origin, or HTTP on 127.0.0.1 for a local test."),
+  approveButton: label,
+  confirmationText: label,
+  timeoutMs: z.int().min(1000).max(300000).optional(),
+});
+export const desktopStepSchema = z.discriminatedUnion("kind", [
+  click,
+  drag,
+  press,
+  scroll,
+  input,
+  check,
+  browser,
+]);
 export type DesktopStep = z.output<typeof desktopStepSchema>;
 const eventStep = z.discriminatedUnion("kind", [
   click,
+  drag,
   press,
   scroll,
   z.strictObject({ kind: z.literal("input"), text: z.literal("") }),
   z.strictObject({ kind: z.literal("gap") }),
 ]);
 export const desktopEventSchema = z.union([
-  z.strictObject({ kind: z.enum(["recording", "paused", "stopped"]) }),
+  z.strictObject({ kind: z.enum(["paused", "stopped"]) }),
+  z.strictObject({ kind: z.literal("recording"), chromium: z.literal(true).optional() }),
   z.strictObject({ kind: z.literal("error"), message: z.string().max(512) }),
   z.strictObject({ kind: z.literal("step"), step: eventStep }),
 ]);
@@ -96,6 +157,10 @@ export type DesktopRecorder = {
 export const macTestSchema = z
   .strictObject({
     app: macAppSchema,
+    isolatedProfile: z.literal(true).optional(),
+    append: z.literal(true).optional(),
+    title: label.refine((v) => v.length <= 100).optional(),
+    scope: label.optional(),
     role: z.enum(desktopLocatorKinds),
     label,
     steps: z.array(desktopStepSchema).min(1).max(200).optional(),
@@ -103,9 +168,25 @@ export const macTestSchema = z
   })
   .refine(
     (test) => Boolean(test.physicalInput) === requiresPointer(test.steps ?? []),
-    "Confirm physical input for coordinate clicks.",
+    "Confirm physical input for coordinate clicks and drags.",
+  )
+  .refine(
+    ({ steps = [] }) =>
+      steps.every((step, index) => {
+        const next = steps[index + 1];
+        return (
+          step.kind !== "browser" || !next || (next.kind === "check" && next.state !== "hidden")
+        );
+      }),
+    "Confirm sign-in with a visible desktop check before continuing.",
   );
 export type MacTest = z.output<typeof macTestSchema>;
 export function requiresPointer(steps: readonly (DesktopStep | { kind: "gap" })[]) {
-  return steps.some((s) => s.kind === "click" && s.target.by === "point");
+  return steps.some((s) => s.kind === "drag" || (s.kind === "click" && s.target.by === "point"));
+}
+export function supportsDesktopCua(test: MacTest) {
+  return (
+    !test.isolatedProfile &&
+    !test.steps?.some((step) => step.kind === "drag" || step.kind === "browser")
+  );
 }

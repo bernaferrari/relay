@@ -1,4 +1,9 @@
-import { investigationGuidance, investigateFailure } from "@relay/product/investigation";
+import {
+  investigationGuidance,
+  investigateFailure,
+  firstStepDifference,
+  triageFailure,
+} from "@relay/product/investigation";
 import { ciExitCode, ciTotals, type CiReport } from "./ci-command.js";
 import type { CiInvestigation } from "./ci-investigations.js";
 import type { CiSkipped, Verdict } from "./everyday-format.js";
@@ -82,7 +87,12 @@ function observe(test: PlaywrightTest, run: Imported["runs"][number], index: num
     durationMs: attempt.duration,
     steps: [],
   };
-  return { kind, verdict, signature };
+  const steps = attempt.steps.map((item) => ({
+    title: item.title,
+    status: item.skipped ? "skipped" : item.error ? "failed" : "passed",
+    kind: item.api,
+  }));
+  return { kind, verdict, signature, steps };
 }
 
 /** A Playwright suite retains native outcomes by default. In reproduction
@@ -145,12 +155,20 @@ export function playwrightCiReport(
           : attempts.every((item) => item.signature === first.signature)
             ? "matched"
             : "changed";
+    const firstError = issue.steps.findIndex((item) => item.status === "failed");
     finding.cases.push({
       testId: test.id,
       runId: run.id,
       name: run.title,
       source: { file: test.file, line: test.line },
       attempts: attempts.length,
+      triage: {
+        ...triageFailure(issue.kind, retry ? outcome : undefined),
+        ...(firstError >= 0 ? { firstFailedStep: firstError + 1 } : {}),
+        ...(retry && outcome !== "inconclusive"
+          ? { firstDifference: firstStepDifference(first.steps, last.steps) }
+          : {}),
+      },
       ...(retry ? { repeat: { outcome, verdict: last.verdict } } : {}),
     });
     groups.set(key, finding);

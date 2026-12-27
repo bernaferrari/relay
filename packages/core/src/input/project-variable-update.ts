@@ -25,13 +25,11 @@ export function validateProjectVariables(value: TestData[]): TestData[] {
     names.add(name);
     if (!(variable.scope === "shared" || variable.scope === "private"))
       throw new ProjectVariablesUpdateError(`Variable ${name} has an invalid scope`);
-    if (
-      !(
-        variable.source === "static" ||
-        variable.source === "list" ||
-        variable.source === "generated"
-      )
-    )
+    if (!(
+      variable.source === "static" ||
+      variable.source === "list" ||
+      variable.source === "generated"
+    ))
       throw new ProjectVariablesUpdateError(`Variable ${name} has an invalid source`);
     if (variable.scope === "private" && (variable.values?.length || variable.fallback))
       throw new ProjectVariablesUpdateError(

@@ -557,9 +557,11 @@ export function assertCaseStack(stack: CaseStack, scope: AppMapScope, label: str
   if (new Set(stack.dataIds).size !== stack.dataIds.length) {
     appMapFail("duplicate-id", `${label}.dataIds must not contain duplicates`);
   }
-  if (
-    !(stack.strategy === "zip" || stack.strategy === "cartesian" || stack.strategy === "pairwise")
-  ) {
+  if (!(
+    stack.strategy === "zip" ||
+    stack.strategy === "cartesian" ||
+    stack.strategy === "pairwise"
+  )) {
     appMapFail("invalid-map", `${label}.strategy is unsupported`);
   }
   safeInteger(stack.maxCases, `${label}.maxCases`);
@@ -604,15 +606,13 @@ export function assertAppMapCombine(
         appMapFail("invalid-map", `${label}.captures.${testId} is not a selected test`);
       }
       const capture = objectValue(value, `${label}.captures.${testId}`);
-      if (
-        !(
-          capture.mode === "every-screen" ||
-          capture.mode === "checkpoints" ||
-          capture.mode === "final-screen" ||
-          capture.mode === "failures-only" ||
-          capture.mode === "none"
-        )
-      ) {
+      if (!(
+        capture.mode === "every-screen" ||
+        capture.mode === "checkpoints" ||
+        capture.mode === "final-screen" ||
+        capture.mode === "failures-only" ||
+        capture.mode === "none"
+      )) {
         appMapFail("invalid-map", `${label}.captures.${testId}.mode is unsupported`);
       }
       if (capture.mode === "checkpoints") {
@@ -835,13 +835,11 @@ export function assertProposal(proposal: Proposal, scope: AppMapScope, label: st
   assertEntity(proposal, scope, label);
   requiredText(proposal.title, `${label}.title`);
   optionalText(proposal.description, `${label}.description`);
-  if (
-    !(
-      proposal.status === "pending" ||
-      proposal.status === "approved" ||
-      proposal.status === "rejected"
-    )
-  )
+  if (!(
+    proposal.status === "pending" ||
+    proposal.status === "approved" ||
+    proposal.status === "rejected"
+  ))
     appMapFail("invalid-map", `${label}.status is unsupported`);
   safeInteger(proposal.baseRevision, `${label}.baseRevision`);
   if (proposal.sourceRevision !== undefined) {

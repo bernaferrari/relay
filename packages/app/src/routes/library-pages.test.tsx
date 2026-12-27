@@ -298,7 +298,9 @@ describe("Tests library", () => {
 
 async function settle() {
   for (let index = 0; index < 5; index += 1) {
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+    await act(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    });
   }
 }
 
@@ -401,7 +403,9 @@ describe("Tests workspace", () => {
         },
       }),
     );
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 1_100))));
+    await act(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 1_100));
+    });
     await settle();
 
     const recovery = document.querySelector('[data-slot="recovery-centered"]');
@@ -557,6 +561,56 @@ describe("Runs workspace", () => {
     expect(panel.querySelector('a[href^="/runs/"]')).toBeNull();
   });
 
+  it("loads only the compared reports and starts at the first difference", async () => {
+    const same = {
+      ...passedRun,
+      evidenceComplete: true,
+      comparisonKey: "b".repeat(64),
+      executionIdentity: { deviceId: "ipad", platform: "ios" },
+    };
+    const getReport = vi.fn(async (runId: string) => ({
+      runId,
+      title: runId,
+      evidence: [],
+      timeline: ["Start", "Check amount", "End"].map((title, index) => ({
+        id: runId + index,
+        title,
+        index,
+        evidenceCount: 0,
+        state: runId === "broken" && index === 1 ? "failed" : "passed",
+      })),
+    }));
+    await render(
+      "/runs?view=investigations",
+      catalog({
+        listRuns: async () => [
+          { ...same, id: "pass", queuedAt: 1, finishedAt: 2 },
+          {
+            ...same,
+            id: "broken",
+            queuedAt: 3,
+            finishedAt: 4,
+            phase: "failed",
+            outcome: "product-failure",
+          },
+        ],
+      }),
+      undefined,
+      { getReport } as unknown as RunProductService,
+    );
+    expect(getReport).not.toHaveBeenCalled();
+    await click("Compare runs");
+    expect(getReport).toHaveBeenCalledTimes(2);
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).toContain("First recorded difference · Step 2");
+    expect(dialog.textContent).toContain("Check amount · failed");
+    expect(dialog.textContent).toContain("Check amount · passed");
+    await click("Show last captures");
+    expect(dialog.textContent).toContain("Last captures through each stopping point");
+    await click("Show first difference");
+    expect(dialog.textContent).toContain("First recorded difference · Step 2");
+  });
+
   it("shows related failures with individual evidence links under Investigations", async () => {
     const broken = {
       ...passedRun,
@@ -681,7 +735,9 @@ describe("Runs workspace", () => {
     const row = document.querySelector('a[href^="/runs/run-passed-internal?"]');
     expect(row).not.toBeNull();
     unavailable = true;
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 4_300))));
+    await act(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 4_300));
+    });
     await settle();
     expect(listRuns.mock.calls.length).toBeGreaterThan(1);
     expect(document.querySelector('a[href^="/runs/run-passed-internal?"]')).toBe(row);
@@ -728,7 +784,9 @@ describe("Runs workspace", () => {
         },
       }),
     );
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 1_100))));
+    await act(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 1_100));
+    });
     await settle();
 
     const recovery = document.querySelector('[data-slot="recovery-centered"]');

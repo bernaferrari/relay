@@ -330,6 +330,87 @@ function exactSha(value: string, label: string): string {
   return sha;
 }
 
+/** The planning and verification commands must inspect the same committed diff. */
+export async function readGitChange(
+  input: Pick<VerifyChangeCommandInput, "cwd" | "base" | "git">,
+  configuredChangeRef?: ReviewedChangeProofConfig["changeRef"],
+) {
+  const cwd = resolve(input.cwd ?? process.cwd());
+  const baseRef = boundedText(input.base, "--base", 512);
+  if (hasControlCharacters(baseRef))
+    throw new UsageError("--base must not contain control characters");
+  const runner = input.git ?? defaultGit;
+  const repositoryRoot = (await git(runner, ["rev-parse", "--show-toplevel"], cwd)).trim();
+  if (!repositoryRoot || !isAbsolute(repositoryRoot) || repositoryRoot.includes("\0")) {
+    throw new UsageError("Git did not return one absolute repository root");
+  }
+  const baseTipSha = exactSha(
+    await git(
+      runner,
+      ["rev-parse", "--verify", "--end-of-options", `${baseRef}^{commit}`],
+      repositoryRoot,
+    ),
+    "base ref",
+  );
+  const workspaceHeadSha = exactSha(
+    await git(
+      runner,
+      ["rev-parse", "--verify", "--end-of-options", "HEAD^{commit}"],
+      repositoryRoot,
+    ),
+    "HEAD",
+  );
+  const baseSha = exactSha(
+    await git(runner, ["merge-base", "--", baseTipSha, workspaceHeadSha], repositoryRoot),
+    "merge base",
+  );
+  if (
+    configuredChangeRef &&
+    (configuredChangeRef.baseTipSha !== baseTipSha || configuredChangeRef.mergeBaseSha !== baseSha)
+  ) {
+    throw new UsageError(
+      "change-proof.json changeRef must match the exact base tip and merge base resolved from Git",
+    );
+  }
+  const requestedHeadSha = configuredChangeRef?.requestedHeadSha ?? workspaceHeadSha;
+  const testedSha = configuredChangeRef?.testedSha ?? workspaceHeadSha;
+  // A configured tested revision is still resolved through Git before it can
+  // influence the diff or Proof. This prevents a provider payload from
+  // becoming durable merely because it has a SHA-shaped string.
+  if (configuredChangeRef) {
+    exactSha(
+      await git(
+        runner,
+        ["rev-parse", "--verify", "--end-of-options", `${testedSha}^{commit}`],
+        repositoryRoot,
+      ),
+      "tested revision",
+    );
+  }
+  const diffOutput = await git(
+    runner,
+    ["diff", "--name-only", "-z", "--diff-filter=ACDMRTUXB", baseSha, testedSha, "--"],
+    repositoryRoot,
+  );
+  const changedFiles = diffOutput.split("\0").filter(Boolean).sort();
+  if (changedFiles.length > VERIFY_CHANGE_MAX_CHANGED_FILES) {
+    throw new UsageError(`Git change contains more than ${VERIFY_CHANGE_MAX_CHANGED_FILES} files`);
+  }
+  if (changedFiles.some((path) => !path || path.includes("\0"))) {
+    throw new UsageError("Git returned an invalid changed-file path");
+  }
+
+  return {
+    baseRef,
+    repositoryRoot,
+    baseTipSha,
+    baseSha,
+    requestedHeadSha,
+    testedSha,
+    changedFiles,
+  };
+}
+
 /** Compile the reviewed Git/config inputs; confirmed executable plans enter the
  * server-owned Proof lifecycle in verify-change-live.ts. */
 export async function runVerifyChangeCommand(
@@ -366,70 +447,16 @@ export async function runVerifyChangeCommand(
     );
   }
 
-  const baseRef = boundedText(input.base, "--base", 512);
-  if (hasControlCharacters(baseRef))
-    throw new UsageError("--base must not contain control characters");
-  const runner = input.git ?? defaultGit;
-  const repositoryRoot = (await git(runner, ["rev-parse", "--show-toplevel"], cwd)).trim();
-  if (!repositoryRoot || !isAbsolute(repositoryRoot) || repositoryRoot.includes("\0")) {
-    throw new UsageError("Git did not return one absolute repository root");
-  }
-  const baseTipSha = exactSha(
-    await git(
-      runner,
-      ["rev-parse", "--verify", "--end-of-options", `${baseRef}^{commit}`],
-      repositoryRoot,
-    ),
-    "base ref",
-  );
-  const workspaceHeadSha = exactSha(
-    await git(
-      runner,
-      ["rev-parse", "--verify", "--end-of-options", "HEAD^{commit}"],
-      repositoryRoot,
-    ),
-    "HEAD",
-  );
-  const baseSha = exactSha(
-    await git(runner, ["merge-base", "--", baseTipSha, workspaceHeadSha], repositoryRoot),
-    "merge base",
-  );
   const configuredChangeRef = config.changeRef;
-  if (
-    configuredChangeRef &&
-    (configuredChangeRef.baseTipSha !== baseTipSha || configuredChangeRef.mergeBaseSha !== baseSha)
-  ) {
-    throw new UsageError(
-      "change-proof.json changeRef must match the exact base tip and merge base resolved from Git",
-    );
-  }
-  const requestedHeadSha = configuredChangeRef?.requestedHeadSha ?? workspaceHeadSha;
-  const testedSha = configuredChangeRef?.testedSha ?? workspaceHeadSha;
-  // A configured tested revision is still resolved through Git before it can
-  // influence the diff or Proof. This prevents a provider payload from
-  // becoming durable merely because it has a SHA-shaped string.
-  if (configuredChangeRef) {
-    exactSha(
-      await git(
-        runner,
-        ["rev-parse", "--verify", "--end-of-options", `${testedSha}^{commit}`],
-        repositoryRoot,
-      ),
-      "tested revision",
-    );
-  }
-  const diffOutput = await git(
-    runner,
-    ["diff", "--name-only", "-z", "--diff-filter=ACDMRTUXB", baseSha, testedSha, "--"],
+  const {
+    baseRef,
     repositoryRoot,
-  );
-  const changedFiles = diffOutput.split("\0").filter(Boolean).sort();
-  if (changedFiles.length > VERIFY_CHANGE_MAX_CHANGED_FILES) {
-    throw new UsageError(`Git change contains more than ${VERIFY_CHANGE_MAX_CHANGED_FILES} files`);
-  }
-  if (changedFiles.some((path) => !path || path.includes("\0"))) {
-    throw new UsageError("Git returned an invalid changed-file path");
-  }
+    baseTipSha,
+    baseSha,
+    requestedHeadSha,
+    testedSha,
+    changedFiles,
+  } = await readGitChange(input, configuredChangeRef);
 
   const change = changeVerificationChangeSchema.parse({
     repository: config.repository,

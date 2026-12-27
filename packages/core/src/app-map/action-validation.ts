@@ -279,16 +279,14 @@ export function assertActions(actions: ActionSpec[], label: string): void {
           requiredText(assertion.input, `${item}.assertion.input`);
           if (typeof assertion.expected !== "string")
             appMapFail("invalid-map", `${item}.assertion.expected must be a string`);
-          if (
-            !(
-              assertion.match === "exact" ||
-              assertion.match === "equals" ||
-              assertion.match === "contains" ||
-              assertion.match === "not-contains" ||
-              assertion.match === "number-equals" ||
-              assertion.match === "field"
-            )
-          )
+          if (!(
+            assertion.match === "exact" ||
+            assertion.match === "equals" ||
+            assertion.match === "contains" ||
+            assertion.match === "not-contains" ||
+            assertion.match === "number-equals" ||
+            assertion.match === "field"
+          ))
             appMapFail("invalid-map", `${item}.assertion.match is unsupported`);
           if (assertion.match === "field") {
             requiredText(assertion.field, `${item}.assertion.field`);
@@ -324,13 +322,11 @@ export function assertActions(actions: ActionSpec[], label: string): void {
         }
         break;
       case "passive":
-        if (
-          !(
-            action.reason === "automatic" ||
-            action.reason === "observe-only" ||
-            action.reason === "external"
-          )
-        )
+        if (!(
+          action.reason === "automatic" ||
+          action.reason === "observe-only" ||
+          action.reason === "external"
+        ))
           appMapFail("invalid-map", `${item}.reason is unsupported`);
         break;
       default:

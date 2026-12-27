@@ -56,7 +56,10 @@ test("CUA re-reads each control, including compact names, and verifies the displ
   });
   assert.deepEqual(actions, ["Escape", 12, 23, 19, 27]);
   assert.match(desktopTestSource(example), /screen\.getByTestId\("Seven"\)\.tap\(\)/);
-  assert.match(desktopTestSource(example), /expect\(screen.getByText\("15"\)\).toBeVisible/);
+  assert.match(
+    desktopTestSource(example),
+    /expect\(screen.getByText\("15", { exact: true }\)\).toBeVisible/,
+  );
 });
 test("ambiguity and mismatched assertions stop replay", async () => {
   await assert.rejects(
@@ -118,7 +121,9 @@ test("isolates text entry from subsequent actions in copyable CUA blocks", () =>
       { kind: "press", key: "Enter" },
     ],
   });
-  assert.equal(blocks.length, 4);
+  assert.equal(blocks.length, 5);
+  assert.doesNotMatch(blocks[4]!, /pressKey|typeText|app\.click/);
+  assert.match(blocks[4]!, /await find\("text", "15"/);
   assert.match(blocks[0]!, /^var relayApp = await cua.getApp/);
   assert.match(blocks[2]!, /typeText/);
   assert.doesNotMatch(blocks[2]!, /pressKey/);

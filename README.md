@@ -1,6 +1,6 @@
 # Relay
 
-**Record a test once. Replay it from the app, a terminal, or a coding agent.** Relay drives a browser, Android device, or iPhone and saves the steps and screenshots locally. Recordings and [local browser tests](#run-a-browser-test-from-git-without-a-model-key) work without a model key.
+**Record a test once. Replay it from the app, a terminal, or a coding agent.** Relay drives a browser, Mac app, Android device, or iPhone and saves the steps and screenshots locally. Recordings and [local browser tests](#run-a-browser-test-from-git-without-a-model-key) work without a model key.
 
 [Quick start](#quick-start) · [First test](./docs/FIRST_TEST.md) · [Coding agents](#for-coding-agents) · [Documentation](https://relay-lime-pi.vercel.app/docs) · [MIT license](./LICENSE)
 
@@ -14,6 +14,16 @@
 ## Test a release
 
 Run an existing Playwright suite with `relay playwright run ./shop`, create a native Mac test under **New test → Desktop**, or split a saved suite across CI runners. In **Runs**, use **Coverage** to check a build and **Investigations** to inspect related failures. See [release testing](./packages/cli/README.md#release-testing-in-relay) for repeat attempts, repair proposals and issue delivery.
+
+### Desktop testing on your own Macs
+
+In **Tests**, open an imported project and choose **Plan suite**. Pick the target and download `suite.json`. Relay can [require the exact list of tests](packages/e2e/SELECTION.md) before a worker starts. Without a project, create a starter file with `pnpm e2e:suite init --out ./suite.json`. Preview it without a runner using `pnpm e2e:suite preview --suite ./suite.json --tests 800 --machines 0`. Keep that file when you add a [local Mac or scheduled workers](packages/e2e/SUITE.md). If your CI runners have separate disks, [transfer the plan and collect results as job artifacts](packages/e2e/FLEET.md#private-ci-without-a-shared-filesystem). [Run history](packages/e2e/HISTORY.md) tracks missing coverage and changes in outcomes across builds. After scheduling a suite, [audit the expected windows](packages/e2e/AUDIT.md) to catch missed runs even when the most recent result passed.
+
+Start with `pnpm e2e:monitor` for an interactive capacity estimate. No project or worker is required. On one computer, `pnpm e2e:rehearse --out ./first-rehearsal` exercises 800 offline cases with five separate worker homes. Open `first-rehearsal/monitor.html` for the summary and `first-rehearsal/results.html` for individual cases. These timings measure the scheduler and fixture only.
+
+Use **Tests → New test → Desktop** to [record or author a Mac test](packages/e2e/README.md#record-and-replay-on-macos). Add checks, save several cases into one E2E project, then run it locally or [distribute a suite across private Macs](packages/e2e/FLEET.md). Each machine can pull the next available batch. An offline report shows missing results, slow cases and the first failure.
+
+To find missing checks on observed paths, run `relay gaps Shop --base origin/main --out ./review` in the repository under test. Review the [proposed tests and change associations](packages/cli/README.md#find-missing-checks-before-a-release). Use **Runs → Investigations → Compare runs** to inspect where recorded steps first diverged. The separate `pnpm test:effectiveness` benchmark measures which seeded defects the offline train sample catches.
 
 ## Quick start
 

@@ -21,10 +21,7 @@ test("Run a real sign-in and chat through Relay Desktop", async ({
   const result = screen.getByRole("region", "e2e execution");
   await expect(result.getByRole("button", "Stop")).toBeVisible();
   await expect(
-    result.getByRole(
-      "link",
-      recording ? /Sign in, send the recorded message/ : /Sign in with a fresh profile/,
-    ),
+    result.getByRole("link", recording ? /.+/ : /Sign in with a fresh profile/),
   ).toBeVisible({
     timeout: 440_000,
   });

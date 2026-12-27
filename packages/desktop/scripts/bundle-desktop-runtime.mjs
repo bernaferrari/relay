@@ -8,17 +8,11 @@ import { fileURLToPath } from "node:url";
 export async function bundleDesktopRuntime(server) {
   if (process.platform !== "darwin") return;
   const workspace = fileURLToPath(new URL("../../e2e/package.json", import.meta.url));
-  for (const file of [
-    "engine.ts",
-    "projection.ts",
-    "controls.swift",
-    "browser-sign-in.ts",
-    "launch-cua.mjs",
-  ]) {
-    const folder = file === "browser-sign-in.ts" ? "cursor-fresh-live" : "cursor-fresh";
+  for (const file of ["engine.ts", "accessibility.swift", "browser.ts", "browser-sign-in.ts"]) {
+    const folder = file === "browser-sign-in.ts" ? "src" : "desktop";
     await cp(
-      fileURLToPath(new URL("../../e2e/examples/" + folder + "/" + file, import.meta.url)),
-      join(server, "cursor-driver", file),
+      fileURLToPath(new URL("../../e2e/" + folder + "/" + file, import.meta.url)),
+      join(server, "embedded-desktop", file),
     );
   }
   const versions = new Map();
@@ -58,6 +52,7 @@ export async function bundleDesktopRuntime(server) {
   }
   await include(workspace, "e2e");
   await include(workspace, "@e2e-dev/desktop");
+  await include(workspace, "playwright-core");
   for (const binding of [
     "@e2e-dev/desktop",
     "@napi-rs/image",

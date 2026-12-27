@@ -68,6 +68,21 @@ Use `node "$RELAY_CLI" guide` for task-specific CLI and MCP guidance.
 - For an existing Playwright repository, run `relay playwright run ./shop --name shop --commit "$SHA" -- --project=chromium`. Keep configuration, hooks, fixtures, retries and assertions in the project. The local runner executes trusted code.
 - For a native Mac app, open **Tests → New test → Desktop** on a trusted local development host. Provide the app bundle ID or path, a visible control to check, and a new folder. You can also open an existing [E2E project](../e2e/README.md). Run a project only if you trust its code. A fresh launch alone does not erase shared app data or sign you in.
 
+### Find missing checks before a release
+
+```sh
+relay gaps Shop
+relay gaps Shop --base origin/main --out ./review --json
+```
+
+This read-only planner joins the App Map with recent runs that retained recognizable screens. It includes draft routes saved during exploration, even before a first run. A visit counts the screen pair across the recent run window. Different taps leading to the same screen share that count. If the map has several routes between two screens, each needs its own linked check. Screenshots identify the latest observation of each endpoint and can come from different runs.
+
+The plan lists Tests without an enabled check, screens with no recent visit, screen identities to review and paths without a directly linked check. A check counts for a route only when it follows a saved landing in the same sequence. A check inside a different branch, a disabled check or a visit in a passing run cannot establish that link. Text-only, reusable and target-specific actions can require manual comparison. This is a list of review candidates, never a coverage percentage.
+
+With `--base`, run from the project under test. Relay compares committed HEAD to the Git merge base and prioritizes paths whose saved screen names share words with changed files. The `proposals` array suggests existing Tests by name and recorded screens in the same association format used for change verification. They carry `review.status = proposed`. Review the file paths and behavior before creating a reviewed association. Unmatched files stay visible. Keep running required tests, since the name match can miss dependencies.
+
+With `--out`, choose a new folder. Read `plan.json` and review the generated `.yaml.draft` files for unlinked, unambiguous paths. Relay leaves ambiguous routes, unknown screens, handoffs and existing recordings for manual review. The files contain inferred actions and a suggested destination check. Check the account, supply the starting URL if needed, replace the example check with a specific expected result, and rename only reviewed drafts to `.yaml`. Run `relay apply ./review` to save the reviewed files. Folder imports ignore the draft extension. Description-based steps can contact a model when run.
+
 ### Review the release
 
 Open **Runs → Coverage**. Select the exact build or commit. The default combines the latest results from different builds. A row represents a saved test on an observed setup, a saved test without history, or a code test known from an imported run. A selected release with no result for that row shows a gap. Nothing in this view estimates how many user journeys have yet to be written.
@@ -75,6 +90,8 @@ Open **Runs → Coverage**. Select the exact build or commit. The default combin
 Open a row to inspect its evidence or start a saved test that has no result. The passing count excludes pending reviews, detected flakiness and results from before a test edit. The history dots run from oldest to newest. Without a selected build, the flakiness heuristic can include changes between releases.
 
 **Runs → Investigations** groups matching failure summaries within a project, platform and build. It links to the nearest earlier pass. Use **Show … with a later pass** to bring back failures followed by a clean, non-overlapping pass on the same setup. The original evidence remains available. Runs with missing proof of identity, flaky retries or outstanding reviews cannot clear a failure. Saved tests require matching frozen plans and inputs. Playwright comparisons require a stable test identity, target and commit. Imported desktop projects without a verified build remain visible. Each row opens the original report, including its screenshots. With a configured destination, review the issue draft there before sending. See [delivery and identity configuration](../server/README.md).
+
+In **Investigations**, choose **Compare runs** to inspect the first recorded difference next to an earlier clean pass on the same setup, or a later pass if no earlier one exists. Use **Show last captures** to see where each run stopped. Step differences can reflect different setup or branch choices.
 
 ### Reproduce failures and propose a repair
 
@@ -89,6 +106,8 @@ relay ci Shop --device browser --workers 2 --cold --commit "$SHA" \
 - The first attempt determines the test verdict, CI gate and JUnit result. The JSON report's `investigations` contains grouped cases, the repeat verdict and a repair handoff where a failed step was recorded. A passing repeat suggests an intermittent problem. Matching failures on repeat warrant inspection in the original app.
 - Proposal generation is optional. Relay inspects the recent repair queue, bounded to the latest 500 runs and 500 targets. It requires a successful observed replacement for the exact control, test and revision. If repeated, the failure must match. The server validates the evidence before creating a reversible proposal. One proposal advances the revision, so Relay groups equivalent checks, submits one change and defers others. Check `repairs` for the proposal ID, deferred targets and incomplete lookups.
 - Review the proposal and its original evidence in Relay. Proposal creation never approves a selector, removes a check or accepts a baseline.
+
+Each saved-test or Playwright investigation case also includes `triage`. Its signal and next action reflect that individual attempt, even when the group contains mixed repeat outcomes. Where available, `firstFailedStep` and `firstDifference.position` are one-based positions within the recorded steps. A retry can diverge before the failing step. Playwright compares the first and last attempts without copying step names or raw errors into triage. The original gate and repair approval requirements still apply.
 
 ### Verify an approved selector repair
 

@@ -1,4 +1,9 @@
-import { investigateFailure } from "@relay/product/investigation";
+import {
+  investigateFailure,
+  triageFailure,
+  firstStepDifference,
+  type RepeatOutcome,
+} from "@relay/product/investigation";
 import type { Verdict } from "./everyday-format.js";
 import { buildFixHandoff, type FixHandoff } from "./fix-command.js";
 
@@ -18,8 +23,6 @@ export function canReproduce(verdict: Verdict) {
     diagnosis(verdict).kind !== "authentication"
   );
 }
-
-type RepeatOutcome = "matched" | "changed" | "passed" | "inconclusive";
 
 function compare(first: Verdict, repeat: Verdict): RepeatOutcome {
   if (
@@ -45,6 +48,10 @@ export type CiInvestigation = Omit<ReturnType<typeof diagnosis>, "signature"> & 
     runId: string;
     name: string;
     repeat?: { outcome: RepeatOutcome; verdict: Verdict };
+    triage: ReturnType<typeof triageFailure> & {
+      firstFailedStep?: number;
+      firstDifference?: ReturnType<typeof firstStepDifference>;
+    };
   }[];
   handoff?: FixHandoff;
 };
@@ -66,11 +73,20 @@ export function investigateSuite(
     if (!item.handoff && verdict.runId && verdict.steps.some((step) => step.status === "failed")) {
       item.handoff = buildFixHandoff({ verdict, test: { testId, appMapId } });
     }
+    const outcome = repeat ? compare(verdict, repeat) : undefined;
+    const failed = verdict.steps.findIndex((step) => step.status === "failed");
     item.cases.push({
       testId,
       runId: verdict.runId,
       name: verdict.title,
-      ...(repeat ? { repeat: { outcome: compare(verdict, repeat), verdict: repeat } } : {}),
+      triage: {
+        ...triageFailure(suggestion.kind, outcome),
+        ...(failed >= 0 ? { firstFailedStep: failed + 1 } : {}),
+        ...(repeat && outcome !== "inconclusive"
+          ? { firstDifference: firstStepDifference(verdict.steps, repeat.steps) }
+          : {}),
+      },
+      ...(repeat && outcome ? { repeat: { outcome, verdict: repeat } } : {}),
     });
     groups.set(key, item);
   }
@@ -95,6 +111,15 @@ export function formatInvestigations(groups: readonly CiInvestigation[]): string
         return count ? [count + " " + text] : [];
       });
       const summary = counts.length ? " · " + counts.join(" · ") : "";
+      // Don't present one run's hypothesis as the diagnosis of a mixed group.
+      const shared = cases.every((c) => c.triage.signal === cases[0]?.triage.signal);
+      const detail = cases.length === 1 ? cases[0]?.triage : undefined;
+      const steps = [
+        detail?.firstFailedStep ? "first failure at step " + detail.firstFailedStep : "",
+        detail?.firstDifference
+          ? "first difference at step " + detail.firstDifference.position
+          : "",
+      ].filter(Boolean);
       return (
         "- " +
         label +
@@ -102,8 +127,9 @@ export function formatInvestigations(groups: readonly CiInvestigation[]): string
         cases.length +
         (cases.length === 1 ? " test" : " tests") +
         summary +
+        (steps.length ? " · " + steps.join(" · ") : "") +
         " — " +
-        action
+        (shared ? (cases[0]?.triage.action ?? action) : action)
       );
     }),
     "",

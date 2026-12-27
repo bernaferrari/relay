@@ -18,13 +18,11 @@ function assertContext(map: AppMap, context: AppMapMutationContext): void {
   }
   identifier(context.eventId, "mutation.eventId");
   identifier(context.actorId, "mutation.actorId");
-  if (
-    !(
-      context.actorKind === "human" ||
-      context.actorKind === "agent" ||
-      context.actorKind === "system"
-    )
-  ) {
+  if (!(
+    context.actorKind === "human" ||
+    context.actorKind === "agent" ||
+    context.actorKind === "system"
+  )) {
     appMapFail("invalid-map", "mutation.actorKind is unsupported");
   }
   finiteTimestamp(context.at, "mutation.at");

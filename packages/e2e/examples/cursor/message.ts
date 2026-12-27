@@ -2,16 +2,11 @@ import { randomBytes } from "node:crypto";
 import { expect, type Screen } from "e2e";
 
 export async function verifyMessage(screen: Screen) {
-  const account = screen.getByRole("button", "Account");
-  await account.tap();
-  await expect(screen.getByRole("menuitem", "Log Out")).toBeVisible();
-  await account.tap();
-
   await screen.getByRole("button", "New Chat").tap();
   await expect(screen.getByRole("textbox", "Prompt")).toHaveValue("");
   const scratch = screen.getByRole("combobox", "Start from scratch, select project");
   if (!(await scratch.isVisible())) {
-    await screen.getByRole("combobox", "Select project").tap();
+    await screen.getByRole("combobox", /, select project$/).tap();
     await screen.getByRole("menuitem", "Start from scratch").tap();
   }
   await expect(scratch).toBeVisible();
@@ -20,7 +15,7 @@ export async function verifyMessage(screen: Screen) {
   const local = screen.getByRole("button", "This Mac, select environment");
   if (!(await local.isVisible())) {
     await screen.getByRole("button", "Cloud, select environment").tap();
-    await screen.getByRole("group", "Run on").getByRole("menuitem", "This Mac").tap();
+    await screen.getByRole("menuitem", "This Mac").tap();
   }
   await expect(local).toBeVisible();
 
@@ -32,9 +27,9 @@ export async function verifyMessage(screen: Screen) {
   await expect(prompt).toHaveValue(message);
   await expect(scratch).toBeVisible();
   await expect(local).toBeVisible();
-  await screen.getByRole("button", "Send message").tap();
-
   const transcript = screen.getByRole("group", "Chat transcript");
+  await expect(transcript).toBeHidden();
+  await screen.getByRole("button", "Send message").tap();
   await expect(transcript.getByText(message, { exact: true })).toBeVisible({
     timeout: 15_000,
   });

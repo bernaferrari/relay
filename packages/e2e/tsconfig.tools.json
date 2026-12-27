@@ -1,0 +1,18 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "rootDir": ".", "noEmit": true },
+  "include": [
+    "desktop/*.ts",
+    "scripts/cycle.ts",
+    "scripts/suite.ts",
+    "scripts/audit.ts",
+    "scripts/history.ts",
+    "scripts/fleet.ts",
+    "scripts/investigate.ts",
+    "scripts/repair.ts",
+    "scripts/monitor.ts",
+    "scripts/rehearse.ts",
+    "scripts/browser-link.ts",
+    "scripts/preflight.ts"
+  ]
+}

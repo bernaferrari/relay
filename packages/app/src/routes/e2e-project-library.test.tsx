@@ -306,10 +306,21 @@ it("reviews input gaps, requires consent for points, previews both formats and s
   await act(async () =>
     host.querySelector<HTMLButtonElement>('[aria-label="Remove step 3"]')!.click(),
   );
-  await fill('[aria-label="Step 2 example text"]', "example");
+  expect(
+    host.querySelector('[aria-label="Step 2 example text"]')?.getAttribute("aria-invalid"),
+  ).toBe("true");
+  await fill('[aria-label="Step 2 example text"]', "draft");
   expect(button("Save recording").disabled).toBe(true);
-  await act(async () => host.querySelector<HTMLInputElement>("input[type=checkbox]")!.click());
-  expect(host.querySelector("pre")?.textContent).toContain("screen.tapAt");
+  const consent = host.querySelector<HTMLInputElement>("input[type=checkbox]")!;
+  await act(async () => consent.click());
+  expect(button("Save recording").disabled).toBe(false);
+  await fill('[aria-label="Step 2 example text"]', "example");
+  expect(consent.checked).toBe(false);
+  expect(button("Save recording").disabled).toBe(true);
+  expect(host.querySelector("#desktop-save-hint")?.textContent).toContain("Review physical input");
+  await act(async () => consent.click());
+  expect(host.querySelector("#desktop-save-hint")).toBeNull();
+  expect(host.querySelector("pre")?.textContent).toContain("pointer.click");
   await act(async () => button("CUA").click());
   expect(host.querySelector("pre")?.textContent).toContain("await cua.getApp");
   await act(async () => button("Save recording").click());
@@ -328,4 +339,422 @@ it("reviews input gaps, requires consent for points, previews both formats and s
   await act(async () => root.unmount());
   expect(stop).toHaveBeenCalledTimes(2);
   expect(off).toHaveBeenCalledTimes(1);
+});
+
+it("reviews a browser handoff, reorders checks and adds a named E2E test to a trusted suite", async () => {
+  let send: (event: DesktopEvent) => void = () => {};
+  fixture.recorder = {
+    choosePath: async (kind) => (kind === "app" ? "/Applications/Example.app" : "/suite"),
+    start: async () => send({ kind: "recording", chromium: true }),
+    stop: async () => send({ kind: "stopped" }),
+    subscribe: (listener) => {
+      send = listener;
+      return () => {};
+    },
+  };
+  fixture.queryClient = new QueryClient();
+  fixture.open.mockResolvedValue({ project });
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={fixture.queryClient!}>
+        <NewTestDesktop onBusy={vi.fn()} />
+      </QueryClientProvider>,
+    ),
+  );
+  const fill = async (selector: string, value: string) => {
+    const input = host.querySelector(selector)!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  const clickLabel = async (label: string) =>
+    act(async () => host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click());
+  const click = async (label: string) => act(async () => button(label).click());
+  await clickLabel("Choose app");
+  await fill("#desktop-label", "Saved");
+  await fill("#desktop-folder", "/new");
+  await click("Record");
+  const login = { kind: "click" as const, target: { by: "button" as const, label: "Log in" } };
+  const save = { kind: "click" as const, target: { by: "button" as const, label: "Save" } };
+  await act(async () => {
+    send({ kind: "step", step: login });
+    send({ kind: "step", step: { kind: "gap" } });
+    send({ kind: "step", step: save });
+  });
+  await click("Stop recording");
+  expect(button("Save recording").disabled).toBe(true);
+  expect(host.querySelector<HTMLInputElement>("input[type=checkbox]")!.checked).toBe(true);
+  await click("Replace with check");
+  await fill("#desktop-label-1", "Workspace");
+  await fill('ol [placeholder="Group name"]', "Home");
+  await fill('details [placeholder="Group name"]', "Document");
+  await fill("#desktop-title", "Save a draft");
+  expect(button("CUA")).toBeUndefined();
+  expect(host.querySelector("pre")?.textContent).toContain("300000");
+  await click("Add check after");
+  expect(button("Save recording").disabled).toBe(true);
+  await fill("#desktop-label-2", "Success");
+  await clickLabel("Move step 3 down");
+  await clickLabel("Move step 4 up");
+  await clickLabel("Move step 3 down");
+  await click("Clear steps");
+  await click("Cancel");
+  await click("Add to project");
+  expect(host.textContent).toContain("same app and profile");
+  expect(host.textContent).not.toContain("already allows physical input");
+  expect(host.querySelector<HTMLInputElement>("#desktop-folder")!.value).toBe("");
+  expect(button("Trust and add test").disabled).toBe(true);
+  await clickLabel("Choose project folder");
+  await click("New project");
+  expect(host.querySelector<HTMLInputElement>("#desktop-folder")!.value).toBe("/new");
+  await click("Add to project");
+  await act(async () => {
+    host
+      .querySelector("form")!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+  expect(fixture.open).not.toHaveBeenCalled();
+  await act(async () => {
+    Array.from(host.querySelectorAll("label"))
+      .find((item) => item.textContent?.includes("Record another test"))!
+      .querySelector("input")!
+      .click();
+  });
+  await click("Trust and add test");
+  expect(fixture.open).toHaveBeenCalledWith("/suite", {
+    app: "/Applications/Example.app",
+    isolatedProfile: true,
+    append: true,
+    title: "Save a draft",
+    role: "button",
+    label: "Saved",
+    scope: "Document",
+    steps: [
+      login,
+      { kind: "check", role: "text", label: "Workspace", scope: "Home", timeoutMs: 300000 },
+      save,
+      { kind: "check", role: "text", label: "Success" },
+    ],
+  });
+  expect(fixture.run).not.toHaveBeenCalled();
+  expect(fixture.navigate).not.toHaveBeenCalled();
+  expect(host.querySelector<HTMLInputElement>("#desktop-folder")!.value).toBe("/suite");
+  expect(host.querySelector<HTMLInputElement>("#desktop-app")!.value).toBe(
+    "/Applications/Example.app",
+  );
+  expect(host.querySelector<HTMLInputElement>("#desktop-label")!.value).toBe("");
+  expect(host.querySelector<HTMLInputElement>("#desktop-title")!.value).toBe("");
+  expect(host.querySelector("ol")).toBeNull();
+  await click("View project");
+  expect(fixture.navigate).toHaveBeenCalledWith({
+    to: "/tests",
+    search: { e2eProject: "project" },
+  });
+});
+
+it("browses an 800-case project and locates a failure without rendering the entire run", async () => {
+  const large = {
+    ...project,
+    tests: Array.from({ length: 800 }, (_, i) => ({
+      ...project.tests[0],
+      id: "case-" + i,
+      title: "Scenario " + i,
+      titlePath: ["Scenario " + i],
+    })),
+  };
+  const runIds = large.tests.map((t) => "run-" + t.id);
+  const fullRun = {
+    ...execution,
+    runIds,
+    upstreamStatus: "failed",
+    results: runIds.map((runId, i) => ({
+      runId,
+      caseId: large.tests[i].id,
+      title: large.tests[i].title,
+      status: i === 798 ? "failed" : "succeeded",
+    })),
+  };
+  fixture.queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  fixture.list.mockResolvedValue({ projects: [large], executions: [fullRun] });
+  fixture.execution.mockResolvedValue({ execution: fullRun });
+  fixture.run.mockResolvedValue({ execution });
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={fixture.queryClient!}>
+        <E2EProjectLibrary
+          open={false}
+          onOpenChange={vi.fn()}
+          search=""
+          onCount={vi.fn()}
+          initialProjectId={project.id}
+          onProjectClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    ),
+  );
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(button("Needs attention (1)")).toBeDefined();
+  });
+  const tests = document.querySelector('[aria-label="Project test cases"]')!;
+  const results = document.querySelector('[aria-label="Project results"]')!;
+  expect(tests.querySelectorAll("li").length).toBeLessThan(20);
+  expect(results.querySelectorAll("a").length).toBeLessThan(20);
+  const outcomes = tests.querySelector<HTMLSelectElement>(
+    'select[aria-label="Filter by latest result"]',
+  )!;
+  expect(outcomes.textContent).toContain("Failed (1)");
+  const choose = async (value: string) =>
+    act(async () => {
+      outcomes.value = value;
+      outcomes.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  await choose("failed");
+  expect(tests.querySelectorAll("li")).toHaveLength(1);
+  expect(tests.querySelector("a")?.getAttribute("href")).toBe("/runs/run-case-798");
+  await choose("");
+  await act(async () => button("Needs attention (1)").click());
+  expect(results.querySelectorAll("a")).toHaveLength(1);
+  expect(results.querySelector("a")?.getAttribute("href")).toBe("/runs/run-case-798");
+  await act(async () =>
+    tests.querySelector<HTMLButtonElement>('[aria-label="Next test cases"]')!.click(),
+  );
+  expect(tests.textContent).toContain("Scenario 12");
+  const search = tests.querySelector("input")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+      search,
+      "Scenario 799",
+    );
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(tests.querySelectorAll("li")).toHaveLength(1);
+  expect(fixture.run).not.toHaveBeenCalled();
+  await act(async () => button("Run").click());
+  expect(fixture.run).toHaveBeenCalledWith(project.id, "case-799");
+});
+
+it("keeps latest case results across partial runs, historical selections, and duplicate titles", async () => {
+  const tests = Array.from({ length: 800 }, (_, i) => ({
+    ...project.tests[0],
+    id: "test-" + i,
+    title: "Confirm",
+    titlePath: ["Flow " + Math.floor(i / 2), "Confirm"],
+    target: i % 2 ? "macOS" : "web",
+  }));
+  const recent = {
+    ...execution,
+    id: "latest",
+    startedAt: 3,
+    selectedCaseId: tests[0].id,
+    runIds: ["new-pass"],
+    results: [{ runId: "new-pass", title: "Confirm", status: "succeeded", caseId: tests[0].id }],
+  };
+  const older = {
+    ...execution,
+    id: "older",
+    startedAt: 1,
+    upstreamStatus: "failed",
+    runIds: ["old", "failed", "flaky", "unknown"],
+    results: [
+      { runId: "old", title: "Confirm", caseId: tests[0].id, status: "failed" },
+      { runId: "failed", title: "Confirm", caseId: tests[1].id, status: "failed" },
+      {
+        runId: "flaky",
+        title: "Confirm",
+        caseId: tests[2].id,
+        status: "succeeded",
+        upstreamStatus: "flaky",
+      },
+      { runId: "unknown", title: "Confirm", status: "failed" },
+    ],
+  };
+  // Deliberately unordered. The index omits overlapping cases and retained titles.
+  fixture.list.mockResolvedValue({
+    projects: [{ ...project, tests }],
+    executions: [
+      { ...older, results: undefined, latestCases: older.results.slice(1, 3) },
+      { ...recent, results: undefined, latestCases: recent.results },
+    ],
+  });
+  fixture.execution.mockImplementation(async (id: string) => ({
+    execution: id === "latest" ? recent : older,
+  }));
+  fixture.queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={fixture.queryClient!}>
+        <E2EProjectLibrary
+          open={false}
+          onOpenChange={vi.fn()}
+          search=""
+          onCount={vi.fn()}
+          initialProjectId={project.id}
+          onProjectClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    ),
+  );
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(
+      document.querySelector('[aria-label="e2e execution"] a[href="/runs/new-pass"]'),
+    ).not.toBeNull();
+  });
+  const cases = document.querySelector('[aria-label="Project test cases"]')!;
+  const filter = cases.querySelector("select")!;
+  expect(filter.textContent).toContain("Failed (1)");
+  expect(filter.textContent).toContain("Flaky (1)");
+  expect(filter.textContent).toContain("Passed (1)");
+  expect(filter.textContent).toContain("No result (797)");
+  expect(document.querySelector('[aria-label="e2e projects"]')?.textContent).toContain(
+    "Partial run",
+  );
+  const history = document.querySelector<HTMLSelectElement>(
+    'select[aria-label="Choose execution"]',
+  )!;
+  const select = async (element: HTMLSelectElement, value: string) =>
+    act(async () => {
+      element.value = value;
+      element.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  await select(history, "older");
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(
+      document.querySelector('[aria-label="e2e execution"] a[href="/runs/old"]'),
+    ).not.toBeNull();
+  });
+  expect(cases.querySelector('a[href="/runs/new-pass"]')).not.toBeNull();
+  expect(cases.querySelector('a[href="/runs/old"]')).toBeNull();
+  await select(filter, "flaky");
+  expect(cases.querySelectorAll("li")).toHaveLength(1);
+  expect(cases.querySelector("a")?.getAttribute("href")).toBe("/runs/flaky");
+  await select(filter, "failed");
+  expect(cases.querySelectorAll("li")).toHaveLength(1);
+  expect(cases.querySelector("li")?.textContent).toContain("macOS");
+  expect(fixture.run).not.toHaveBeenCalled();
+  await act(async () => button("Run").click());
+  expect(fixture.run).toHaveBeenCalledWith(project.id, "test-1");
+});
+
+it("previews recorded paths and requires desktop confirmation after a browser approval", async () => {
+  let send!: (event: DesktopEvent) => void;
+  fixture.recorder = {
+    choosePath: async () => "/Applications/Example.app",
+    start: async () => send({ kind: "recording" }),
+    stop: async () => send({ kind: "stopped" }),
+    subscribe(listener) {
+      send = listener;
+      return () => {};
+    },
+  };
+  fixture.queryClient = new QueryClient();
+  fixture.open.mockResolvedValue({ project });
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={fixture.queryClient!}>
+        <NewTestDesktop onBusy={vi.fn()} />
+      </QueryClientProvider>,
+    ),
+  );
+  async function fill(selector: string, value: string) {
+    await act(async () => {
+      const input = host.querySelector<HTMLInputElement>(selector)!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+  const click = async (label: string) => act(async () => button(label).click());
+  const element = async (selector: string) =>
+    act(async () => host.querySelector<HTMLElement>(selector)!.click());
+  await element('[aria-label="Choose app"]');
+  await fill("#desktop-label", "Ready");
+  await fill("#desktop-folder", "/new");
+  await click("Record");
+  const path = [
+    { x: 15, y: 18 },
+    { x: 60, y: 10 },
+    { x: 100, y: 39 },
+  ];
+  await act(async () => {
+    send({ kind: "step", step: { kind: "drag", width: 250, height: 140, path } });
+    send({ kind: "step", step: { kind: "gap" } });
+    send({ kind: "step", step: { kind: "press", key: "Enter" } });
+  });
+  await click("Stop recording");
+  await click("Use browser sign-in");
+  const origin = '[aria-label="Step 2 Sign-in origin"]';
+  for (const link of [
+    "https://login.example.test/approve?code=private",
+    "https://login.example.test/private",
+    "https://user:private@login.example.test",
+    "https://login.example.test#private",
+  ]) {
+    await fill(origin, link);
+    expect(host.querySelector<HTMLInputElement>(origin)?.value).toBe("");
+    expect(host.querySelector("ol")?.innerHTML).not.toContain("private");
+  }
+  expect(host.textContent).toContain("Enter only the HTTPS origin");
+  await fill(origin, "https://login.example.test/");
+  await act(async () => {
+    const field = host.querySelector<HTMLInputElement>(origin)!;
+    field.focus();
+    field.blur();
+  });
+  expect(host.querySelector<HTMLInputElement>(origin)?.value).toBe("https://login.example.test");
+  for (const field of ["Approval button", "Browser confirmation"]) {
+    const selector = '[aria-label="Step 2 ' + field + '"]';
+    await fill(selector, "https://login.example.test/approve?code=secret");
+    expect(host.querySelector<HTMLInputElement>(selector)?.value).toBe("");
+  }
+  expect(host.querySelector('[aria-label="Wait for sign-in link"]')?.textContent).toContain(
+    "1 minute",
+  );
+  await fill('[aria-label="Step 2 Approval button"]', "Continue as QA");
+  await click("Done");
+  expect(document.activeElement?.getAttribute("aria-label")).toContain(
+    "Edit step 2, Browser sign-in",
+  );
+  await click("Review step");
+  await vi.waitFor(() =>
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Step 2 Browser confirmation"),
+  );
+  await fill('[aria-label="Step 2 Browser confirmation"]', "Return to app");
+  expect(button("Save recording").disabled).toBe(true);
+  expect(host.textContent).toContain("1 step needs review");
+  expect(host.textContent).toContain("Add a visible desktop check immediately after sign-in.");
+  await click("Review step");
+  await vi.waitFor(() => expect(document.activeElement).toBe(button("Add check after")));
+  await click("Add check after");
+  await fill("#desktop-label-2", "QA workspace");
+  await element('[aria-label^="Edit step 1, Drag"]');
+  expect(host.querySelector("polyline")?.getAttribute("points")).toBe("15,18 60,10 100,39");
+  expect(button("Save recording").disabled).toBe(true);
+  await element('input[type="checkbox"]');
+  expect(button("CUA")).toBeUndefined();
+  const preview = host.querySelector("pre")!.textContent!;
+  expect(preview).toContain("pointer.drag");
+  expect(preview).toContain("await approveDesktopSignIn(");
+  expect(preview.indexOf("QA workspace")).toBeLessThan(preview.indexOf("desktop.keyboard.press"));
+  expect(button("Save recording").disabled).toBe(false);
+  await element('details input[type="checkbox"]');
+  expect(host.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(false);
+  expect(button("Save recording").disabled).toBe(true);
+  await click("Add to project");
+  expect(host.textContent).toContain("already allows physical input");
+  expect(fixture.run).not.toHaveBeenCalled();
 });

@@ -141,6 +141,18 @@ Lists your apps with their number of Tests.`,
   tests: `relay tests [<app>]
 
 Lists the app's Tests and whether each is ready to run.`,
+  gaps: `relay gaps [<app>] [--base <ref>] [--out <new-folder>]
+
+Find observed paths without a linked check, unseen screens and Tests missing checks.
+Uses recent run evidence. A passing visit alone cannot establish a checked outcome.
+--base compares committed HEAD with the merge base and suggests Tests for review
+by matching words in file paths. Never use these guesses to skip required Tests.
+--out writes plan.json and review-only .yaml.draft files in a new directory.
+Review the actions and replace suggested checks before renaming drafts to .yaml.
+This command never edits your app, runs a Test, or contacts a model.
+
+  relay gaps Shop
+  relay gaps Shop --base origin/main --out ./review --json`,
   runs: `relay runs [<app>]
 
 Lists the 20 most recent runs (newest first), optionally for one app.`,

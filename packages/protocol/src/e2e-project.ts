@@ -38,10 +38,19 @@ export const e2eProjectSchema = z
     updatedAt: z.number(),
   })
   .strict();
+const caseResult = z
+  .object({
+    caseId: z.string(),
+    runId: z.string(),
+    status: z.string(),
+    upstreamStatus: z.string().optional(),
+  })
+  .strict();
 export const e2eExecutionSchema = z
   .object({
     id: z.string(),
     projectId: z.string(),
+    selectedCaseId: z.string().optional(),
     status: z.enum(["running", "importing", "complete", "interrupted", "import-incomplete"]),
     activeSteps: z.array(z.string().max(256)).max(8).optional(),
     startedAt: z.number(),
@@ -49,6 +58,9 @@ export const e2eExecutionSchema = z
     upstreamStatus: z.string().optional(),
     exitCode: z.number().nullable().optional(),
     runIds: z.array(z.string()),
+    // The project index returns each case once, on its most recent execution.
+    // Full execution details include live evidence and review counts.
+    latestCases: z.array(caseResult).optional(),
     results: z
       .array(
         z
@@ -56,6 +68,8 @@ export const e2eExecutionSchema = z
             runId: z.string(),
             title: z.string(),
             status: z.string(),
+            caseId: z.string().optional(),
+            upstreamStatus: z.string().optional(),
             blockedReason: z.string().optional(),
           })
           .strict(),

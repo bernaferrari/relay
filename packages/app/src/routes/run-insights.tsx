@@ -17,6 +17,7 @@ import { libraryRowSurface } from "../components/library-row-styles";
 import { RunHistoryDots } from "../components/run-history-dots";
 import { StatusPill, runStateOf } from "../components/run-status";
 import { EmptyState } from "../components/product-patterns";
+import { RunComparison } from "./run-comparison";
 import { relativeTime } from "../lib/relative-time";
 import { PageLoading, RecordingProblem, RefreshProblem } from "./recording-shared";
 
@@ -208,15 +209,25 @@ export function RunCoverage({
 }
 
 function ComparisonLinks({
+  runId,
   comparison,
   returnTo,
 }: {
+  runId: string;
   comparison?: FailureComparison;
   returnTo: string;
 }) {
-  if (!comparison?.earlier && !comparison?.later) return null;
+  const { runService } = useRouteContext({ from: "__root__" });
+  const pass = comparison?.earlier ?? comparison?.later;
+  if (!comparison || !pass) return null;
   return (
-    <div className="flex flex-wrap gap-x-4 px-4 pb-2 text-xs">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 pb-2 text-xs">
+      <RunComparison
+        previous={pass.id}
+        later={!comparison.earlier}
+        report={runId}
+        service={runService}
+      />
       {(["earlier", "later"] as const).map((side) => {
         const pass = comparison[side];
         if (!pass) return null;
@@ -291,7 +302,11 @@ function Finding({
                 <ChevronRight className="size-4 text-muted-foreground" aria-hidden="true" />
               </span>
             </Link>
-            <ComparisonLinks comparison={comparisons.get(run.id)} returnTo={returnTo} />
+            <ComparisonLinks
+              runId={run.id}
+              comparison={comparisons.get(run.id)}
+              returnTo={returnTo}
+            />
           </li>
         ))}
       </ul>

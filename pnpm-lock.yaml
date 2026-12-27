@@ -518,6 +518,9 @@ importers:
 
   packages/e2e:
     dependencies:
+      '@relay/protocol':
+        specifier: workspace:*
+        version: link:../protocol
       playwright-core:
         specifier: ^1.66.1
         version: 1.66.1

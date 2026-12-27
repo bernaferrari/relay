@@ -1,10 +1,13 @@
 import type { E2EConfig } from "e2e";
-import { freshCursor } from "./engine.ts";
-export { freshCursor };
+import { embeddedDesktop } from "../../desktop/engine.ts";
 
 export default {
   targets: [
-    { name: "cursor", engine: freshCursor(), app: { appPath: "/Applications/Cursor.app" } },
+    {
+      name: "cursor",
+      engine: embeddedDesktop(),
+      app: { appPath: process.env.RELAY_FLEET_ARTIFACT ?? "/Applications/Cursor.app" },
+    },
   ],
   workers: 1,
   cache: "off",

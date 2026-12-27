@@ -221,3 +221,51 @@ test("repair groups matching checks before the first proposal advances the revis
   assert.deepEqual(sent[0]?.equivalentTargets, [{ runId: "one", checkId: "second" }]);
   assert.equal(result.proposals.find((item) => item.checkId === "third")?.status, "deferred");
 });
+
+test("triage locates the earlier divergence and keeps mixed repeats separate inside one finding", () => {
+  const step = {
+    id: "setup",
+    kind: "action" as const,
+    title: "Open order",
+    status: "passed" as const,
+  };
+  const original = { ...failure, steps: [step, ...failure.steps] };
+  const group = investigateSuite("shop", [
+    { testId: "a", verdict: original, repeat: { ...original, runId: "match" } },
+    {
+      testId: "b",
+      verdict: original,
+      repeat: { ...original, runId: "change", steps: [{ ...step, status: "failed" }] },
+    },
+    {
+      testId: "c",
+      verdict: original,
+      repeat: {
+        ...original,
+        runId: "pass",
+        status: "passed",
+        steps: [step, { ...failure.steps[0]!, status: "passed" }],
+      },
+    },
+    {
+      testId: "d",
+      verdict: original,
+      repeat: { ...original, runId: "foreign", device: "another" },
+    },
+  ])[0]!;
+  assert.equal(group.cases.length, 4);
+  assert.deepEqual(
+    group.cases.map((c) => c.triage.firstFailedStep),
+    [2, 2, 2, 2],
+  );
+  assert.deepEqual(
+    group.cases.map((c) => c.triage.signal),
+    ["repeated-check", "changed", "intermittent", "incomplete"],
+  );
+  assert.deepEqual(
+    group.cases.map((c) => c.triage.firstDifference?.position),
+    [undefined, 1, 2, undefined],
+  );
+  assert.equal(group.handoff?.step.index, 2);
+  assert.equal(original.status, "failed");
+});

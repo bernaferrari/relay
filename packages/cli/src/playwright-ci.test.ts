@@ -111,3 +111,23 @@ test("blocks an empty selection, expected failures only, and failed teardown aft
   assert.equal(teardown.exitCode, 3);
   assert.equal(teardown.report.totals.blocked, 1);
 });
+
+test("reports the first changed Playwright step without including its name or error", () => {
+  const run = fixture("checkout", ["first", null]);
+  for (const attempt of run.attempts)
+    attempt.steps.push({
+      title: "private step name",
+      api: "expect",
+      error: attempt.error ? "private error" : undefined,
+      start: attempt.start,
+      duration: 3,
+      skipped: false,
+    });
+  const { report: result, exitCode } = report([run], true);
+  assert.equal(exitCode, 1);
+  const triage = result.investigations[0]!.cases[0]!.triage;
+  assert.equal(triage.firstFailedStep, 1);
+  assert.equal(triage.signal, "intermittent");
+  assert.deepEqual(triage.firstDifference, { position: 1, reason: "outcome" });
+  assert.doesNotMatch(JSON.stringify(result), /private/);
+});

@@ -488,7 +488,7 @@ test("recovery adopts a healthy testCommand listener instead of authorizing runn
   }
 });
 
-test("a mid-run locked screen surfaces attention with unlock guidance, not generic unavailability", async () => {
+test("an empty accessibility tree without a confirmed lock triggers repair and reports unavailability", async () => {
   // The daemon answers every accessibility probe with an empty tree, so
   // inspect() falls through to the CoreDevice lock check. That check shells
   // out to `xcrun devicectl ... lockState`; on a host without the matching
@@ -509,7 +509,7 @@ test("a mid-run locked screen surfaces attention with unlock guidance, not gener
     prepareIosRunner: async () => undefined,
     recoverIosRuntime: async () => {
       hostRepairs += 1;
-      throw new Error("host repair must not run for a locked device");
+      throw new Error("Simulated host repair failure");
     },
     waitForIosRunnerListenerReady: async () => null,
   });
@@ -525,6 +525,7 @@ test("a mid-run locked screen surfaces attention with unlock guidance, not gener
     assert.equal(result.ready, false);
     assert.match(result.summary, /unavailable/i);
     assert.doesNotMatch(result.summary, /locked mid-session/i);
+    assert.ok(hostRepairs >= 1);
     assert.ok(result.session.status === "unavailable");
     assert.ok("lifecycle" in result && result.lifecycle.repairAttempts >= 1);
   } finally {

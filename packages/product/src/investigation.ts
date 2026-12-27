@@ -86,3 +86,74 @@ export function investigateFailure(signal: FailureSignal) {
     signature: specific ? JSON.stringify([signal.status, kind, ...text]) : undefined,
   };
 }
+
+export type RepeatOutcome = "matched" | "changed" | "passed" | "inconclusive";
+
+type EvidenceStep = {
+  /** Only supply IDs that survive a replay, never per-run trace IDs. */
+  id?: string;
+  title: string;
+  status: string;
+  kind?: string;
+  expected?: string;
+  saw?: string;
+};
+
+/** Compare execution order. Never pair a repeated title with a later occurrence
+ * or mistake a truncated trace for proof of a different UI result. The returned
+ * position is one-based and safe to include in a redacted report. */
+export function firstStepDifference(a: readonly EvidenceStep[], b: readonly EvidenceStep[]) {
+  if (!a.length || !b.length) return;
+  for (let index = 0; index < Math.max(a.length, b.length); index++) {
+    const left = a[index];
+    const right = b[index];
+    const position = index + 1;
+    if (!left || !right) return { position, reason: "length" as const };
+    if (left.id !== right.id || left.kind !== right.kind || left.title !== right.title)
+      return { position, reason: "step" as const };
+    if (left.expected && right.expected && left.expected !== right.expected)
+      return { position, reason: "expectation" as const };
+    if (left.status !== right.status) return { position, reason: "outcome" as const };
+    if (left.saw && right.saw && left.saw !== right.saw)
+      return { position, reason: "observation" as const };
+  }
+}
+
+/** Advice belongs to a single run, even when many runs share a symptom. It
+ * cannot modify the gate, emit a repair or turn a matching error into a bug. */
+export function triageFailure(kind: keyof typeof investigationGuidance, repeat?: RepeatOutcome) {
+  if (repeat === "inconclusive")
+    return {
+      signal: "incomplete",
+      label: "Comparison incomplete",
+      action: "Check the target, missing evidence and pending reviews before comparing attempts.",
+    } as const;
+  if (repeat === "changed")
+    return {
+      signal: "changed",
+      label: "Different symptoms",
+      action: "Compare the first different step and confirm both attempts used the same data.",
+    } as const;
+  if (repeat === "passed")
+    return {
+      signal: "intermittent",
+      label: "Possible intermittent failure",
+      action:
+        "Compare timing and setup across attempts. Repeat with reset data before changing the test.",
+    } as const;
+  if (repeat === "matched" && kind === "assertion")
+    return {
+      signal: "repeated-check",
+      label: "Repeated check failure",
+      action:
+        "Verify the expected behavior against both captures. If the app is wrong, fix it and rerun the original check unchanged.",
+    } as const;
+  if (repeat === "matched" && kind === "selector")
+    return {
+      signal: "repeated-lookup",
+      label: "Repeated control lookup failure",
+      action:
+        "Check whether the control moved or disappeared. Verify any reviewed replacement with the original assertions.",
+    } as const;
+  return { signal: kind, ...investigationGuidance[kind] };
+}

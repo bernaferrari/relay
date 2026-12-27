@@ -30,12 +30,19 @@ const inside = (root: string, path: string) => {
   return part && !isAbsolute(part) && part !== ".." && !part.startsWith(`..${sep}`);
 };
 type ExecutionRecord = E2EExecution & {
+  caseIndex?: E2EExecution["latestCases"];
   output: string;
   evidence: string;
   requirements: Omit<ImportOptions, "directory">;
   configurationPath: string;
   scope: { projectId: string; ownerId: string };
 };
+
+function caseIndex(execution: E2EExecution): NonNullable<E2EExecution["latestCases"]> {
+  return (execution.results ?? []).flatMap(({ caseId, runId, status, upstreamStatus }) =>
+    caseId ? [{ caseId, runId, status, upstreamStatus }] : [],
+  );
+}
 
 /** Owns project consent and evidence delivery. All app actions remain upstream's. */
 export function createE2EProjectService(
@@ -61,9 +68,9 @@ export function createE2EProjectService(
     await mkdir(join(root, "executions", value.id), { recursive: true });
     await atomicJson(executionPath(value.id), value);
   }
-  async function execution(id: string): Promise<E2EExecution> {
-    const value = live.get(id) ?? (await record(id));
+  function publicView(value: ExecutionRecord): E2EExecution {
     const {
+      caseIndex: _caseIndex,
       output: _output,
       evidence: _evidence,
       requirements: _requirements,
@@ -71,6 +78,13 @@ export function createE2EProjectService(
       scope: _scope,
       ...view
     } = value;
+    if (["running", "importing"].includes(view.status) && !active.has(value.id))
+      view.status = "interrupted";
+    return view;
+  }
+  async function execution(id: string): Promise<E2EExecution> {
+    const value = live.get(id) ?? (await record(id));
+    const view = publicView(value);
     let pending = 0,
       accepted = 0,
       issues = 0;
@@ -78,10 +92,18 @@ export function createE2EProjectService(
     for (const runId of value.runIds) {
       const run = await readPersistedRun(runId);
       if (!run) continue;
+      const metadata = run.artifacts.find((artifact) => artifact.kind === "e2e-execution")?.data as
+        | { sourceProjectId?: unknown; resultId?: unknown; upstreamStatus?: unknown }
+        | undefined;
+      const own = metadata?.sourceProjectId === value.projectId;
       results.push({
         runId,
         title: run.title ?? "e2e result",
         status: run.status,
+        ...(own && typeof metadata?.resultId === "string" ? { caseId: metadata.resultId } : {}),
+        ...(own && typeof metadata?.upstreamStatus === "string"
+          ? { upstreamStatus: metadata.upstreamStatus }
+          : {}),
         ...(run.status === "blocked" && run.error ? { blockedReason: run.error } : {}),
       });
       const q = captureReviewQueueForRun(run).summary;
@@ -89,8 +111,6 @@ export function createE2EProjectService(
       accepted += q.accepted;
       issues += q.issue;
     }
-    if (["running", "importing"].includes(view.status) && !active.has(id))
-      view.status = "interrupted";
     if (view.status === "running") {
       try {
         const labels = JSON.parse(await readFile(progressPath(id), "utf8"));
@@ -154,8 +174,19 @@ export function createE2EProjectService(
     for (const file of await readdir(join(root, "projects")).catch(() => []))
       if (file.endsWith(".json")) projects.push(await project(file.slice(0, -5)));
     const executions: E2EExecution[] = [];
+    const seen = new Map<string, Set<string>>();
     for (const value of (await records()).sort((a, b) => b.startedAt - a.startedAt).slice(0, 100)) {
-      executions.push(await execution(value.id));
+      const known = seen.get(value.projectId) ?? new Set<string>();
+      seen.set(value.projectId, known);
+      // A list poll should never reopen every evidence bundle in 100 full runs.
+      // Older records predate the index. Rebuild those from retained evidence.
+      const cases = value.caseIndex ?? caseIndex(await execution(value.id));
+      const latestCases = cases.filter(({ caseId }) => {
+        if (known.has(caseId)) return false;
+        known.add(caseId);
+        return true;
+      });
+      executions.push({ ...publicView(value), latestCases });
     }
     return { projects, executions };
   }
@@ -246,8 +277,10 @@ export function createE2EProjectService(
             ? error.message
             : "Evidence import failed";
     }
+    const detail = await execution(value.id);
+    value.caseIndex = caseIndex(detail);
     await save(value);
-    return execution(value.id);
+    return detail;
   }
   async function run(
     id: string,
@@ -266,11 +299,10 @@ export function createE2EProjectService(
         "An earlier execution lost its controller. Retry its evidence import after the upstream process finishes before starting another.",
       );
     const chosen = testId ? p.tests.find((test) => test.id === testId) : undefined;
-    if (testId && (!chosen || chosen.disposition !== "run"))
+    if (testId && (!chosen || chosen.disposition !== "run" || chosen.kind === "setup"))
       throw new Error("Choose an executable Test from this project");
     const executionId = randomUUID();
     const directory = join(root, "executions", executionId);
-    await mkdir(directory, { recursive: true });
     let requirements: Omit<ImportOptions, "directory"> = { requireHumanReview: true };
     const manifest = await readFile(join(p.path, "relay.evidence.json"), "utf8").catch((error) => {
       if (error.code === "ENOENT") return undefined;
@@ -309,6 +341,7 @@ export function createE2EProjectService(
     const value: ExecutionRecord = {
       id: executionId,
       projectId: id,
+      ...(chosen ? { selectedCaseId: chosen.id } : {}),
       status: "running",
       startedAt: Date.now(),
       runIds: [],
@@ -319,21 +352,46 @@ export function createE2EProjectService(
       configurationPath,
       scope,
     };
-    await save(value);
+    const args = ["--config", configurationPath, "--output", value.output];
+    try {
+      if (chosen) {
+        // The runner matches joined titles and can expand a serial group. Ask
+        // its pinned CLI what these exact flags select before running actions.
+        const source = chosen.source as { line?: number } | undefined;
+        const line = source?.line;
+        const file =
+          line && Number.isSafeInteger(line) && line > 0 ? chosen.file + ":" + line : chosen.file;
+        const selection = [
+          "--grep",
+          `^${chosen.titlePath.join(" ").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
+          "--target",
+          chosen.target,
+          "--",
+          file,
+        ] as const;
+        const pairs = await discoverE2EProject(
+          p.path,
+          configurationPath,
+          AbortSignal.timeout(30_000),
+          selection,
+        );
+        const selected = pairs.filter(
+          (pair) => pair.kind !== "setup" && pair.disposition === "run",
+        );
+        if (selected.length !== 1 || selected[0]?.id !== chosen.id)
+          throw Error(
+            "This selection does not run just the chosen case. Refresh tests or use Run project for grouped cases.",
+          );
+        args.push(...selection);
+      }
+      await save(value);
+    } catch (error) {
+      await rm(configurationPath, { force: true });
+      throw error;
+    }
     live.set(executionId, value);
     const controller = new AbortController();
     active.set(executionId, controller);
-    const args = ["--config", configurationPath, "--output", value.output];
-    if (chosen)
-      args.push(
-        chosen.file,
-        "--grep",
-        `^${chosen.titlePath.join(" ").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
-        "--target",
-        chosen.target,
-        "--agent",
-        chosen.agent,
-      );
     void (async () => {
       try {
         const result = await runE2EProject({

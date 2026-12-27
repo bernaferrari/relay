@@ -29,15 +29,15 @@ Use `--confirm` after reviewing the starting address and actions. Relay saves ea
 
 ### Supported commands
 
-| Command | What happens |
-| --- | --- |
-| `Click "Reserve seats"` | Click the control with that name. Ambiguous names stop the test. |
-| `Type "Ada" into "Passenger"` | Replace the field contents with a public test value. Keep credentials out of these files. |
-| `Select "Lima" from "City"` | Choose the named option from an HTML select. |
-| `Hover "Help"` | Move the pointer over the named control. |
-| `Press "Enter"` | Send Enter, Tab, Escape, Backspace or an arrow key such as ArrowDown. |
-| `check: '"Paid" is visible'` | Wait up to 10 seconds for matching visible text. “Not Paid” does not pass. |
-| `check: '"Paid" is visible within 2500ms'` | Set the wait in milliseconds, from 1 to 900000. |
+| Command                                    | What happens                                                                              |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| `Click "Reserve seats"`                    | Click the control with that name. Ambiguous names stop the test.                          |
+| `Type "Ada" into "Passenger"`              | Replace the field contents with a public test value. Keep credentials out of these files. |
+| `Select "Lima" from "City"`                | Choose the named option from an HTML select.                                              |
+| `Hover "Help"`                             | Move the pointer over the named control.                                                  |
+| `Press "Enter"`                            | Send Enter, Tab, Escape, Backspace or an arrow key such as ArrowDown.                     |
+| `check: '"Paid" is visible'`               | Wait up to 10 seconds for matching visible text. “Not Paid” does not pass.                |
+| `check: '"Paid" is visible within 2500ms'` | Set the wait in milliseconds, from 1 to 900000.                                           |
 
 Use double quotes around labels and values. The outer single quotes on a check keep the double quotes intact in YAML. Local mode requires a URL and stops on unsupported instructions. It never asks a model to interpret the file. For a first check on another site, `node "$RELAY_CLI" init --url http://localhost:3000 --expect "Welcome"` writes a local starter in `.relay/tests/smoke.yaml`.
 
@@ -84,7 +84,7 @@ node "$RELAY_CLI" run settings-opens --device browser --out ./evidence
 
 | Field   | Meaning                                                                     |
 | ------- | --------------------------------------------------------------------------- |
-| `mode` | Optional. Use `local` for quoted website commands only. |
+| `mode`  | Optional. Use `local` for quoted website commands only.                     |
 | `name`  | Required display name.                                                      |
 | `id`    | Optional stable ID. Keep it when renaming or updating the same Test.        |
 | `url`   | Website address beginning with `http://` or `https://`.                     |

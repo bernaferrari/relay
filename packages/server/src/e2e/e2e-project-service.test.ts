@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createServer } from "node:http";
-import { mkdtemp, mkdir, writeFile, readFile, symlink, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, readdir, symlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createHash } from "node:crypto";
@@ -282,6 +282,14 @@ test("mixed projects collect every engine and run only the chosen target", async
     assert.equal(result.upstreamStatus, "passed", result.logs);
     assert.equal(result.status, "complete", result.error);
     assert.equal(result.runIds.length, 1);
+    assert.equal(result.selectedCaseId, selected.id);
+    assert.equal(result.results?.[0]?.caseId, selected.id);
+    assert.equal(result.results?.[0]?.upstreamStatus, "passed");
+    const listed = e2eOperationOutputSchemas["e2e.project.list"].parse(await service.list());
+    assert.equal(listed.executions[0]?.latestCases?.[0]?.caseId, selected.id);
+    assert.equal(listed.executions[0]?.latestCases?.[0]?.status, "succeeded");
+    assert.equal(listed.executions[0]?.results, undefined);
+    assert.equal(listed.executions[0]?.pendingReview, undefined);
     const run = await readPersistedRun(result.runIds[0]!);
     assert.deepEqual(run?.evidence?.target, {
       kind: "upstream",
@@ -292,6 +300,58 @@ test("mixed projects collect every engine and run only the chosen target", async
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("single-case selection distinguishes nested titles and refuses a group or changed identity before actions", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "relay-e2e-exact-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await symlink(
+    resolve(findWorkspaceRoot(), "packages/e2e/node_modules"),
+    join(dir, "node_modules"),
+    "dir",
+  );
+  await mkdir(join(dir, "tests"));
+  await writeFile(join(dir, "package.json"), JSON.stringify({ type: "module" }));
+  await writeFile(
+    join(dir, "e2e.config.ts"),
+    'export default { targets:[{name:"api",platform:"api"}], cache:"off", workers:1, retries:0 }',
+  );
+  const file = join(dir, "tests/flow.e2e.ts");
+  const marker = join(dir, "actions");
+  const code = `import {test,describe} from "e2e";
+import {appendFileSync} from "node:fs";
+const mark=(id:string)=>async()=>{appendFileSync(${JSON.stringify(marker)}, id)};
+describe("First",()=>test("and nested",mark("chosen")));
+test("First and nested",mark("other"));
+describe("Group",{serial:true},()=>{test("open",mark("open"));test("close",mark("close"))});
+describe("Same",()=>test("line",mark("third")));test("Same line",mark("fourth"));
+`;
+  await writeFile(file, code);
+  const service = createE2EProjectService(join(dir, "state"));
+  const project = await service.open(dir, "trusted-project");
+  const scope = { projectId: "local", ownerId: "local-human" };
+  const run = (title: string) =>
+    service.run(project.id, project.tests.find((test) => test.title === title)!.id, scope);
+  const first = await wait(service, (await run("and nested")).id);
+  assert.equal(first.upstreamStatus, "passed");
+  assert.equal(first.results?.length, 1);
+  assert.equal(first.results?.[0]?.caseId, project.tests[0]?.id);
+  assert.equal(await readFile(marker, "utf8"), "chosen");
+  await assert.rejects(run("open"), /just the chosen case/);
+  await assert.rejects(run("Same line"), /just the chosen case/);
+  await writeFile(
+    file,
+    code
+      .replace(
+        'describe("First",()=>test("and nested",mark("chosen")));',
+        'test("First and nested",mark("changed"));',
+      )
+      .replace('test("First and nested",mark("other"));', ""),
+  );
+  await assert.rejects(run("and nested"), /just the chosen case/);
+  assert.equal(await readFile(marker, "utf8"), "chosen");
+  assert.equal((await service.list()).executions.length, 1);
+  assert.ok(!(await readdir(dir)).some((name) => name.startsWith(".relay-e2e-")));
 });
 
 test("serial screenshot requirements match each member even when labels repeat", async () => {
@@ -450,6 +510,13 @@ test('chat missing', async ({app, screen}) => {
     );
     assert.equal(only.upstreamStatus, "blocked", JSON.stringify(only));
     assert.equal(only.results?.length, 1);
+    const timeline = (await service.list()).executions;
+    assert.equal(timeline[0]?.latestCases?.[0]?.caseId, project.tests[0]!.id);
+    assert.equal(timeline[0]?.latestCases?.[0]?.status, "blocked");
+    assert.equal(timeline[1]?.latestCases?.length, 1);
+    assert.equal(timeline[1]?.latestCases?.[0]?.caseId, project.tests[1]!.id);
+    assert.equal(timeline[1]?.latestCases?.[0]?.status, "failed");
+    assert.equal((await service.execution(mixed.id)).results?.length, 2);
     const repeated = await readPersistedRun(only.runIds[0]!);
     assert.match(run.action, /^e2e:[a-f0-9]{32}:[a-f0-9]{32}$/);
     assert.equal(repeated?.action, run.action);
@@ -459,31 +526,103 @@ test('chat missing', async ({app, screen}) => {
   }
 });
 
-test("discovers the reviewed desktop chat with its isolated driver without signing in or sending", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "relay-reviewed-chat-"));
+test("adds compatible tests to one isolated desktop suite without executing or overwriting", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "relay-reviewed-desktop-"));
   try {
     const service = createE2EProjectService(join(dir, "state"));
     const root = join(dir, "scratch");
-    const project = await service.open(root, "trusted-project", undefined, {
-      app: "/Applications/Cursor.app",
-      role: "text",
-      label: "RELAY_OK_TEST",
-      steps: [
-        { kind: "click", target: { by: "button", label: "Log In" } },
-        { kind: "click", target: { by: "button", label: "New Chat" } },
-        { kind: "click", target: { by: "textbox", label: "Prompt" } },
-        { kind: "input", text: "Reply with RELAY_OK_TEST" },
-        { kind: "click", target: { by: "button", label: "Send message" } },
-      ],
-    });
+    const input = {
+      app: "/Applications/Example.app",
+      isolatedProfile: true as const,
+      role: "text" as const,
+      label: "Ready",
+      title: "Initial state",
+    };
+    const project = await service.open(root, "trusted-project", undefined, input);
     assert.equal(project.tests.length, 1);
     assert.equal(project.tests[0]?.target, "macOS");
-    assert.match(project.tests[0]!.title, /verify the response/);
-    assert.match(await readFile(join(root, "replay.cua.js"), "utf8"), /relayChat.composer/);
-    assert.match(await readFile(join(root, "driver", "launch-cua.mjs"), "utf8"), /--user-data-dir/);
-    assert.match(await readFile(join(root, "driver", "controls.swift"), "utf8"), /kAXRaiseAction/);
-    assert.equal(JSON.parse(await readFile(join(root, "reviewed.json"), "utf8")).steps.length, 5);
-    assert.deepEqual((await service.list()).executions, []);
+    assert.equal(project.tests[0]!.title, "Initial state");
+    const original = await readFile(join(root, "tests/launch.e2e.ts"), "utf8");
+    const more = {
+      ...input,
+      append: true as const,
+      title: "Submit a request",
+      label: "Approved",
+      scope: "Receipt",
+      steps: [{ kind: "click" as const, target: { by: "button" as const, label: "Submit" } }],
+    };
+    await assert.rejects(service.open(root, "untrusted", undefined, more), /trust/i);
+    await assert.rejects(
+      service.open(root, "trusted-project", undefined, { ...more, app: "test.other" }),
+      /same app/,
+    );
+    await assert.rejects(
+      service.open(root, "trusted-project", undefined, { ...more, isolatedProfile: undefined }),
+      /same app/,
+    );
+    const suite = await service.open(root, "trusted-project", undefined, more);
+    assert.equal(suite.id, project.id);
+    assert.equal(suite.tests.length, 2);
+    await assert.rejects(service.open(root, "trusted-project", undefined, more), /already exists/);
+    assert.equal(await readFile(join(root, "tests/launch.e2e.ts"), "utf8"), original);
+    await assert.rejects(readFile(join(root, "replay.cua.js")), { code: "ENOENT" });
+    assert.match(
+      await readFile(join(root, "driver/accessibility.swift"), "utf8"),
+      /--user-data-dir/,
+    );
+    assert.equal((await service.list()).executions.length, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("mixed desktop suites keep pointer permission scoped to reviewed recordings", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "relay-mixed-desktop-"));
+  try {
+    const service = createE2EProjectService(join(dir, "state"));
+    const semantic = {
+      app: "/Applications/Example.app",
+      role: "text" as const,
+      label: "Ready",
+      title: "Check readiness",
+    };
+    const pointer = {
+      ...semantic,
+      title: "Use canvas",
+      physicalInput: true as const,
+      steps: [
+        {
+          kind: "click" as const,
+          target: { by: "point" as const, x: 20, y: 20, width: 300, height: 300 },
+        },
+      ],
+    };
+    const root = join(dir, "mixed");
+    await service.open(root, "trusted-project", undefined, pointer);
+    const config = await readFile(join(root, "e2e.config.ts"), "utf8");
+    const suite = await service.open(root, "trusted-project", undefined, {
+      ...semantic,
+      append: true,
+    });
+    assert.equal(suite.tests.length, 2);
+    assert.equal(await readFile(join(root, "e2e.config.ts"), "utf8"), config);
+    const reviewed = (await readdir(root)).find((name) => name.startsWith("reviewed-"))!;
+    assert.deepEqual(JSON.parse(await readFile(join(root, reviewed), "utf8")), semantic);
+    const source = (await readdir(join(root, "tests"))).find((name) =>
+      name.startsWith("recording-"),
+    )!;
+    assert.doesNotMatch(
+      await readFile(join(root, "tests", source), "utf8"),
+      /pointer|physicalInput/,
+    );
+    const basic = join(dir, "basic");
+    await service.open(basic, "trusted-project", undefined, semantic);
+    await assert.rejects(
+      service.open(basic, "trusted-project", undefined, { ...pointer, append: true }),
+      /input settings/,
+    );
+    assert.deepEqual(await readdir(join(basic, "tests")), ["launch.e2e.ts"]);
+    assert.equal((await service.list()).executions.length, 0);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

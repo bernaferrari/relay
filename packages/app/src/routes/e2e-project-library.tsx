@@ -23,6 +23,9 @@ import {
   ArrowUpRight,
 } from "lucide-react";
 import { StatusPill, type RunState } from "../components/run-status";
+import { ProjectRows, ProjectResults } from "./e2e-project-list";
+import { latestCases } from "./e2e-project-history";
+import { DesktopSuitePlanner } from "./desktop-suite-planner";
 import { relativeTime } from "./test-library-presentation";
 import { libraryRowSurface } from "../components/library-row-styles";
 import { currentE2ERunnerVersion, type E2EProject, type E2EExecution } from "@relay/protocol";
@@ -56,15 +59,17 @@ function Verdict({ execution }: { execution?: E2EExecution }) {
   );
 }
 
+function caseSearchText(test: E2EProject["tests"][number]) {
+  return [test.titlePath.join(" "), test.title, test.target, test.file, test.agent, test.id].join(
+    " ",
+  );
+}
+
 function matchingCount(project: E2EProject, search: string) {
   const all = project.name.toLocaleLowerCase().includes(search);
   return new Set(
     project.tests
-      .filter(
-        (t) =>
-          all ||
-          [t.title, t.target, t.file, t.agent].some((v) => v.toLocaleLowerCase().includes(search)),
-      )
+      .filter((t) => all || caseSearchText(t).toLocaleLowerCase().includes(search))
       .map((t) => JSON.stringify([t.file, t.titlePath])),
   ).size;
 }
@@ -103,7 +108,17 @@ export function E2EProjectLibrary({
     retry: false,
   });
   const current = projects.data?.projects.find((p) => p.id === selected);
-  const saved = projects.data?.executions.filter((e) => e.projectId === selected) ?? [];
+  const timeline = useMemo(() => {
+    const groups = new Map<string, E2EExecution[]>();
+    for (const entry of projects.data?.executions ?? []) {
+      const group = groups.get(entry.projectId) ?? [];
+      group.push(entry);
+      groups.set(entry.projectId, group);
+    }
+    for (const group of groups.values()) group.sort((a, b) => b.startedAt - a.startedAt);
+    return groups;
+  }, [projects.data?.executions]);
+  const saved = selected ? (timeline.get(selected) ?? []) : [];
   const live = saved.find(busy);
   const executionId =
     live?.id ?? (choice?.projectId === selected ? choice?.id : undefined) ?? saved[0]?.id;
@@ -185,6 +200,21 @@ export function E2EProjectLibrary({
     retry.error ||
     active.error;
   const running = active.data?.execution ?? saved.find((e) => e.id === executionId);
+  const cases = useMemo(
+    () => latestCases(current?.tests ?? [], saved, active.data?.execution),
+    [current?.tests, saved, active.data?.execution],
+  );
+  const grouped = useMemo(() => {
+    const counts = new Map<string, number>();
+    const key = (test: E2EProject["tests"][number]) =>
+      JSON.stringify([test.target, test.agent, test.serialId]);
+    const tests = current?.tests ?? [];
+    for (const test of tests)
+      if (test.serialId) counts.set(key(test), (counts.get(key(test)) ?? 0) + 1);
+    return new Set(
+      tests.filter((t) => t.serialId && (counts.get(key(t)) ?? 0) > 1).map((t) => t.id),
+    );
+  }, [current?.tests]);
   const disabled =
     refresh.isPending || run.isPending || Boolean(live || (running && busy(running)));
   const matches = (projects.data?.projects ?? []).filter(
@@ -259,7 +289,7 @@ export function E2EProjectLibrary({
               const testCount = matchingCount(project, "");
               const found = matchingCount(project, search.toLocaleLowerCase());
               const targets = [...new Set(project.tests.map((t) => t.target))];
-              const latest = projects.data?.executions.find((e) => e.projectId === project.id);
+              const latest = timeline.get(project.id)?.[0];
               return (
                 <li key={project.id}>
                   <button
@@ -295,7 +325,18 @@ export function E2EProjectLibrary({
                         {relativeTime(latest.startedAt)}
                       </time>
                     ) : null}
-                    <Verdict execution={latest} />
+                    {latest && !busy(latest) && latest.status !== "complete" ? (
+                      <StatusPill state="review" label="Incomplete" />
+                    ) : latest?.upstreamStatus === "passed" &&
+                      !busy(latest) &&
+                      (latest.selectedCaseId ||
+                        latest.runIds.length <
+                          project.tests.filter((t) => t.disposition === "run").length) &&
+                      project.tests.length > 1 ? (
+                      <StatusPill state="review" label="Partial run" />
+                    ) : (
+                      <Verdict execution={latest} />
+                    )}
                     <ChevronRight
                       aria-hidden="true"
                       className="size-4 shrink-0 text-muted-foreground"
@@ -316,7 +357,7 @@ export function E2EProjectLibrary({
           }
         }}
       >
-        <DialogContent className="flex max-h-11/12 min-w-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
+        <DialogContent className="flex max-h-11/12 min-w-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl data-[nested-dialog-open]:opacity-0">
           <div className="flex items-center gap-3 border-b px-5 py-4 pr-12">
             <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
               <FolderCode aria-hidden="true" className="size-5" />
@@ -335,6 +376,7 @@ export function E2EProjectLibrary({
                   {current.tests.length} {current.tests.length === 1 ? "test case" : "test cases"}
                 </h3>
                 <div className="flex flex-wrap gap-2">
+                  <DesktopSuitePlanner project={current} />
                   <Button variant="ghost" disabled={disabled} onClick={() => refresh.mutate()}>
                     <RefreshCw
                       className={refresh.isPending ? "animate-spin motion-reduce:animate-none" : ""}
@@ -351,51 +393,106 @@ export function E2EProjectLibrary({
                 </div>
               </div>
               {error ? <FieldError>{error.message}</FieldError> : null}
-              <ul className="overflow-hidden divide-y divide-border rounded-xl border border-border bg-card">
-                {current.tests.map((test) => (
-                  <li
-                    key={test.id}
-                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
-                  >
-                    <span className="grid min-w-0 flex-1 basis-56 gap-1.5">
-                      <span className="font-medium wrap-anywhere">{test.title}</span>
-                      <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                        <span className="inline-flex min-w-0 items-center gap-1 rounded-md bg-muted px-1.5 py-0.5">
-                          <Target aria-hidden="true" className="size-3 shrink-0" />
-                          <span className="truncate">{test.target}</span>
-                        </span>
-                        {test.agent !== "default" ? (
-                          <span className="truncate">{test.agent}</span>
-                        ) : null}
-                        <span className="truncate" title={test.file}>
-                          {test.file}
-                        </span>
-                        {test.disposition === "skip" ? <span>Skipped</span> : null}
-                      </span>
-                    </span>
-                    <div className="ml-auto flex gap-1">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={readSource.isPending}
-                        onClick={() => readSource.mutate(test.file)}
+              <ProjectRows
+                key={current.id}
+                label="test cases"
+                rows={cases.rows}
+                filters={cases.filters}
+                initialSearch={
+                  current.name.toLocaleLowerCase().includes(search.toLocaleLowerCase())
+                    ? ""
+                    : search
+                }
+                searchText={({ test }) => caseSearchText(test)}
+              >
+                {(items) => (
+                  <ul className="overflow-hidden divide-y divide-border rounded-xl border border-border bg-card">
+                    {items.map(({ test, state, label, runId, startedAt, outcome }) => (
+                      <li
+                        key={test.id}
+                        className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
                       >
-                        <FileCode className="size-4" />
-                        Source
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={test.disposition !== "run" || disabled}
-                        onClick={() => run.mutate(test.id)}
-                      >
-                        <Play className="size-4" />
-                        Run
-                      </Button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
+                        <span className="grid min-w-0 flex-1 basis-56 gap-1.5">
+                          <span className="font-medium wrap-anywhere">
+                            {test.titlePath.length > 1 ? test.titlePath.join(" › ") : test.title}
+                          </span>
+                          <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                            <span className="inline-flex min-w-0 items-center gap-1 rounded-md bg-muted px-1.5 py-0.5">
+                              <Target aria-hidden="true" className="size-3 shrink-0" />
+                              <span className="truncate">{test.target}</span>
+                            </span>
+                            {test.agent !== "default" ? (
+                              <span className="truncate">{test.agent}</span>
+                            ) : null}
+                            <span className="truncate" title={test.file}>
+                              {test.file}
+                            </span>
+                            {test.disposition === "skip" ? (
+                              <span>Skipped</span>
+                            ) : test.kind === "setup" ? (
+                              <span>Setup · Runs with the project</span>
+                            ) : grouped.has(test.id) ? (
+                              <span>Serial group · Run the project</span>
+                            ) : null}
+                          </span>
+                        </span>
+                        <div className="ml-auto flex items-center gap-1">
+                          {runId && current.tests.length > 1 ? (
+                            <Link
+                              to="/runs/$runId"
+                              params={{ runId }}
+                              aria-label={`Open latest result for ${test.title} on ${test.target} · ${label}`}
+                              title={
+                                startedAt === undefined
+                                  ? label
+                                  : "Latest result · " + new Date(startedAt).toLocaleString()
+                              }
+                              className="mr-1 inline-flex items-center gap-1 rounded-md py-1 text-muted-foreground hover:text-foreground focus-visible:outline-ring"
+                            >
+                              <StatusPill state={state} label={label} />
+                              <ArrowUpRight aria-hidden="true" className="size-3.5" />
+                            </Link>
+                          ) : outcome === "incomplete" ? (
+                            <StatusPill state="review" label="Incomplete" />
+                          ) : outcome === "missing" &&
+                            saved.length > 0 &&
+                            current.tests.length > 1 ? (
+                            <span
+                              className="mr-1 text-xs text-muted-foreground"
+                              title="No individual result in recent runs"
+                            >
+                              {label}
+                            </span>
+                          ) : null}
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={readSource.isPending}
+                            onClick={() => readSource.mutate(test.file)}
+                          >
+                            <FileCode className="size-4" />
+                            Source
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={
+                              test.disposition !== "run" ||
+                              test.kind === "setup" ||
+                              grouped.has(test.id) ||
+                              disabled
+                            }
+                            onClick={() => run.mutate(test.id)}
+                          >
+                            <Play className="size-4" />
+                            Run
+                          </Button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </ProjectRows>
               {saved.length > 1 || running ? (
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="flex items-center gap-2 font-medium">
@@ -413,7 +510,13 @@ export function E2EProjectLibrary({
                     >
                       {saved.map((e) => (
                         <option key={e.id} value={e.id}>
-                          {new Date(e.startedAt).toLocaleString()} · {e.upstreamStatus ?? e.status}
+                          {new Date(e.startedAt).toLocaleString()} ·{" "}
+                          {e.selectedCaseId
+                            ? "One case"
+                            : e.runIds.length === 1
+                              ? "1 result"
+                              : e.runIds.length + " results"}{" "}
+                          · {e.upstreamStatus ?? e.status}
                         </option>
                       ))}
                     </select>
@@ -519,33 +622,8 @@ function Execution({
           {pending ? "Importing…" : "Retry evidence import"}
         </Button>
       ) : null}
-      {execution.runIds.length ? (
-        <div className="grid min-w-0 divide-y divide-border border-y">
-          {execution.runIds.map((runId, index) => {
-            const result = execution.results?.find((r) => r.runId === runId);
-            return (
-              <Link
-                key={runId}
-                to="/runs/$runId"
-                params={{ runId }}
-                className="flex min-w-0 items-center gap-2 py-2 text-sm hover:underline focus-visible:outline-ring"
-              >
-                <span className="grid min-w-0 flex-1 gap-1 wrap-anywhere">
-                  {result?.title ?? `Open result ${index + 1}`}
-                  {result?.blockedReason ? (
-                    <span className="text-xs text-muted-foreground">
-                      Blocked · {result.blockedReason}
-                    </span>
-                  ) : null}
-                </span>
-                <ArrowUpRight
-                  aria-hidden="true"
-                  className="size-4 shrink-0 text-muted-foreground"
-                />
-              </Link>
-            );
-          })}
-        </div>
+      {execution.runIds.length && execution.results ? (
+        <ProjectResults execution={execution} />
       ) : null}
       {execution.logs ? (
         <details className="min-w-0">

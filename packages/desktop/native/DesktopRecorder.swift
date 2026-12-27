@@ -34,32 +34,91 @@ func secure(_ node: AXUIElement) -> Bool {
   return subrole.contains("Secure") || subrole.contains("Password")
     || (attribute(node, "AXProtectedContent") as? Bool == true)
 }
-func point(_ node: AXUIElement, _ p: CGPoint) -> Message? {
-  guard let window = element(attribute(node, "AXWindow")),
-    let value = attribute(window, "AXPosition"), CFGetTypeID(value) == AXValueGetTypeID()
-  else { return nil }
-  var origin = CGPoint.zero
-  guard AXValueGetValue(value as! AXValue, .cgPoint, &origin) else { return nil }
-  let x = Int(p.x - origin.x)
-  let y = Int(p.y - origin.y)
-  guard (0...32767).contains(x), (0...32767).contains(y) else { return nil }
-  guard let size = attribute(window, "AXSize"), CFGetTypeID(size) == AXValueGetTypeID() else {
-    return nil
+struct WindowRegion {
+  let window: AXUIElement
+  let bounds: CGRect
+  init?(_ hit: AXUIElement, _ p: CGPoint) {
+    guard
+      let window = string(hit, "AXRole") == "AXWindow" ? hit : element(attribute(hit, "AXWindow")),
+      let pos = attribute(window, "AXPosition"), CFGetTypeID(pos) == AXValueGetTypeID(),
+      let size = attribute(window, "AXSize"), CFGetTypeID(size) == AXValueGetTypeID()
+    else { return nil }
+    var origin = CGPoint.zero
+    var dimensions = CGSize.zero
+    guard AXValueGetValue(pos as! AXValue, .cgPoint, &origin),
+      AXValueGetValue(size as! AXValue, .cgSize, &dimensions),
+      (1...32767).contains(dimensions.width), (1...32767).contains(dimensions.height),
+      dimensions.width.rounded() == dimensions.width,
+      dimensions.height.rounded() == dimensions.height
+    else { return nil }
+    self.window = window
+    bounds = CGRect(origin: origin, size: dimensions)
+    guard bounds.contains(p) else { return nil }
   }
-  var dimensions = CGSize.zero
-  guard AXValueGetValue(size as! AXValue, .cgSize, &dimensions),
-    x < Int(dimensions.width), y < Int(dimensions.height)
-  else { return nil }
-  return [
-    "by": "point", "x": x, "y": y, "width": Int(dimensions.width), "height": Int(dimensions.height),
-  ]
+  func local(_ p: CGPoint) -> [String: Int] {
+    ["x": Int(p.x - bounds.minX), "y": Int(p.y - bounds.minY)]
+  }
+  func point(_ p: CGPoint) -> Message {
+    var result: Message = local(p)
+    result["by"] = "point"
+    result["width"] = Int(bounds.width)
+    result["height"] = Int(bounds.height)
+    return result
+  }
+}
+
+// A bounded polyline preserves bends. A route that leaves the original window
+// is never clipped or replayed as a shorter click.
+struct Gesture {
+  let selected: Message?
+  let region: WindowRegion?
+  let start: CGPoint
+  var path: [CGPoint] = []
+  mutating func append(_ p: CGPoint) -> Bool {
+    guard let region, region.bounds.contains(p) else { return false }
+    let last = path.last ?? start
+    if hypot(last.x - p.x, last.y - p.y) >= 2 {
+      path.append(p)
+      // Leave space for mouse-down and mouse-up. Prefer dropping a sample
+      // on a straight segment over losing a bend early in a long gesture.
+      if path.count > 62 {
+        var best = 0
+        var cost = CGFloat.infinity
+        for i in 0..<(path.count - 1) {
+          let a = i == 0 ? start : path[i - 1]
+          let b = path[i]
+          let c = path[i + 1]
+          let distance =
+            hypot(a.x - b.x, a.y - b.y) + hypot(b.x - c.x, b.y - c.y)
+            - hypot(a.x - c.x, a.y - c.y)
+          if distance < cost {
+            best = i
+            cost = distance
+          }
+        }
+        path.remove(at: best)
+      }
+    }
+    return true
+  }
+  func drag(to p: CGPoint, in end: WindowRegion) -> Message? {
+    guard let region, !path.isEmpty, CFEqual(region.window, end.window), region.bounds == end.bounds
+    else { return nil }
+    var points = ([start] + path).map(region.local)
+    if points.last != region.local(p) { points.append(region.local(p)) }
+    guard points.contains(where: { $0 != points.first }) else { return nil }
+    return [
+      "kind": "drag", "width": Int(region.bounds.width), "height": Int(region.bounds.height),
+      "path": points,
+    ]
+  }
 }
 let roles = [
   "AXButton": "button", "AXPopUpButton": "button", "AXCheckBox": "checkbox", "AXLink": "link",
   "AXTextField": "textbox", "AXTextArea": "textbox", "AXRadioButton": "radio",
   "AXMenuItem": "menuitem", "AXComboBox": "combobox",
 ]
-func target(_ hit: AXUIElement, _ p: CGPoint) -> Message? {
+func target(_ hit: AXUIElement, _ p: CGPoint, _ region: WindowRegion?) -> Message? {
   var current: AXUIElement? = hit
   for _ in 0..<8 {
     guard let node = current, let role = string(node, "AXRole") else { break }
@@ -84,7 +143,7 @@ func target(_ hit: AXUIElement, _ p: CGPoint) -> Message? {
     if role == "AXWindow" { break }
     current = element(attribute(node, "AXParent"))
   }
-  return point(hit, p)
+  return region?.point(p)
 }
 
 // In an automated demo the CUA driver can send events to this exact PID
@@ -103,7 +162,7 @@ final class Recorder: NSObject {
   var count = 0
   var last = ""
   var lastTime: UInt64 = 0
-  var down: (CGPoint, Message?)?
+  var down: Gesture?
   var tap: CFMachPort?
   var observer: AXObserver?
   var editing: AXUIElement?
@@ -168,37 +227,57 @@ final class Recorder: NSObject {
     if count >= 200 { fail("Reached the 200 step limit. Review the recording before continuing.") }
   }
   func gap() { add(["kind": "gap"], group: "gap") }
+  func hit(_ p: CGPoint) -> AXUIElement? {
+    var node: AXUIElement?
+    var owner: pid_t = 0
+    guard AXUIElementCopyElementAtPosition(ax, Float(p.x), Float(p.y), &node) == .success,
+      let node, AXUIElementGetPid(node, &owner) == .success, owner == app.processIdentifier,
+      !secure(node)
+    else { return nil }
+    return node
+  }
   func handle(_ type: CGEventType, _ event: CGEvent) {
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
       fail("macOS interrupted the recording. Review the steps captured so far.")
     }
     guard !paused, app.isActive || directed else {
+      if !paused, down != nil { gap() }
       down = nil
       last = ""
       return
     }
     let p = event.location
+    let plain = event.flags.intersection([.maskCommand, .maskShift, .maskAlternate, .maskControl])
+      .isEmpty
     switch type {
     case .leftMouseDown:
       watchEdit(nil)
-      var node: AXUIElement?
-      if AXUIElementCopyElementAtPosition(ax, Float(p.x), Float(p.y), &node) == .success, let node {
-        var owner: pid_t = 0
-        AXUIElementGetPid(node, &owner)
-        if owner == app.processIdentifier { watchEdit(node) }
-        down = (p, owner == app.processIdentifier ? target(node, p) : nil)
-      } else {
-        down = (p, nil)
-      }
+      down = nil
+      guard plain, let node = hit(p) else { return }
+      let region = WindowRegion(node, p)
+      watchEdit(node)
+      down = Gesture(selected: target(node, p, region), region: region, start: p)
+    case .leftMouseDragged:
+      if !plain || down?.append(p) != true { down = nil }
     case .leftMouseUp:
       defer { down = nil }
-      guard let (start, selected) = down, let selected, hypot(start.x - p.x, start.y - p.y) < 6,
-        event.flags.intersection([.maskCommand, .maskShift, .maskAlternate, .maskControl]).isEmpty
-      else {
+      guard plain, let down, let selected = down.selected else {
         gap()
         return
       }
-      add(["kind": "click", "target": selected])
+      let moved = { (q: CGPoint) in hypot(down.start.x - q.x, down.start.y - q.y) >= 6 }
+      if moved(p) || down.path.contains(where: moved) {
+        watchEdit(nil)
+        guard let node = hit(p), let end = WindowRegion(node, p),
+          target(node, p, end) != nil, let drag = down.drag(to: p, in: end)
+        else {
+          gap()
+          return
+        }
+        add(drag)
+      } else {
+        add(["kind": "click", "target": selected])
+      }
     case .scrollWheel:
       let y = event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)
       let x = event.getIntegerValueField(.scrollWheelEventPointDeltaAxis2)
@@ -214,12 +293,20 @@ final class Recorder: NSObject {
       let modifiers = event.flags.intersection([
         .maskCommand, .maskShift, .maskAlternate, .maskControl,
       ])
-      if modifiers == [.maskCommand], key == 0 {
-        add(["kind": "press", "key": "Meta+a"])
+      let shortcuts: [CGEventFlags.RawValue: [Int64: String]] = [
+        CGEventFlags.maskCommand.rawValue: [
+          0: "Meta+a", 3: "Meta+f", 40: "Meta+k", 43: "Meta+,", 36: "Meta+Enter",
+        ],
+        CGEventFlags.maskShift.rawValue: [48: "Shift+Tab", 36: "Shift+Enter"],
+        CGEventFlags.maskCommand.union(.maskShift).rawValue: [35: "Meta+Shift+p"],
+      ]
+      if let name = shortcuts[modifiers.rawValue]?[key] {
+        if name != "Meta+a" { watchEdit(nil) }
+        add(["kind": "press", "key": name])
         return
       }
-      if modifiers == [.maskShift], key == 48 {
-        add(["kind": "press", "key": "Shift+Tab"])
+      if key == 49 && modifiers.isEmpty && roles[string(focus, "AXRole") ?? ""] != "textbox" {
+        add(["kind": "press", "key": "Space"])
         return
       }
       let keys: [Int64: String] = [
@@ -257,7 +344,7 @@ final class Recorder: NSObject {
       CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
     }
     let types: [CGEventType] = [
-      .leftMouseDown, .leftMouseUp, .rightMouseDown, .scrollWheel, .keyDown,
+      .leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .scrollWheel, .keyDown,
     ]
     let mask = types.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
     tap = CGEvent.tapCreateForPid(
@@ -295,7 +382,18 @@ final class Recorder: NSObject {
     panel.orderFrontRegardless()
     app.activate(options: [])
     refresh()
-    emit(["kind": "recording"])
+    var started: Message = ["kind": "recording"]
+    if let frameworks = app.bundleURL?.appendingPathComponent("Contents/Frameworks"),
+      [
+        "Electron Framework.framework", "Chromium Framework.framework",
+        "Google Chrome Framework.framework",
+      ].contains(where: {
+        FileManager.default.fileExists(atPath: frameworks.appendingPathComponent($0).path)
+      })
+    {
+      started["chromium"] = true
+    }
+    emit(started)
     Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { _ in
       if self.app.isTerminated || getppid() == 1 { self.stop() }
       self.refresh()

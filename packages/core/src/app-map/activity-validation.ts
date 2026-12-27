@@ -64,22 +64,20 @@ export function assertActivity(
   if (!eventTypes.includes(event.eventType))
     appMapFail("invalid-map", `${label}.eventType is unsupported`);
   objectValue(event.subject, `${label}.subject`);
-  if (
-    !(
-      event.subject.kind === "app-map" ||
-      event.subject.kind === "screen" ||
-      event.subject.kind === "connection" ||
-      event.subject.kind === "group" ||
-      event.subject.kind === "flow" ||
-      event.subject.kind === "routine" ||
-      event.subject.kind === "case-stack" ||
-      event.subject.kind === "variable" ||
-      event.subject.kind === "test" ||
-      event.subject.kind === "combine" ||
-      event.subject.kind === "proposal" ||
-      event.subject.kind === "run"
-    )
-  )
+  if (!(
+    event.subject.kind === "app-map" ||
+    event.subject.kind === "screen" ||
+    event.subject.kind === "connection" ||
+    event.subject.kind === "group" ||
+    event.subject.kind === "flow" ||
+    event.subject.kind === "routine" ||
+    event.subject.kind === "case-stack" ||
+    event.subject.kind === "variable" ||
+    event.subject.kind === "test" ||
+    event.subject.kind === "combine" ||
+    event.subject.kind === "proposal" ||
+    event.subject.kind === "run"
+  ))
     appMapFail("invalid-map", `${label}.subject.kind is unsupported`);
   identifier(event.subject.id, `${label}.subject.id`);
   if (event.touched !== undefined) {

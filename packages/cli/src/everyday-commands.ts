@@ -22,6 +22,7 @@ import {
   type ProjectConfig,
 } from "./everyday-names.js";
 import { renderEverydayHelp } from "./everyday-help.js";
+import { runGaps, formatGaps } from "./gaps-command.js";
 import { runFixCommand } from "./fix-command.js";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -50,6 +51,7 @@ type Verb =
   | "init"
   | "apps"
   | "tests"
+  | "gaps"
   | "runs"
   | "devices"
   | "new"
@@ -64,9 +66,19 @@ function everydayVerb(tokens: ParsedTokens): { verb: Verb; args: string[] } | un
   if (!first) return tokens.switches.has("--version") ? { verb: "version", args: [] } : undefined;
   if (first === "version") return { verb: "version", args: tokens.positionals.slice(1) };
   if (
-    ["init", "apps", "tests", "runs", "devices", "new", "ci", "apply", "show", "fix"].includes(
-      first,
-    )
+    [
+      "init",
+      "apps",
+      "tests",
+      "gaps",
+      "runs",
+      "devices",
+      "new",
+      "ci",
+      "apply",
+      "show",
+      "fix",
+    ].includes(first)
   ) {
     return { verb: first as Verb, args: tokens.positionals.slice(1) };
   }
@@ -86,6 +98,7 @@ const verbFlags: Record<Verb, readonly string[]> = {
   init: ["--url", "--expect", "--agent"],
   apps: [],
   tests: ["--app"],
+  gaps: ["--app", "--base", "--out"],
   runs: ["--app"],
   devices: [],
   new: ["--url", "--app", "--name", "--file"],
@@ -355,6 +368,13 @@ export async function runEverydayCommand(
         updatedAt: map.updatedAt,
       }));
       output.result(operationId, { appMaps: apps }, true, formatListResult({ appMaps: apps }));
+      return ExitCode.success;
+    }
+    if (verb === "gaps") {
+      const wanted = onlyArgument(verb, args, "app") ?? tokens.values.get("--app");
+      const app = await chooseApp(invoke, wanted, project);
+      const plan = await runGaps(app, invoke, callerCwd(deps.env), tokens.values);
+      output.result(operationId, plan, true, formatGaps(plan));
       return ExitCode.success;
     }
     if (verb === "tests") {
