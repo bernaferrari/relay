@@ -37,6 +37,7 @@ export function TestEditorWorkspace({
   draggedStepId,
   addStep,
   addCheckpoint,
+  addVerification,
   onSelectStep,
   onCollapseEditor,
   move,
@@ -69,6 +70,7 @@ export function TestEditorWorkspace({
   draggedStepId: RefObject<string | undefined>;
   addStep: Outline["onAdd"];
   addCheckpoint: Outline["onAddCheckpoint"];
+  addVerification: Outline["onAddVerification"];
   onSelectStep(stepId: string): void;
   onCollapseEditor(): void;
   move: Outline["onMove"];
@@ -164,6 +166,7 @@ export function TestEditorWorkspace({
                 recordSteps={recordSteps}
                 onAdd={addStep}
                 onAddCheckpoint={addCheckpoint}
+                onAddVerification={hasPendingCheckpoint ? undefined : addVerification}
                 onSelect={(id) => {
                   if (id === selected?.step.id && editorExpanded) onCollapseEditor();
                   else onSelectStep(id);

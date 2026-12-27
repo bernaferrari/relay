@@ -1,4 +1,9 @@
 import * as z from "zod/v4";
+import {
+  isVerificationPhoneAlias,
+  validPhoneCheckpoint,
+  phoneCheckpointMessage,
+} from "../recipe/verification-phone.js";
 import { recipeNetworkStubsSchema } from "../recipe/recipe-network-stub.js";
 import { testSurfacePredicate } from "./app-map-test-operation-schemas.js";
 import { validationRecipeStep } from "../test/test-binding-schemas.js";
@@ -293,6 +298,7 @@ export const appMapScenarioTestStepUnion = z.lazy(() =>
                 "other",
               ])
               .optional(),
+            verificationPhone: z.string().refine(isVerificationPhoneAlias).optional(),
             resumeLabel: z.string().optional(),
             timeoutMs: z.number().optional(),
             verifyAfter: z
@@ -303,7 +309,7 @@ export const appMapScenarioTestStepUnion = z.lazy(() =>
               })
               .strict()
               .optional(),
-          }),
+          }).refine(validPhoneCheckpoint, phoneCheckpointMessage),
         ]),
       })
       .strict(),

@@ -7,7 +7,6 @@ import {
   type CampaignCapacityObservedDurationInput,
   type CampaignCapacityTarget,
   type CampaignCapacityWorker,
-  type DeviceLease,
   type LocalCampaignCapacityCriticalPathWorkItem,
   type LocalCampaignCapacityPreflight,
   type LocalCampaignCapacityPreflightInput,
@@ -16,13 +15,18 @@ import {
   type LocalCampaignCapacityTargetInput,
   type TargetWorkerStatus,
 } from "@relay/protocol";
+import {
+  activeCapacityLeases,
+  mobileTargetAvailability,
+  type CapacityLease,
+} from "../device/device-pool.js";
 import { planCampaignCapacity } from "./campaign-capacity-plan.js";
 import { defaultTargetWorkerAssignment } from "../target/target-worker.js";
 import type { ListedDevice } from "../workspace/workspace-devices.js";
 
 type LocalCampaignCapacityPreflightFacts = {
   devices: readonly ListedDevice[];
-  leases: readonly DeviceLease[];
+  leases: readonly CapacityLease[];
   workers: readonly TargetWorkerStatus[];
   at?: number;
 };
@@ -258,46 +262,6 @@ function normalizedCriticalPathEvidence(input: {
   });
 }
 
-function availabilityFor(
-  requested: LocalCampaignCapacityPreflightInput["targets"][number],
-  device: ListedDevice | undefined,
-): TargetAvailability {
-  if (requested.platform === "browser") return { availability: "available" };
-  if (!device) return { availability: "unavailable", reason: "missing" };
-  if (device.platform !== requested.platform) {
-    return { availability: "unavailable", reason: "platform-mismatch" };
-  }
-  if (device.connectionState === "offline" || device.connectionState === "unauthorized") {
-    return { availability: "unavailable", reason: "offline" };
-  }
-  if (device.booted === false) return { availability: "unavailable", reason: "not-booted" };
-  if (device.developerMode === "disabled") {
-    return { availability: "unavailable", reason: "developer-mode-disabled" };
-  }
-  if (device.developerServicesAvailable === false) {
-    return { availability: "unavailable", reason: "developer-services-unavailable" };
-  }
-  if (
-    device.readiness &&
-    [
-      device.readiness.previewPixels,
-      device.readiness.semanticControl,
-      device.readiness.evidenceCapture,
-    ].some((capability) => capability.freshness === "stale")
-  ) {
-    return { availability: "stale", reason: "stale-readiness" };
-  }
-  return { availability: "available" };
-}
-
-function activeLeaseByTarget(leases: readonly DeviceLease[], at: number): Map<string, DeviceLease> {
-  return new Map(
-    leases
-      .filter((lease) => lease.status === "leased" && lease.expiresAt > at)
-      .map((lease) => [lease.deviceSerial, lease]),
-  );
-}
-
 function derivedWorker(
   targetId: string,
   platform: "android" | "ios" | "browser",
@@ -359,14 +323,17 @@ export function preflightLocalCampaignCapacity(
   );
   const workBudgetMs = Math.max(0, input.deadlineMs - reservedHeadroomMs);
   const devicesBySerial = new Map(rawInput.devices.map((device) => [device.serial, device]));
-  const activeLeases = activeLeaseByTarget(rawInput.leases, at);
+  const activeLeases = activeCapacityLeases(rawInput.leases, at);
   const workersById = new Map<string, CampaignCapacityWorker>();
   const targets: CampaignCapacityTarget[] = [];
   const targetFacts: LocalCampaignCapacityTargetFact[] = [];
 
   for (const requested of input.targets) {
     const device = devicesBySerial.get(requested.targetId);
-    const availability = availabilityFor(requested, device);
+    const availability: TargetAvailability =
+      requested.platform === "browser"
+        ? { availability: "available" }
+        : mobileTargetAvailability(requested.platform, device);
     const worker = derivedWorker(requested.targetId, requested.platform, rawInput.workers);
     workersById.set(worker.worker.workerId, worker.worker);
     const lease = activeLeases.has(requested.targetId) ? "leased" : "available";

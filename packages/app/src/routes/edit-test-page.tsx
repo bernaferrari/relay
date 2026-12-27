@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import type { PhonePause } from "../components/test-editor-verification-phone";
 import { TestEditorBrowserPane } from "./test-editor-browser-pane";
 import { TestEditorSelectedStep } from "./test-editor-selected-step";
 import { TestEditorChrome } from "./test-editor-chrome";
@@ -285,6 +286,31 @@ function TestEditorDocument({
 
   function addStep() {
     addStepAt(selected?.placement, selected ? selected.index + 1 : entries.length, "Added a step");
+  }
+
+  function addVerification(binding: PhonePause) {
+    const id = `step-${globalThis.crypto?.randomUUID?.() ?? Date.now()}`;
+    apply(
+      {
+        label: "Added phone verification",
+        forward: [
+          {
+            kind: "step.add",
+            step: {
+              id,
+              kind: "manual",
+              intent: "Verify sign-in by phone",
+              capture: false,
+              binding,
+            },
+            ...(selected?.placement ? { placement: selected.placement } : {}),
+            index: selected ? selected.index + 1 : entries.length,
+          },
+        ],
+        reverse: [{ kind: "step.remove", stepId: id }],
+      },
+      id,
+    );
   }
 
   function addCheckpoint() {
@@ -585,6 +611,7 @@ function TestEditorDocument({
           draggedStepId={draggedStepId}
           addStep={addStep}
           addCheckpoint={addCheckpoint}
+          addVerification={addVerification}
           onSelectStep={selectStep}
           onCollapseEditor={() => setEditorExpanded(false)}
           move={move}

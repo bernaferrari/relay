@@ -705,6 +705,9 @@ export function compileAppMapScenarioTest(
             kind: "pause",
             message: step.binding.message,
             ...(step.binding.reason ? { reason: step.binding.reason } : {}),
+            ...(step.binding.verificationPhone
+              ? { verificationPhone: step.binding.verificationPhone }
+              : {}),
             ...(step.binding.resumeLabel ? { resumeLabel: step.binding.resumeLabel } : {}),
             ...(step.binding.timeoutMs === undefined ? {} : { timeoutMs: step.binding.timeoutMs }),
             ...(step.binding.verifyAfter

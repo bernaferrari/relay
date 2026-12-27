@@ -1,4 +1,9 @@
 import * as z from "zod/v4";
+import {
+  isVerificationPhoneAlias,
+  validPhoneCheckpoint,
+  phoneCheckpointMessage,
+} from "../recipe/verification-phone.js";
 import type { RecipeStep } from "../recipes.js";
 import { savedSignInKeySchema } from "../sign-in/saved-sign-in.js";
 import { createActuationStepSchemas } from "./recipe-step-actuation-schema.js";
@@ -591,6 +596,7 @@ const recipeStepSchemaUnion = z.union([
           "other",
         ])
         .optional(),
+      verificationPhone: z.string().refine(isVerificationPhoneAlias).optional(),
       resumeLabel: z.string().optional(),
       timeoutMs: z.number().optional(),
       verifyAfter: z
@@ -602,7 +608,8 @@ const recipeStepSchemaUnion = z.union([
         .strict()
         .optional(),
     })
-    .strict(),
+    .strict()
+    .refine(validPhoneCheckpoint, phoneCheckpointMessage),
   z
     .object({
       ...recipeStepMetadataShape,

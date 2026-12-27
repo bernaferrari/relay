@@ -624,6 +624,7 @@ export type RecipeStep = RecipeStepMetadata &
         kind: "pause";
         message: string;
         reason?: HumanCheckpointReason;
+        verificationPhone?: string;
         resumeLabel?: string;
         timeoutMs?: number;
         verifyAfter?: {

@@ -149,6 +149,7 @@ export type TestJob = {
     kind: "human";
     message: string;
     reason: HumanCheckpointReason;
+    verificationPhone?: string;
     resumeLabel: string;
     since: number;
     timeoutMs?: number;

@@ -23,6 +23,7 @@ import { createDeviceForTarget } from "../device/device-factory.js";
 import { getBrowserDevice } from "../browser/browser-target.js";
 import { hardStopDeviceSession } from "../execution/control.js";
 import { now } from "../collaboration/events.js";
+import { usesVerificationPhone } from "./session-verification-phones.js";
 import { runVideoAllowed } from "../run/run-video-policy.js";
 import type { TestJob } from "./session-contract.js";
 import { resolveSessionDeviceMeta } from "./session-job-support.js";
@@ -272,7 +273,8 @@ export async function acquirePreparedSessionDevice(
     // path (openBrowserTarget/getBrowserDevice({ mode: "authoring" })).
     return await getBrowserDevice(target.browserTarget.id, {
       mode: "proof",
-      headless: true,
+      // Operators complete the challenge directly in this isolated test browser.
+      headless: !usesVerificationPhone(job),
       profile: job.browserCaseProfile,
       ...(networkStubs.length ? { networkStubs } : {}),
       projectId: job.projectId ?? "default",

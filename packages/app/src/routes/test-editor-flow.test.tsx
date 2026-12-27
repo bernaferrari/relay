@@ -296,6 +296,61 @@ async function chooseCheckpoint(label: string) {
 }
 
 describe("Test editor", () => {
+  it("adds phone verification only after a valid alias and signed-in check, then edits the alias", async () => {
+    const { editor, edits } = service();
+    await render(editor);
+    await click("Add step");
+    await click("Phone verification");
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const alias = dialog.querySelector<HTMLInputElement>('input[placeholder="lab-west"]')!;
+    const label = dialog.querySelector<HTMLInputElement>('input[placeholder="My account"]')!;
+    const submit = dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    expect(dialog.textContent).toContain("two minutes");
+    expect(submit.disabled).toBe(true);
+    await fill(alias, "lab-west");
+    expect(submit.disabled).toBe(true);
+    await fill(label, "My orders");
+    await fill(alias, "lab-123456");
+    expect(submit.disabled).toBe(true);
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toContain("lowercase");
+    expect(edits).toHaveLength(0);
+    await fill(alias, "lab-west");
+    await click("Add verification");
+    expect(edits).toHaveLength(1);
+    expect(edits[0]?.[0]).toMatchObject({
+      kind: "step.add",
+      index: 2,
+      step: {
+        kind: "manual",
+        capture: false,
+        binding: {
+          status: "resolved",
+          kind: "pause",
+          reason: "verification",
+          verificationPhone: "lab-west",
+          timeoutMs: 120_000,
+          verifyAfter: { condition: "visible", target: { label: "My orders" } },
+        },
+      },
+    });
+    await click("Edit verification · lab-west");
+    const edit = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(edit.querySelector<HTMLInputElement>('input[placeholder="My account"]')!.value).toBe(
+      "My orders",
+    );
+    await fill(edit.querySelector<HTMLInputElement>('input[placeholder="lab-west"]')!, "lab-east");
+    await click("Save verification");
+    expect(edits).toHaveLength(2);
+    expect(edits[1]?.[0]).toMatchObject({
+      kind: "step.bind",
+      binding: {
+        verificationPhone: "lab-east",
+        verifyAfter: { condition: "visible", target: { label: "My orders" } },
+      },
+    });
+    expect(JSON.stringify(edits)).not.toContain("123456");
+  });
+
   it("copies portable YAML on request without falling back to a local reference", async () => {
     const harness = service({ ...initialDocument, recordedPlatforms: ["browser"] });
     const getYaml = vi

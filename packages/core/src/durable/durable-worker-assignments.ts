@@ -19,6 +19,7 @@ import {
   isExecutionTargetRef,
   type ExecutionTargetRef,
 } from "@relay/protocol";
+import { workerResources } from "../target/worker-resources.js";
 import { findWorkspaceRoot } from "../workspace/workspace-root.js";
 
 export const DURABLE_WORKER_ASSIGNMENT_SCHEMA_VERSION = 1 as const;
@@ -50,6 +51,7 @@ export type DurableWorkerAssignmentLease = {
 };
 
 export type DurableWorkerAssignmentLane = {
+  exclusiveResources?: readonly string[];
   workerId: string;
   capacity: number;
   host?: {
@@ -124,17 +126,21 @@ export class DurableWorkerAssignmentContentionError extends Error {
   readonly code = "DURABLE_WORKER_ASSIGNMENT_CONTENDED" as const;
 
   constructor(
-    readonly scope: "target" | "host",
+    readonly scope: "target" | "host" | "resource",
     readonly assignmentId: string,
     readonly blockingAssignmentId: string,
     readonly blockingStatus?: DurableWorkerAssignmentStatus,
   ) {
     super(
-      scope === "target"
+      scope === "resource"
         ? blockingStatus === "recovery-required"
-          ? `Durable worker target has a recovery-required fence from assignment ${blockingAssignmentId}. Recover the serial with recoveryFenceAssignmentId before the next job.`
-          : `Durable worker target is already executing assignment ${blockingAssignmentId}`
-        : `Durable worker host capacity is already occupied by assignment ${blockingAssignmentId}`,
+          ? "A shared test resource is waiting for recovery of the interrupted run."
+          : "A shared test resource is already in use by another run."
+        : scope === "target"
+          ? blockingStatus === "recovery-required"
+            ? `Durable worker target has a recovery-required fence from assignment ${blockingAssignmentId}. Recover the serial with recoveryFenceAssignmentId before the next job.`
+            : `Durable worker target is already executing assignment ${blockingAssignmentId}`
+          : `Durable worker host capacity is already occupied by assignment ${blockingAssignmentId}`,
     );
     this.name = "DurableWorkerAssignmentContentionError";
   }
@@ -198,6 +204,7 @@ function normalizeLane(value: DurableWorkerAssignmentLane): DurableWorkerAssignm
       }
     : undefined;
   return {
+    ...workerResources(value.exclusiveResources),
     workerId: nonEmpty(value.workerId, "lane.workerId"),
     capacity: positiveCapacity(value.capacity, "lane.capacity"),
     ...(host ? { host } : {}),
@@ -768,6 +775,19 @@ export class DurableWorkerAssignmentStore {
       );
     }
 
+    const keys = candidate.lane.exclusiveResources;
+    if (keys?.length) {
+      const holder = active.find((owner) =>
+        owner.lane.exclusiveResources?.some((key) => keys.includes(key)),
+      );
+      if (holder)
+        throw new DurableWorkerAssignmentContentionError(
+          "resource",
+          candidate.id,
+          holder.id,
+          holder.status,
+        );
+    }
     const host = candidate.lane.host;
     if (!host) return;
     const hostOwners = active.filter(

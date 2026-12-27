@@ -15,6 +15,7 @@ import {
   createDevice,
   getBrowserDevice,
   listDeviceLeases,
+  readCapacityLeases,
   listDevices,
   listTargets,
   listAndroidAppLocales,
@@ -68,6 +69,7 @@ export type TargetRuntimeRouteRuntime = {
   listDevices: typeof listDevices;
   listTargets: typeof listTargets;
   listDeviceLeases: typeof listDeviceLeases;
+  readCapacityLeases: typeof readCapacityLeases;
   listTargetWorkers: typeof listTargetWorkers;
   assertTargetControl: typeof assertTargetControl;
   launchApp: (input: {
@@ -121,6 +123,7 @@ const defaultRuntime: TargetRuntimeRouteRuntime = {
   listDevices,
   listTargets,
   listDeviceLeases,
+  readCapacityLeases,
   listTargetWorkers,
   assertTargetControl,
   launchApp: async ({ serial, platform, app, relaunch }) => {
@@ -245,14 +248,16 @@ export async function handleTargetRuntimeRoute(context: {
 
   if (method === "POST" && pathname === "/campaign-capacity/preflight") {
     const body = (await parseJsonBody(request)) as OperationInput<"campaign.capacity.preflight">;
+    // Read scoped occupancy against the same inventory as the capacity plan.
+    // A failed inventory or lease read must never imply idle hardware.
+    const devices = await runtime.listDevices();
     const checkedAt = runtime.now();
-    // Do not turn a failed inventory or lease read into optimistic capacity.
-    // The caller needs to retry the read rather than receive a green-looking
-    // plan based on absent facts.
-    const [devices, leases] = await Promise.all([
-      runtime.listDevices(),
-      runtime.listDeviceLeases(scope.projectId),
-    ]);
+    const leases = await runtime.readCapacityLeases({
+      scope,
+      devices,
+      at: checkedAt,
+      targetIds: body.targets.map((target) => target.targetId),
+    });
     const preflight = preflightLocalCampaignCapacity({
       ...body,
       devices,
@@ -641,12 +646,16 @@ export async function handleTargetRuntimeRoute(context: {
   if (method === "POST" && poolPreflight) {
     const pool = await readDevicePool(scope.projectId, poolPreflight.id!);
     if (!pool) throw new HttpError(404, "Device pool not found");
+    const devices = await runtime.listDevices();
+    const at = runtime.now();
+    const leases = await runtime.readCapacityLeases({
+      scope,
+      devices,
+      at,
+      targetIds: pool.deviceSerials,
+    });
     json(response, 200, {
-      preflight: preflightDevicePool({
-        pool,
-        devices: await runtime.listDevices().catch(() => []),
-        leases: await runtime.listDeviceLeases(scope.projectId),
-      }),
+      preflight: preflightDevicePool({ pool, devices, leases, at }),
     });
     return true;
   }

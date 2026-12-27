@@ -9,7 +9,8 @@ import {
   DropdownMenuItem,
 } from "@relay/ui-react/components/dropdown-menu";
 import { ChevronDown, ChevronRight, Circle, CircleAlert, LoaderCircle, Plus } from "lucide-react";
-import type { CSSProperties, ReactNode, RefObject } from "react";
+import { useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { VerificationPhoneDialog, type PhonePause } from "./test-editor-verification-phone";
 import { EmptyState } from "./product-patterns";
 import { TestEditorRoutes } from "./test-editor-routes";
 import { stepReadinessLabel, type StepEntry } from "./test-editor-step";
@@ -43,6 +44,7 @@ export function TestEditorStepOutline({
   draggedStepId,
   onAdd,
   onAddCheckpoint,
+  onAddVerification,
   recordSteps,
   onSelect,
   onMove,
@@ -63,6 +65,7 @@ export function TestEditorStepOutline({
   draggedStepId: RefObject<string | undefined>;
   onAdd(): void;
   onAddCheckpoint(): void;
+  onAddVerification?(binding: PhonePause): void;
   recordSteps?: { onRecord(): void; disabled: boolean; pending: boolean };
   onSelect(stepId: string): void;
   onMove(entry: StepEntry, delta: -1 | 1): void;
@@ -71,6 +74,7 @@ export function TestEditorStepOutline({
   showDetails?: boolean;
   headerAside?: ReactNode;
 }) {
+  const [verificationOpen, setVerificationOpen] = useState(false);
   const compileBlockNotice = uniquePlatformBlockNotice(stepPlatformBlockers);
   const readinessOf = (entry: StepEntry) =>
     stepReadinessLabel(entry.step, {
@@ -216,8 +220,20 @@ export function TestEditorStepOutline({
             ) : null}
             <DropdownMenuItem onClick={onAdd}>Write a step</DropdownMenuItem>
             <DropdownMenuItem onClick={onAddCheckpoint}>Add a check</DropdownMenuItem>
+            {onAddVerification && (
+              <DropdownMenuItem onClick={() => setVerificationOpen(true)}>
+                Phone verification
+              </DropdownMenuItem>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
+        {verificationOpen && onAddVerification && (
+          <VerificationPhoneDialog
+            busy={busy}
+            onClose={() => setVerificationOpen(false)}
+            onSave={onAddVerification}
+          />
+        )}
       </div>
       {showDetails ? (
         <details className="mt-5 text-sm text-muted-foreground">

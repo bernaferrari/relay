@@ -6,8 +6,12 @@ import { RunViewTabs } from "../components/run-view-tabs";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@relay/ui-react/components/button";
-import { Eye, LoaderCircle, PauseCircle, Play, Square } from "lucide-react";
-import type { CaptureReviewAction, CaptureReviewItem } from "@relay/protocol";
+import { Eye, EyeOff, LoaderCircle, PauseCircle, Play, Smartphone, Square } from "lucide-react";
+import {
+  isVerificationPhoneAlias,
+  type CaptureReviewAction,
+  type CaptureReviewItem,
+} from "@relay/protocol";
 import type { ProductRunReportOverview } from "../data/run-report-model";
 import type { RunProductService } from "../data/run-product-service";
 import { runQueryKeys } from "../data/run-queries";
@@ -263,6 +267,10 @@ function pauseDetails(value: unknown) {
   const since = typeof wait.since === "number" ? wait.since : undefined;
   return {
     since,
+    verificationPhone: isVerificationPhoneAlias(wait.verificationPhone)
+      ? wait.verificationPhone
+      : undefined,
+    hidePreview: wait.verificationPhone !== undefined,
     message: typeof wait.message === "string" ? wait.message.trim() : undefined,
     label: typeof wait.resumeLabel === "string" ? wait.resumeLabel.trim() : undefined,
     deadline:
@@ -295,9 +303,23 @@ function PausedRunControls({
           <PauseCircle className="size-4 text-warning-foreground" aria-hidden="true" />
           {wait ? "Waiting for you" : "Run paused"}
         </p>
+        {wait?.verificationPhone ? (
+          <p className="flex min-w-0 items-center gap-1.5 text-sm">
+            <Smartphone aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+            Test phone{" "}
+            <strong className="min-w-0 wrap-anywhere font-semibold">
+              {wait.verificationPhone}
+            </strong>
+          </p>
+        ) : null}
         {wait?.message ? (
           <p className="max-h-28 overflow-auto wrap-anywhere text-muted-foreground">
             {wait.message}
+          </p>
+        ) : null}
+        {wait?.verificationPhone ? (
+          <p className="text-muted-foreground">
+            Use the code directly in the app. Resume only after you’re signed in.
           </p>
         ) : null}
       </div>
@@ -369,6 +391,7 @@ export function LiveRunStory({
   });
   const paused = job.data ? job.data.status === "paused" : snapshotPaused;
   const wait = paused ? pauseDetails(job.data?.waitingFor) : undefined;
+  const statusUnknown = typeof runService.liveJob === "function" && (!job.data || job.isError);
   const jobTitle = typeof job.data?.title === "string" ? job.data.title.trim() : "";
   const activeTitle = jobTitle || title;
   const story = storyFromJob(job.data ?? {});
@@ -385,6 +408,16 @@ export function LiveRunStory({
       steps={story.steps}
       outlineHeader={
         <RunScreenJourney paused={paused} journey={buildRunScreenJourney(job.data ?? {})} />
+      }
+      previewPlaceholder={
+        wait?.hidePreview || statusUnknown ? (
+          <div className="grid h-full min-h-0 content-center justify-items-center gap-2 bg-stage p-5 text-center text-sm text-muted-foreground">
+            <EyeOff className="size-5" aria-hidden="true" />
+            {wait?.hidePreview
+              ? "Preview hidden during phone verification"
+              : "Preview hidden until the run status is available"}
+          </div>
+        ) : undefined
       }
       {...(target && (target.platform === "android" || target.platform === "ios")
         ? {

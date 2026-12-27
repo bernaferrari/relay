@@ -1,4 +1,9 @@
 import * as z from "zod/v4";
+import {
+  isVerificationPhoneAlias,
+  validPhoneCheckpoint,
+  phoneCheckpointMessage,
+} from "../recipe/verification-phone.js";
 import { plainEnglishBindingFields } from "../everyday-operation-output-schemas.js";
 import { identifier, natural, stepTarget, text } from "../operation/operation-schema-primitives.js";
 
@@ -314,6 +319,7 @@ export const manualBinding = z.union([
           "other",
         ])
         .optional(),
+      verificationPhone: z.string().refine(isVerificationPhoneAlias).optional(),
       resumeLabel: z.string().optional(),
       timeoutMs: natural("Optional checkpoint timeout in milliseconds").optional(),
       verifyAfter: z
@@ -325,7 +331,8 @@ export const manualBinding = z.union([
         .strict()
         .optional(),
     })
-    .strict(),
+    .strict()
+    .refine(validPhoneCheckpoint, phoneCheckpointMessage),
 ]);
 export const moduleBinding = z.union([
   unresolvedTestBinding,

@@ -6,11 +6,14 @@ import test from "node:test";
 import {
   currentOperationContext,
   leaseDevice,
+  releaseDeviceLease,
+  resetControlDatabaseCache,
   runWithOperationContext,
   type TestJob,
 } from "@relay/core";
 import {
   assertTargetControl,
+  assertTargetLease,
   humanInterventionControlGrant,
   localControlSessionOwner,
 } from "./access-control.js";
@@ -122,6 +125,65 @@ test("target control failures provide safe, machine-actionable lease recovery", 
     else process.env.RELAY_STATE_DIR = previous;
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("manual control and streaming require one current phone lease across projects", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "relay-phone-control-"));
+  const previous = process.env.RELAY_STATE_DIR;
+  process.env.RELAY_STATE_DIR = root;
+  t.after(async () => {
+    resetControlDatabaseCache();
+    if (previous === undefined) delete process.env.RELAY_STATE_DIR;
+    else process.env.RELAY_STATE_DIR = previous;
+    await rm(root, { recursive: true, force: true });
+  });
+  const start = 1_700_000_000_000;
+  t.mock.timers.enable({ apis: ["Date"], now: start });
+  const phone = "test-phone";
+  const actor = "human:operator";
+  const first = await asActor(actor, () => assertTargetControl(scope, phone));
+  // Reproduce overlapping claims using a clock correction after reassignment.
+  t.mock.timers.setTime(first.expiresAt);
+  const second = await leaseDevice({
+    projectId: "other",
+    poolId: "local",
+    deviceSerial: phone,
+    ownerId: "human:second",
+    expiresAt: Date.now() + 60_000,
+  });
+  const remote = { ...scope, localTrusted: false, tokenKind: "service" as const };
+  await assert.rejects(
+    asActor(actor, () => assertTargetControl(remote, phone)),
+    (error) => {
+      assert.ok(error instanceof HttpError);
+      assert.equal(error.body?.code, "TARGET_CONTROL_LEASE_REQUIRED");
+      assert.equal(error.body?.activeLease, undefined);
+      return true;
+    },
+  );
+  const assertDenied = async () => {
+    await asActor(actor, async () => {
+      await assert.rejects(assertTargetControl(scope, phone), (error) => {
+        assert.ok(error instanceof HttpError);
+        assert.equal(error.body?.code, "TARGET_CONTROL_LEASE_CONFLICT");
+        assert.equal(error.body?.activeLease, undefined);
+        assert.equal(error.body?.recoveryAction, undefined);
+        return true;
+      });
+      await assert.rejects(assertTargetLease(scope, phone, first.id), /unavailable/);
+      assert.equal(currentOperationContext()?.leaseId, undefined);
+    });
+  };
+  await assertDenied();
+  t.mock.timers.setTime(start + 100);
+  await assertDenied();
+  t.mock.timers.setTime(first.expiresAt - 100);
+  await assertDenied();
+  await releaseDeviceLease(second.id);
+  const renewed = await asActor(actor, () => assertTargetControl(scope, phone));
+  assert.equal(renewed.id, first.id);
+  assert.ok(renewed.expiresAt > first.expiresAt);
+  await asActor(actor, () => assertTargetLease(scope, phone, first.id));
 });
 
 test("server grants only repair commands from the paused run's exact actor", () => {

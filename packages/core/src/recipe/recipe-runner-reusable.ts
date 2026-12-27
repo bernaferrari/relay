@@ -1,4 +1,5 @@
 /** Resolve a reusable flow and scope its input overlay to that nested run. */
+import { requireVerificationPhones } from "../session/session-verification-phones.js";
 import type { Device } from "../device/device.js";
 import { now } from "../collaboration/events.js";
 import type { RecipeStepContext } from "./recipe-runner-context.js";
@@ -24,6 +25,7 @@ export async function runReusableRecipe(
   if (stack.length >= 12) throw new Error("reusable test nesting is limited to 12 levels");
   const recipe = ctx.recipeGraph?.[recipeId] ?? (await readRecipe(recipeId));
   if (!recipe) throw new Error(`reusable test not found: ${recipeId}`);
+  requireVerificationPhones(ctx.job, recipe.steps);
   if (recipe.stubs?.length) {
     throw new Error("network stubs must be declared on the root test, not inside a reusable flow");
   }

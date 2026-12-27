@@ -174,6 +174,7 @@ export type AppMapManualTestStep = TestStepBase & {
         kind: "pause";
         message: string;
         reason?: HumanCheckpointReason;
+        verificationPhone?: string;
         resumeLabel?: string;
         timeoutMs?: number;
         verifyAfter?: {

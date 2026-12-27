@@ -2,6 +2,7 @@
  * Campaign evidence and the navigation-proof firewall. These helpers only
  * observe or pause; the campaign executor owns every mutation and outcome.
  */
+import { setDurableSessionPaused } from "../session/session-durable-worker.js";
 import { describeSnapshotChrome, plainRunReason } from "@relay/protocol";
 import type { Device } from "../device/device.js";
 import { snapshot } from "../device/device.js";
@@ -192,6 +193,7 @@ export async function captureCampaignRecoveryIntervention(
   const jobId = getExecutingJobId();
   if (jobId === job.id) {
     const started = now();
+    if (job.workerId) setDurableSessionPaused(job.id, true);
     job.status = "paused";
     job.waitingFor = {
       kind: "human",

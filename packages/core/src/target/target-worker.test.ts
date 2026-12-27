@@ -70,6 +70,97 @@ test("runs independent targets up to worker capacity while serializing one targe
   duplicate.resolve();
 });
 
+const east = "verification-phone:lab-east";
+const west = "verification-phone:lab-west";
+
+function work(id: string, exclusiveResources: string[], run: () => Promise<void>) {
+  return {
+    id,
+    workerId: "worker-" + id,
+    targetId: "target-" + id,
+    capacity: 1,
+    exclusiveResources,
+    run,
+  };
+}
+
+test("a staged verification phone stays reserved through a pause and releases on failure", async () => {
+  const scheduler = new TargetWorkerScheduler();
+  const resume = deferred();
+  const started: string[] = [];
+  const ownerResources = [east];
+  const waitingResources = [west, east];
+  const freeResources: string[] = [];
+  const staged = scheduler.stageBatch([
+    work("owner", ownerResources, async () => {
+      started.push("owner");
+      await resume.promise;
+      throw new Error("verification cancelled");
+    }),
+    work("waiting", waitingResources, async () => {
+      started.push("waiting");
+    }),
+    work("independent", [west], async () => {
+      started.push("independent");
+    }),
+    work("no-phone", freeResources, async () => {
+      started.push("no-phone");
+    }),
+  ]);
+  // Neither a changed request nor a caller adding to an initially empty list
+  // should alter the resources the scheduler validated at staging time.
+  ownerResources[0] = west;
+  waitingResources.length = 0;
+  freeResources.push(east);
+  assert.deepEqual(started, []);
+  staged.dispatch();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(started, ["owner", "independent", "no-phone"]);
+  const waiting = scheduler.statuses().find((s) => s.workerId === "worker-waiting");
+  assert.equal(waiting?.active, 0);
+  assert.equal(waiting?.queued, 1);
+  resume.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(started, ["owner", "independent", "no-phone", "waiting"]);
+  assert.ok(scheduler.statuses().every((s) => s.active === 0 && s.queued === 0));
+});
+
+test("a synchronous launch exception cannot strand the verification phone or the rest of a batch", async () => {
+  const scheduler = new TargetWorkerScheduler();
+  const started: string[] = [];
+  scheduler.enqueueBatch([
+    work("launch", [east], () => {
+      started.push("launch");
+      throw new Error("launch failed before the first await");
+    }),
+    work("next", [east], async () => {
+      started.push("next");
+    }),
+  ]);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(started, ["launch", "next"]);
+  assert.ok(scheduler.statuses().every((s) => s.active === 0 && s.queued === 0));
+});
+
+test("an invalid resource rejects the entire batch before the first dispatch", async () => {
+  const scheduler = new TargetWorkerScheduler();
+  const started: string[] = [];
+  const run = async () => {
+    started.push("started");
+  };
+  assert.throws(
+    () =>
+      scheduler.enqueueBatch([
+        work("valid", [east], run),
+        work("invalid", ["verification-phone:"], run),
+      ]),
+    /resource/,
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(started, []);
+  assert.deepEqual(scheduler.statuses(), []);
+});
+
 test("rejects an invalid batch before any earlier target starts", async () => {
   const scheduler = new TargetWorkerScheduler();
   const started: string[] = [];

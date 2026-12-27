@@ -10,7 +10,7 @@ import { base, recordDeviceVideo, type Device } from "../device/device.js";
 import { now } from "../collaboration/events.js";
 import { getRedactionPolicy, redactValue, visualEvidenceAllowed } from "../evidence/redaction.js";
 import { hasSensitiveEvidenceConsent } from "../evidence/evidence-policy.js";
-import { runVideoAllowed } from "./run-video-policy.js";
+import { runVideoAllowed, protectVerificationSession } from "./run-video-policy.js";
 import { ensureRunDir, type RunArtifact } from "./run-store.js";
 import type { TestJob } from "../session/session.js";
 import { stopBrowserProofEvidence } from "./run-evidence-browser.js";
@@ -335,6 +335,7 @@ export async function startRunEvidence(
   options: RunEvidenceOptions = {},
 ): Promise<RunEvidenceHandle> {
   const handle = existing ?? initializeRunEvidence(job);
+  if (protectVerificationSession(job, handle)) return handle;
   const startedAt = handle.startedAt;
 
   const avdName = job.targetProfile?.androidAvdName ?? job.targetProfile?.observedAndroidAvdName;

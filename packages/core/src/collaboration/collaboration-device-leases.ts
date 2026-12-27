@@ -7,9 +7,12 @@ export const DEVICE_LEASE_TTL_MS = 2 * 60 * 60 * 1000;
 /** Touching the device with <30 minutes left extends the same lease. */
 export const DEVICE_LEASE_RENEW_UNDER_MS = 30 * 60 * 1000;
 
+export class DeviceLeaseConflictError extends Error {}
+
 export async function listDeviceLeases(projectId: string): Promise<DeviceLease[]> {
+  const leases = await readControlStore((store) => store.leases(projectId));
   const at = now();
-  return (await readControlStore((store) => store.leases(projectId))).map((item) =>
+  return leases.map((item) =>
     item.status === "leased" && item.expiresAt <= at
       ? { ...item, status: "expired" as const }
       : item,
@@ -25,9 +28,9 @@ export async function isDeviceLeaseClaimActive(
     ownerId: string;
     leaseId: string;
   },
-  at = now(),
+  at?: number,
 ): Promise<boolean> {
-  const lease = await readControlStore((store) => store.lease(input.leaseId));
+  const lease = await readControlStore((store) => store.exclusiveLease(input.leaseId, at ?? now()));
   return Boolean(
     lease &&
     (!input.organizationId ||
@@ -37,7 +40,7 @@ export async function isDeviceLeaseClaimActive(
     lease.deviceSerial === input.deviceSerial &&
     lease.ownerId === input.ownerId &&
     lease.status === "leased" &&
-    lease.expiresAt > at,
+    lease.expiresAt > (at ?? now()),
   );
 }
 
@@ -52,7 +55,7 @@ export async function isDeviceLeaseSessionActive(
     leaseId: string;
     leaseOwnerId: string;
   },
-  at = now(),
+  at?: number,
 ): Promise<boolean> {
   return isDeviceLeaseClaimActive(
     {
@@ -71,8 +74,10 @@ export async function leaseDevice(
 ): Promise<DeviceLease> {
   return withControlStore((store) => {
     const at = now();
+    if (!Number.isSafeInteger(input.expiresAt)) throw new Error("Invalid lease expiry");
     const occupied = store.activeLeaseOnDevice(input.deviceSerial, at);
-    if (occupied) throw new Error(`Device ${input.deviceSerial} is already leased`);
+    if (occupied)
+      throw new DeviceLeaseConflictError(`Device ${input.deviceSerial} is already leased`);
     const lease: DeviceLease = {
       ...input,
       id: crypto.randomUUID(),
@@ -94,9 +99,11 @@ export async function leaseDevice(
 export async function renewDeviceLease(id: string, expiresAt: number): Promise<DeviceLease> {
   return withControlStore((store) => {
     const at = now();
-    const lease = store.lease(id);
-    if (!lease || lease.status !== "leased") throw new Error("Device lease not found");
-    if (expiresAt <= at) throw new Error("Renewal expiry must be in the future");
+    const lease = store.exclusiveLease(id, at);
+    if (!lease) throw new DeviceLeaseConflictError("Active device lease not found");
+    if (!Number.isSafeInteger(expiresAt) || expiresAt <= at)
+      throw new Error("Renewal expiry must be in the future");
+    if (expiresAt <= lease.expiresAt) return lease;
     const next = { ...lease, expiresAt };
     store.upsertLease(next);
     publish({
@@ -122,11 +129,15 @@ export async function releaseDeviceLease(
       (scope?.ownerId && lease.ownerId !== scope.ownerId)
     )
       throw new Error("Device lease not found");
-    const next: DeviceLease = { ...lease, status: "released", releasedAt: now() };
+    // A retry after handoff must preserve the original release timestamp.
+    if (lease.status !== "leased") return lease;
+    const at = now();
+    if (lease.expiresAt <= at) return { ...lease, status: "expired" as const };
+    const next: DeviceLease = { ...lease, status: "released", releasedAt: at };
     store.upsertLease(next);
     publish({
       type: "lease.changed",
-      at: next.releasedAt!,
+      at,
       projectId: lease.projectId,
       resource: "lease",
       resourceId: lease.id,
@@ -153,17 +164,16 @@ export async function takeOverDeviceLease(
 ): Promise<DeviceLease> {
   return withControlStore((store) => {
     const at = now();
-    const current = store.lease(id);
+    const current = store.exclusiveLease(id, at);
     if (
       !current ||
       current.projectId !== input.projectId ||
-      (input.organizationId && current.organizationId !== input.organizationId) ||
-      current.status !== "leased" ||
-      current.expiresAt <= at
+      (input.organizationId && current.organizationId !== input.organizationId)
     ) {
       throw new Error("Active device lease not found");
     }
-    if (input.expiresAt <= at) throw new Error("Takeover expiry must be in the future");
+    if (!Number.isSafeInteger(input.expiresAt) || input.expiresAt <= at)
+      throw new Error("Takeover expiry must be in the future");
     const reason = input.reason.trim();
     if (!reason) throw new Error("Takeover reason is required");
 

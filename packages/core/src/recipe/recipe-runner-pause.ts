@@ -1,3 +1,6 @@
+import { RecipeAssertionError } from "./recipe-wait-policy.js";
+import { setDurableSessionPaused } from "../session/session-durable-worker.js";
+import { requireVerificationPhones } from "../session/session-verification-phones.js";
 import type { Device } from "../device/device.js";
 import { boundedHumanCheckpointTimeoutMs } from "./recipe-runner-readiness.js";
 import {
@@ -19,6 +22,8 @@ export async function runPauseStep(
 ): Promise<void> {
   const { log, job } = ctx;
   if (!job) throw new Error("pause: no job to pause (standalone step execution)");
+  if (step.verificationPhone !== undefined) requireVerificationPhones(job, [step]);
+  if (step.verificationPhone && ctx.runtime) ctx.runtime.verifyingPhone = true;
   const checkpointStartedAt = now();
   const checkpointTimeoutMs = boundedHumanCheckpointTimeoutMs(
     step.timeoutMs ?? ctx.defaultHumanCheckpointTimeoutMs,
@@ -26,12 +31,14 @@ export async function runPauseStep(
   const reason = step.reason ?? "other";
   const resumeLabel = step.resumeLabel ?? "Continue test";
   log(`⏸ ${step.message}`);
+  if (job.workerId) setDurableSessionPaused(job.id, true);
   job.status = "paused";
   job.waitingFor = {
     kind: "human",
     message: step.message,
     reason,
     resumeLabel,
+    ...(step.verificationPhone ? { verificationPhone: step.verificationPhone } : {}),
     since: checkpointStartedAt,
     timeoutMs: checkpointTimeoutMs,
     ...(step.verifyAfter
@@ -98,8 +105,9 @@ export async function runPauseStep(
           ? { timeoutMs: step.verifyAfter.timeoutMs }
           : {}),
       },
-      ctx,
+      step.verificationPhone ? { ...ctx, log: () => {} } : ctx,
     );
+    if (step.verificationPhone && ctx.runtime) ctx.runtime.verifyingPhone = false;
     job.artifacts.push({
       kind: "human-intervention-verified",
       capturedAt: now(),
@@ -112,6 +120,18 @@ export async function runPauseStep(
     });
     log(`human checkpoint: verified ${describeTarget(step.verifyAfter.target)} ${condition}`);
   } catch (error) {
+    // Driver errors may contain the current screen. Preserve cancellation
+    // and ownership semantics without persisting raw challenge diagnostics.
+    const failure =
+      !step.verificationPhone ||
+      (error instanceof Error &&
+        ["JobCancelledError", "JobControlOwnershipError"].includes(error.name))
+        ? error
+        : error instanceof RecipeAssertionError
+          ? new RecipeAssertionError(
+              "The signed-in control did not appear after phone verification.",
+            )
+          : new Error("Could not verify the signed-in screen after phone verification.");
     job.artifacts.push({
       kind: "human-intervention-verified",
       capturedAt: now(),
@@ -120,9 +140,9 @@ export async function runPauseStep(
         target: step.verifyAfter.target,
         condition,
         durationMs: now() - verificationStartedAt,
-        error: error instanceof Error ? error.message : String(error),
+        error: failure instanceof Error ? failure.message : String(failure),
       },
     });
-    throw error;
+    throw failure;
   }
 }

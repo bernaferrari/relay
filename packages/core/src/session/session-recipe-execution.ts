@@ -1,3 +1,4 @@
+import { requireVerificationPhones } from "../session/session-verification-phones.js";
 import { now } from "../collaboration/events.js";
 import type { Device } from "../device/device.js";
 import { cooperativeCheckpoint, JobCancelledError } from "../execution/control.js";
@@ -42,6 +43,7 @@ export async function runRecipeSteps(
   if (!recipeId) throw new Error("recipe job has no recipeId");
   const recipe = job.recipeSnapshot ?? (await readRecipe(recipeId));
   if (!recipe) throw new Error(`recipe not found: ${recipeId}`);
+  requireVerificationPhones(job, recipe.steps);
   if (!job.recipeSnapshot) job.recipeSnapshot = structuredClone(recipe);
   job.resolvedInputs = { ...recipe.variables, ...job.resolvedInputs };
   const executionIntent = parseAppMapTestExecutionIntentArtifact(
@@ -124,11 +126,13 @@ export async function runRecipeSteps(
       if (
         !isJobCancellation(err) &&
         !isTargetUnavailableError(err) &&
+        !runtime.verifyingPhone &&
         automaticFailureEvidenceAllowed(step)
       ) {
         await captureAutomaticState(job, device, ts, "after", pushLog, runtime);
       }
-      await attachDestinationRepairProposals(job, err, runtime).catch(() => undefined);
+      if (!runtime.verifyingPhone)
+        await attachDestinationRepairProposals(job, err, runtime).catch(() => undefined);
       finishStep(ts, "error");
       throw err;
     }

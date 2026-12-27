@@ -1,3 +1,4 @@
+import { workerResources } from "./worker-resources.js";
 import type { ExecutionTargetProvider } from "@relay/protocol";
 import { DEFAULT_BROWSER_HOST_CAPACITY } from "../browser/browser-account-lane.js";
 
@@ -31,6 +32,7 @@ export type TargetWorkerStatus = {
 
 export type TargetWorkerScheduledWork = TargetWorkerAssignment & {
   id: string;
+  exclusiveResources?: readonly string[];
   run: () => Promise<void>;
 };
 
@@ -62,6 +64,7 @@ export class TargetWorkerScheduler {
    * start until their campaign/job records are durable. */
   readonly #staged = new Map<string, readonly ScheduledWork[]>();
   #nextStagedBatchId = 0;
+  readonly #activeResources = new Set<string>();
   readonly #activeTargets = new Set<string>();
   readonly #activeByWorker = new Map<string, Set<string>>();
   readonly #capacityByWorker = new Map<string, number>();
@@ -173,8 +176,10 @@ export class TargetWorkerScheduler {
   }
 
   #normalize(work: ScheduledWork): ScheduledWork {
+    const { exclusiveResources, ...rest } = work;
     const normalized = {
-      ...work,
+      ...rest,
+      ...workerResources(exclusiveResources),
       workerId: work.workerId.trim() || "local",
       targetId: work.targetId.trim(),
       capacity: positiveCapacity(work.capacity),
@@ -269,6 +274,7 @@ export class TargetWorkerScheduler {
         : undefined;
       if (
         this.#activeTargets.has(work.targetId) ||
+        work.exclusiveResources?.some((key) => this.#activeResources.has(key)) ||
         activeForWorker.size >= capacity ||
         (activeForHost !== undefined &&
           hostCapacity !== undefined &&
@@ -280,17 +286,19 @@ export class TargetWorkerScheduler {
 
       this.#queued.splice(index, 1);
       this.#activeTargets.add(work.targetId);
+      for (const key of work.exclusiveResources ?? []) this.#activeResources.add(key);
       activeForWorker.add(work.targetId);
       this.#activeByWorker.set(work.workerId, activeForWorker);
       if (work.host && activeForHost) {
         activeForHost.add(work.targetId);
         this.#activeByHost.set(work.host.workerId, activeForHost);
       }
-      void work
-        .run()
+      // Start immediately but route synchronous throws through the same cleanup.
+      void (async () => work.run())()
         .catch(() => undefined)
         .finally(() => {
           this.#activeTargets.delete(work.targetId);
+          for (const key of work.exclusiveResources ?? []) this.#activeResources.delete(key);
           const active = this.#activeByWorker.get(work.workerId);
           active?.delete(work.targetId);
           if (active?.size === 0) this.#activeByWorker.delete(work.workerId);

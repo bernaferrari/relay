@@ -60,9 +60,10 @@ export function automaticEvidencePhases(
     case "evaluate-semantic":
     case "evaluate-visual":
     case "wait-response":
-    case "pause":
     case "review":
       return ["after"];
+    case "pause":
+      return step.verificationPhone ? [] : ["after"];
     case "identity-ignore":
       return [];
     case "inbox":
@@ -84,5 +85,9 @@ export function automaticEvidencePhases(
  * success phases are elided. Sign-in is the conservative exception: a failure
  * can occur with credentials present in fields, so no extra capture is taken. */
 export function automaticFailureEvidenceAllowed(step: RecipeStep): boolean {
-  return !(step.kind === "inbox" || (step.kind === "act" && step.auth?.type === "sign-in"));
+  return !(
+    (step.kind === "pause" && step.verificationPhone) ||
+    step.kind === "inbox" ||
+    (step.kind === "act" && step.auth?.type === "sign-in")
+  );
 }

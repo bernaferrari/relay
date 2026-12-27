@@ -303,6 +303,110 @@ test("a phone serial stays exclusive even when worker ids diverge", async () => 
   });
 });
 
+const east = "verification-phone:lab-east";
+const west = "verification-phone:lab-west";
+
+function phoneJob(id: string, exclusiveResources: string[]) {
+  return {
+    ...input(id),
+    executionTarget: localAndroidTarget(id),
+    lane: { workerId: "device-" + id, capacity: 1, exclusiveResources },
+  };
+}
+
+test("malformed resource lists cannot leave an unreadable durable assignment", async () => {
+  await withStore((store) => {
+    // Sparse values become null in storage, even though Array.some skips them.
+    for (const resources of [new Array<string>(1), ["verification-phone:"]]) {
+      assert.throws(() => store.queue(phoneJob("invalid", resources)), /resource/);
+      assert.equal(store.get("invalid"), undefined);
+    }
+    assert.equal(store.queue(phoneJob("valid", [east])).status, "queued");
+  });
+});
+
+test("a verification phone stays exclusive across worker instances and projects during a pause", async () => {
+  await withStore((first, path) => {
+    const second = new DurableWorkerAssignmentStore(path);
+    try {
+      const requested = [east, east];
+      first.queue(phoneJob("android", requested));
+      requested[0] = west;
+      assert.deepEqual(second.get("android")?.lane.exclusiveResources, [east]);
+      assert.throws(() => first.queue(phoneJob("android", [west])), /already exists/);
+      second.queue({
+        ...input("browser"),
+        projectId: "other-project",
+        executionTarget: localBrowserTarget(),
+        lane: { ...browserLane("other"), exclusiveResources: [west, east] },
+      });
+      second.queue(phoneJob("unrelated", [west]));
+      first.claimRunning("android", "worker-a", 2_000);
+      const contend = (status: "running" | "paused", at: number) => {
+        assert.throws(
+          () => second.claimRunning("browser", "worker-b", at),
+          (error) => {
+            assert.ok(error instanceof DurableWorkerAssignmentContentionError);
+            assert.equal(error.scope, "resource");
+            assert.equal(error.blockingAssignmentId, "android");
+            assert.equal(error.blockingStatus, status);
+            assert.doesNotMatch(error.message, /lab-east|lab-west/);
+            return true;
+          },
+        );
+        assert.equal(second.get("browser")?.status, "queued");
+      };
+      contend("running", 2_050);
+      first.setPaused("android", "worker-a", true, 2_100);
+      contend("paused", 2_200);
+      // The blocked request for both phones never acquired the free one.
+      assert.equal(second.claimRunning("unrelated", "worker-b", 2_300).status, "running");
+      second.finish({ id: "unrelated", workerInstanceId: "worker-b", status: "ok", at: 2_400 });
+      first.finish({ id: "android", workerInstanceId: "worker-a", status: "error", at: 2_500 });
+      assert.equal(second.claimRunning("browser", "worker-b", 2_600).status, "running");
+    } finally {
+      second.close();
+    }
+  });
+});
+
+test("an interrupted device keeps its verification phone fenced across restart until reproof", async () => {
+  await withStore((store, path) => {
+    store.queue(phoneJob("interrupted", [east]));
+    store.claimRunning("interrupted", "old-server", 2_000);
+    store.setPaused("interrupted", "old-server", true, 2_100);
+    store.queue(phoneJob("never-dispatched", [west]));
+    store.close();
+
+    const next = new DurableWorkerAssignmentStore(path);
+    try {
+      next.reconcileAfterRestart({ workerInstanceId: "new-server", at: 3_000 });
+      next.queue(phoneJob("replacement", [east]));
+      next.queue(phoneJob("independent", [west]));
+      assert.equal(next.claimRunning("independent", "new-server", 3_100).status, "running");
+      assert.throws(
+        () => next.claimRunning("replacement", "new-server", 3_200),
+        (error: unknown) =>
+          error instanceof DurableWorkerAssignmentContentionError &&
+          error.scope === "resource" &&
+          error.blockingStatus === "recovery-required" &&
+          error.blockingAssignmentId === "interrupted",
+      );
+      assert.equal(next.get("replacement")?.status, "queued");
+      next.releaseRecoveryFence({
+        id: "interrupted",
+        releasedBy: "human:operator",
+        reproofId: "screen-observation:after-recovery",
+        at: 3_300,
+      });
+      assert.equal(next.claimRunning("replacement", "new-server", 3_400).status, "running");
+      assert.equal(next.get("interrupted")?.status, "recovery-required");
+    } finally {
+      next.close();
+    }
+  });
+});
+
 test("an interrupted browser job keeps its recovery verdict but does not block the next run", async () => {
   await withStore((store) => {
     const browserLane = { workerId: "local:browser:target:grok-com", capacity: 1 };

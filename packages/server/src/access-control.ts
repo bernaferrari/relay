@@ -4,10 +4,11 @@ import {
   DEVICE_LEASE_TTL_MS,
   getActiveJob,
   getExecutingJobId,
+  DeviceLeaseConflictError,
   operationOwnsHumanIntervention,
   recordHumanInterventionAuthorization,
   leaseDevice,
-  listDeviceLeases,
+  readActiveDeviceLease,
   now,
   renewDeviceLease,
   setOperationLease,
@@ -90,7 +91,6 @@ async function admitTargetControlUnlocked(
   if (!targetId) throw new HttpError(400, "Explicit target identity is required");
   const operation = currentOperationContext();
   if (!operation) throw new HttpError(400, "Actor-aware operation context is required");
-  const at = now();
   const activeJob = getActiveJob(targetId);
   if (
     activeJob &&
@@ -124,44 +124,38 @@ async function admitTargetControlUnlocked(
       result: "allow",
     });
   }
-  const leases = await listDeviceLeases(scope.projectId);
+  const claim = await readActiveDeviceLease(scope, targetId);
+  // Keep foreign lease history private, including whether a guessed serial
+  // exists. Only a trusted local session may auto-claim a free device.
+  if (claim && "occupied" in claim && scope.localTrusted) throw new DeviceLeaseConflictError();
+  let active = claim && !("occupied" in claim) ? claim : undefined;
+  const at = now();
+  if (active && !targetLeaseBelongsToCaller(scope, active, operation.actorId)) {
+    recordAudit(scope, {
+      action: "target.control",
+      resource: "lease",
+      target: targetId,
+      result: "deny",
+    });
+    throw new HttpError(403, "This target is currently controlled by another actor", {
+      code: "TARGET_CONTROL_LEASE_CONFLICT",
+      targetId,
+      actorId: operation.actorId,
+      activeLease: {
+        id: active.id,
+        ownerId: active.ownerId,
+        expiresAt: active.expiresAt,
+      },
+      recovery:
+        "Observation remains available. Wait for the lease to expire or request an explicit, audited takeover before sending input.",
+      recoveryAction: {
+        operationId: "lease.takeover",
+        input: { leaseId: active.id },
+      },
+    });
+  }
   let createdByThisCall = false;
-  let active = leases.find(
-    (lease) =>
-      lease.deviceSerial === targetId &&
-      targetLeaseBelongsToCaller(scope, lease, operation.actorId) &&
-      lease.status === "leased" &&
-      lease.expiresAt > at,
-  );
   if (!active) {
-    const conflicting = leases.find(
-      (lease) =>
-        lease.deviceSerial === targetId && lease.status === "leased" && lease.expiresAt > at,
-    );
-    if (conflicting) {
-      recordAudit(scope, {
-        action: "target.control",
-        resource: "lease",
-        target: targetId,
-        result: "deny",
-      });
-      throw new HttpError(403, "This target is currently controlled by another actor", {
-        code: "TARGET_CONTROL_LEASE_CONFLICT",
-        targetId,
-        actorId: operation.actorId,
-        activeLease: {
-          id: conflicting.id,
-          ownerId: conflicting.ownerId,
-          expiresAt: conflicting.expiresAt,
-        },
-        recovery:
-          "Observation remains available. Wait for the lease to expire or request an explicit, audited takeover before sending input.",
-        recoveryAction: {
-          operationId: "lease.takeover",
-          input: { leaseId: conflicting.id },
-        },
-      });
-    }
     if (scope.localTrusted) {
       active = await leaseDevice({
         organizationId: scope.organizationId,
@@ -217,9 +211,25 @@ export function admitTargetControl(
   scope: RequestContext,
   targetId?: string,
 ): Promise<TargetControlAdmission> {
-  return runWithTargetControlAdmissionLock(scope, () =>
-    admitTargetControlUnlocked(scope, targetId),
-  );
+  return runWithTargetControlAdmissionLock(scope, async () => {
+    try {
+      return await admitTargetControlUnlocked(scope, targetId);
+    } catch (error) {
+      // Another project can claim the phone between lookup and create or renew.
+      if (!(error instanceof DeviceLeaseConflictError)) throw error;
+      recordAudit(scope, {
+        action: "target.control",
+        resource: "lease",
+        target: targetId,
+        result: "deny",
+      });
+      throw new HttpError(403, "Relay could not verify exclusive control of this target", {
+        code: "TARGET_CONTROL_LEASE_CONFLICT",
+        targetId,
+        recovery: "Refresh the target and resolve any overlapping leases before sending input.",
+      });
+    }
+  });
 }
 
 export async function assertTargetControl(
@@ -256,16 +266,14 @@ export async function assertTargetLease(
   if (!leaseId) throw new HttpError(403, "A target lease is required for live streaming");
   const operation = currentOperationContext();
   if (!operation) throw new HttpError(400, "Actor-aware operation context is required");
-  const at = now();
-  const active = (await listDeviceLeases(scope.projectId)).find(
-    (lease) =>
-      lease.id === leaseId &&
-      lease.deviceSerial === targetId &&
-      targetLeaseBelongsToCaller(scope, lease, operation.actorId) &&
-      lease.status === "leased" &&
-      lease.expiresAt > at,
-  );
-  if (!active) throw new HttpError(403, "The live-stream target lease is unavailable");
+  const active = await readActiveDeviceLease(scope, targetId);
+  if (
+    !active ||
+    "occupied" in active ||
+    active.id !== leaseId ||
+    !targetLeaseBelongsToCaller(scope, active, operation.actorId)
+  )
+    throw new HttpError(403, "The live-stream target lease is unavailable");
   setOperationLease(active.id, active.ownerId);
 }
 

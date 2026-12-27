@@ -122,6 +122,7 @@ export function RunStoryView({
   header,
   embedded = false,
   livePreview,
+  previewPlaceholder,
   outlineHeader,
   status,
   title,
@@ -146,6 +147,8 @@ export function RunStoryView({
   embedded?: boolean;
   /** Passive live pixels, with the current captured frame as an honest fallback. */
   livePreview?(fallback?: ReactNode): ReactNode;
+  /** Sensitive handoffs replace both live video and previously selected frames. */
+  previewPlaceholder?: ReactNode;
   outlineHeader?: ReactNode;
   status: RunStoryStatus;
   title: string;
@@ -200,8 +203,9 @@ export function RunStoryView({
           .reverse()
           .find((item) => item.framePath)
       : undefined;
-  const framePath =
-    pinned && selected?.framePath
+  const framePath = previewPlaceholder
+    ? undefined
+    : pinned && selected?.framePath
       ? selected.framePath
       : (latestFrame ?? selected?.framePath ?? prior?.framePath);
   const direct = framePath ? frameSource?.(framePath) : undefined;
@@ -407,7 +411,10 @@ export function RunStoryView({
                               ? playhead === action.id
                               : selected?.id === action.id && Boolean(pinned)
                           }
-                          disabled={videoMode ? !videoCues.has(action.id) : !action.framePath}
+                          disabled={
+                            Boolean(previewPlaceholder) ||
+                            (videoMode ? !videoCues.has(action.id) : !action.framePath)
+                          }
                           shown={
                             !videoMode &&
                             selected?.id === action.id &&
@@ -449,69 +456,71 @@ export function RunStoryView({
           </>
         }
         preview={
-          <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col items-center gap-4 overflow-hidden bg-stage p-4">
-            {video && !livePreview ? (
-              <div
-                role="group"
-                aria-label="Stage view"
-                className="flex shrink-0 items-center gap-0.5 self-center rounded-lg border border-border bg-muted/30 p-0.5"
-              >
-                {(
-                  [
-                    ["screenshot", "Screenshot"],
-                    ["video", "Video"],
-                  ] as const
-                ).map(([id, label]) => (
-                  <Button
-                    key={id}
-                    size="sm"
-                    variant={stage === id ? "secondary" : "ghost"}
-                    aria-pressed={stage === id}
-                    onClick={() => {
-                      if (id === stage) return;
-                      if (id === "video")
-                        setSeekRequest(pinned ? videoCues.get(pinned) : undefined);
-                      else setPinned(playhead);
-                      setStage(id);
-                    }}
-                  >
-                    {label}
+          previewPlaceholder ?? (
+            <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col items-center gap-4 overflow-hidden bg-stage p-4">
+              {video && !livePreview ? (
+                <div
+                  role="group"
+                  aria-label="Stage view"
+                  className="flex shrink-0 items-center gap-0.5 self-center rounded-lg border border-border bg-muted/30 p-0.5"
+                >
+                  {(
+                    [
+                      ["screenshot", "Screenshot"],
+                      ["video", "Video"],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <Button
+                      key={id}
+                      size="sm"
+                      variant={stage === id ? "secondary" : "ghost"}
+                      aria-pressed={stage === id}
+                      onClick={() => {
+                        if (id === stage) return;
+                        if (id === "video")
+                          setSeekRequest(pinned ? videoCues.get(pinned) : undefined);
+                        else setPinned(playhead);
+                        setStage(id);
+                      }}
+                    >
+                      {label}
+                    </Button>
+                  ))}
+                </div>
+              ) : null}
+              {video && !livePreview && stage === "video" ? (
+                <div className="grid w-full max-w-4xl min-h-0 flex-1 content-center">
+                  <ReportVideoInspector
+                    video={video.media}
+                    steps={video.steps}
+                    seekRequest={seekRequest}
+                    diagnostics={video.diagnostics}
+                    onActiveStep={setPlayhead}
+                  />
+                </div>
+              ) : livePreview && !pinned ? (
+                livePreview(framePath ? capturedScreen : undefined)
+              ) : (
+                capturedScreen
+              )}
+              {livePreview && pinned ? (
+                <div className="flex w-full shrink-0 flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs text-muted-foreground">Captured screenshot</span>
+                  <Button variant="outline" size="sm" onClick={() => setPinned(undefined)}>
+                    Live device
                   </Button>
-                ))}
-              </div>
-            ) : null}
-            {video && !livePreview && stage === "video" ? (
-              <div className="grid w-full max-w-4xl min-h-0 flex-1 content-center">
-                <ReportVideoInspector
-                  video={video.media}
-                  steps={video.steps}
-                  seekRequest={seekRequest}
-                  diagnostics={video.diagnostics}
-                  onActiveStep={setPlayhead}
+                </div>
+              ) : null}
+              {capture && stage === "screenshot" ? (
+                <CaptureBar
+                  item={capture}
+                  {...(runId ? { runId } : {})}
+                  {...(finishedAt ? { finishedAt } : {})}
+                  {...(onReview ? { onReview } : {})}
                 />
-              </div>
-            ) : livePreview && !pinned ? (
-              livePreview(framePath ? capturedScreen : undefined)
-            ) : (
-              capturedScreen
-            )}
-            {livePreview && pinned ? (
-              <div className="flex w-full shrink-0 flex-wrap items-center justify-between gap-2">
-                <span className="text-xs text-muted-foreground">Captured screenshot</span>
-                <Button variant="outline" size="sm" onClick={() => setPinned(undefined)}>
-                  Live device
-                </Button>
-              </div>
-            ) : null}
-            {capture && stage === "screenshot" ? (
-              <CaptureBar
-                item={capture}
-                {...(runId ? { runId } : {})}
-                {...(finishedAt ? { finishedAt } : {})}
-                {...(onReview ? { onReview } : {})}
-              />
-            ) : null}
-          </div>
+              ) : null}
+            </div>
+          )
         }
       />
     </section>

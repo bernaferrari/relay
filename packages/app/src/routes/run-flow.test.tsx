@@ -1719,6 +1719,51 @@ describe("Run and report", () => {
     expect(execution.textContent).not.toContain("Waiting for you");
   });
 
+  it("hides live and captured screens during phone verification and resumes without accepting a code", async () => {
+    const fake = fakeRunService();
+    let paused = true;
+    const since = Date.now();
+    fake.service.liveJob = async () => ({
+      status: paused ? "paused" : "running",
+      title: "Checkout",
+      waitingFor: {
+        kind: "human",
+        reason: "verification",
+        verificationPhone: "lab-west",
+        since,
+        timeoutMs: 120_000,
+        resumeLabel: "Continue test",
+      },
+      frames: paused ? [{ path: "private.png" }] : [],
+    });
+    const load = vi.fn(async () => new Blob());
+    fake.service.loadLiveFrame = load;
+    const resume = vi.fn(async () => {
+      paused = false;
+    });
+    fake.service.resumeJob = resume;
+    const storage = platformWithStorage({
+      activeRunWorkflow: JSON.stringify({
+        workflowId: "workflow-run-1",
+        runId: "run-1",
+        testId: "test-1",
+      }),
+    });
+    await renderRun("/tests/test-1?view=run&run=run-1", fake.service, storage.platform);
+    const execution = document.querySelector('[aria-label="Run"]')!;
+    expect(execution.textContent).toContain("Test phone lab-west");
+    expect(execution.textContent).toContain("Resume only after you’re signed in");
+    expect(execution.textContent).toContain("Preview hidden during phone verification");
+    expect(execution.querySelector('[aria-label="Live device preview"]')).toBeNull();
+    expect(execution.querySelector("input,textarea")).toBeNull();
+    expect(load).not.toHaveBeenCalled();
+    expect(resume).not.toHaveBeenCalled();
+    await click(button("Continue test"));
+    expect(resume).toHaveBeenCalledExactlyOnceWith("job-1");
+    expect(execution.textContent).not.toContain("lab-west");
+    expect(execution.querySelector('[aria-label="Live device preview"]')).not.toBeNull();
+  });
+
   it("keeps a rejected resume paused and offers Stop without printing the raw error", async () => {
     const fake = fakeRunService();
     fake.service.liveJob = async () => ({ status: "paused", title: "Checkout" });

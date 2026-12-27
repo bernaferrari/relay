@@ -53,6 +53,8 @@ export type NavigationProofCursor = PublicNavigationProofCursor & {
  * deliberately never persisted: every mutation invalidates the proof and a
  * later run must establish its own checkpoint from the live target. */
 export type RecipeRuntimeState = {
+  /** Keep failure frames out of parent modules until the signed-in check succeeds. */
+  verifyingPhone?: boolean;
   /** Latest exact tree/raster observation, reusable only until a mutation. */
   observation?: FreshDeviceObservation;
   navigationCursor?: NavigationProofCursor;

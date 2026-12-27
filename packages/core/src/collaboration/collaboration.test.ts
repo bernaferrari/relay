@@ -496,6 +496,74 @@ test("device leases enforce exclusive ownership and release lifecycle", async ()
   }
 });
 
+test("a stale phone lease cannot be revived or release another project's new claim", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_700_000_000_000 });
+  await withStateRoot("relay-lease-expiry-", async () => {
+    const original = await leaseDevice({
+      projectId: "a",
+      poolId: "android",
+      deviceSerial: "phone",
+      ownerId: "first",
+      expiresAt: Date.now() + 500,
+    });
+    t.mock.timers.tick(500);
+    await assert.rejects(renewDeviceLease(original.id, Date.now() + 60_000), /lease not found/);
+    const replacement = await leaseDevice({
+      projectId: "b",
+      poolId: "ios",
+      deviceSerial: original.deviceSerial,
+      ownerId: "second",
+      expiresAt: Date.now() + 60_000,
+    });
+    const events = await listDurableControlEvents();
+    assert.deepEqual(await renewDeviceLease(replacement.id, Date.now() + 10_000), replacement);
+    await assert.rejects(renewDeviceLease(original.id, Date.now() + 60_000), /lease not found/);
+    assert.equal((await releaseDeviceLease(original.id)).status, "expired");
+    assert.equal(await isDeviceLeaseClaimActive({ ...original, leaseId: original.id }), false);
+    assert.equal(await isDeviceLeaseClaimActive({ ...replacement, leaseId: replacement.id }), true);
+    assert.deepEqual(await listDurableControlEvents(), events);
+    const released = await releaseDeviceLease(replacement.id);
+    t.mock.timers.tick(100);
+    assert.deepEqual(await releaseDeviceLease(replacement.id), released);
+    assert.equal((await listDurableControlEvents()).length, events.length + 1);
+  });
+});
+
+test("conflicting phone leases block both claims until explicitly resolved, without affecting other devices", async () => {
+  await withStateRoot("relay-lease-conflict-", async () => {
+    const input = {
+      projectId: "a",
+      poolId: "lab",
+      deviceSerial: "phone",
+      ownerId: "first",
+      expiresAt: Date.now() + 60_000,
+    };
+    const first = await leaseDevice(input);
+    const other = await leaseDevice({ ...input, deviceSerial: "other" });
+    for (const expiresAt of [NaN, Infinity, Date.now() - 1]) {
+      await assert.rejects(renewDeviceLease(first.id, expiresAt), /expiry/);
+      await assert.rejects(
+        takeOverDeviceLease(first.id, { ...input, expiresAt, reason: "test" }),
+        /expiry/,
+      );
+    }
+    // A store created by an older release may contain overlapping active claims.
+    const second = { ...first, id: "overlap", projectId: "b", ownerId: "second" };
+    await withControlStore((store) => store.upsertLease(second));
+    for (const lease of [first, second]) {
+      assert.equal(await isDeviceLeaseClaimActive({ ...lease, leaseId: lease.id }), false);
+      await assert.rejects(renewDeviceLease(lease.id, Date.now() + 90_000), /lease not found/);
+      await assert.rejects(
+        takeOverDeviceLease(lease.id, { ...lease, reason: "test" }),
+        /lease not found/,
+      );
+    }
+    assert.equal(await isDeviceLeaseClaimActive({ ...other, leaseId: other.id }), true);
+    await releaseDeviceLease(second.id);
+    assert.equal(await isDeviceLeaseClaimActive({ ...first, leaseId: first.id }), true);
+  });
+});
+
 test("device lease takeover is explicit, atomic, and preserves handoff provenance", async () => {
   const root = await mkdtemp(join(tmpdir(), "relay-lease-takeover-"));
   const previous = process.env.RELAY_STATE_DIR;

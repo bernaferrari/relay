@@ -1,4 +1,5 @@
 /** Bridge job lifecycle transitions to the local durable worker journal. */
+import { verificationResources } from "./session-verification-phones.js";
 import {
   currentDurableWorkerInstanceId,
   durableWorkerAssignmentStore,
@@ -31,6 +32,7 @@ export function queueDurableSessionJob(job: TestJob): void {
     executionTarget: executionTargetRefForJob(job),
     lane: {
       ...lane,
+      ...verificationResources(job),
       ...(job.hostWorkerId && job.hostWorkerCapacity
         ? { host: { workerId: job.hostWorkerId, capacity: job.hostWorkerCapacity } }
         : {}),

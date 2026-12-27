@@ -6,6 +6,8 @@ import test from "node:test";
 import {
   DurableWorkerAssignmentStore,
   IosMutationOutcomeUnknownError,
+  leaseDevice,
+  releaseDeviceLease,
   listActivity,
 } from "@relay/core";
 import { executionTargetRefKey } from "@relay/protocol";
@@ -131,7 +133,7 @@ test("exposes pool capacity and installs and launches a registered artifact thro
           booted: true,
         },
       ],
-      listDeviceLeases: async () => [
+      readCapacityLeases: async () => [
         {
           id: "lease",
           projectId: "runtime-project",
@@ -880,7 +882,7 @@ test("preflights local campaign capacity from current target, lease, and schedul
           },
         ];
       },
-      listDeviceLeases: async () => {
+      readCapacityLeases: async () => {
         leaseReads += 1;
         return [];
       },
@@ -1367,3 +1369,97 @@ for (const platform of ["android", "ios"] as const)
       await rm(root, { recursive: true, force: true });
     }
   });
+
+test("pool and campaign capacity agree on local and foreign occupancy without exposing other leases", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-occupancy-"));
+  const previous = process.env.RELAY_STATE_DIR;
+  process.env.RELAY_STATE_DIR = root;
+  const serials = ["pixel", "iphone", "shared-tablet", "not-attached"];
+  const server = await startServer({
+    host: "127.0.0.1",
+    port: 0,
+    targetRuntime: {
+      listDevices: async () =>
+        serials.slice(0, 3).map((serial, index) => ({
+          id: serial,
+          serial,
+          name: serial,
+          platform: index === 0 ? "android" : "ios",
+          kind: null,
+          booted: true,
+        })),
+      assertTargetControl: async () => {
+        throw Error("Preflight cannot acquire control");
+      },
+    },
+  });
+  const post = async (path: string, operation: string, input: unknown) => {
+    const response = await fetch(`http://127.0.0.1:${server.port}/${path}`, {
+      method: "POST",
+      headers: headers(operation),
+      body: JSON.stringify(input),
+    });
+    const text = await response.text();
+    assert.equal(response.ok, true, text);
+    assert.doesNotMatch(text, /foreign-workspace|secret-agent|other-organization/);
+    return JSON.parse(text);
+  };
+  try {
+    await post("device-pools", "device-pool.save", {
+      id: "mixed",
+      name: "Lab",
+      platform: "mixed",
+      deviceSerials: serials,
+    });
+    const now = Date.now();
+    const leases = await Promise.all(
+      serials.map((deviceSerial, index) =>
+        leaseDevice({
+          projectId: index === 0 || index === 2 ? "runtime-project" : "foreign-workspace",
+          organizationId: index === 2 ? "other-organization" : "relay",
+          poolId: "local",
+          deviceSerial,
+          ownerId: index === 0 ? "human:visible" : "human:secret-agent",
+          expiresAt: now + 120000,
+        }),
+      ),
+    );
+    const pool = async () =>
+      (await post("device-pools/mixed/preflight", "device-pool.preflight", {})).preflight;
+    const before = await pool();
+    assert.equal(before.ok, false);
+    assert.deepEqual(before.capacity, { configured: 4, connected: 3, available: 0, leased: 3 });
+    assert.equal(before.targets[0].leaseOwnerId, "human:visible");
+    for (const target of before.targets.slice(1, 3)) {
+      assert.equal(target.lease, "leased");
+      assert.ok(!("leaseOwnerId" in target));
+      assert.ok(!("leaseExpiresAt" in target));
+    }
+    assert.equal(before.targets[3].connected, false);
+    assert.equal(before.targets[3].lease, "available");
+    const { preflight } = await post("campaign-capacity/preflight", "campaign.capacity.preflight", {
+      targets: [
+        { targetId: "pixel", platform: "android" },
+        { targetId: "iphone", platform: "ios" },
+      ],
+      workItems: 2,
+      workItemsByPlatform: { android: 1, ios: 1 },
+      duration: { workItemDurationMs: 1000, provenance: "supplied" },
+      deadlineMs: 3000,
+    });
+    assert.deepEqual(
+      preflight.targets.map((target: { lease: string }) => target.lease),
+      ["leased", "leased"],
+    );
+    assert.deepEqual(preflight.plan.slots, []);
+    await releaseDeviceLease(leases[1]!.id);
+    const after = await pool();
+    assert.equal(after.ok, true);
+    assert.deepEqual(after.capacity, { configured: 4, connected: 3, available: 1, leased: 2 });
+  } finally {
+    await server.close();
+    if (previous === undefined) delete process.env.RELAY_STATE_DIR;
+    else process.env.RELAY_STATE_DIR = previous;
+    await rm(root, { recursive: true, force: true });
+  }
+});

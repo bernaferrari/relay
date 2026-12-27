@@ -1,3 +1,4 @@
+import { verificationResources } from "./session-verification-phones.js";
 import { publish } from "../collaboration/events.js";
 import { runWithOperationContext, type OperationContext } from "../execution/operation-context.js";
 import { finishDurableSessionJob, queueDurableSessionJob } from "./session-durable-worker.js";
@@ -271,6 +272,7 @@ export function scheduledSessionJob(input: {
       ...(job.projectId ? { projectId: job.projectId } : {}),
     }),
     capacity: job.workerCapacity!,
+    ...verificationResources(job),
     ...(job.hostWorkerId && job.hostWorkerCapacity
       ? {
           host: {

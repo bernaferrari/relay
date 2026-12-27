@@ -7,6 +7,7 @@ import type {
 } from "@relay/protocol";
 import { localBrowserBinding, localBrowserStepForIntent, stepRunsFromText } from "@relay/protocol";
 import { PLAIN_ENGLISH_STEP_REASON } from "../data/test-editor-product-service";
+import { VerificationPhoneEditor } from "./test-editor-verification-phone";
 import { BindingRepair } from "./test-editor-binding";
 import { unrecordedProductName } from "@relay/protocol";
 import { Alert, AlertDescription, AlertTitle } from "@relay/ui-react/components/alert";
@@ -116,6 +117,10 @@ export function SelectedStepEditor({
   const expectedReady =
     entry.step.kind !== "validation" || !expected || isValidationDraftReady(expected);
   const { step } = entry;
+  const phonePause =
+    step.kind === "manual" && step.binding.status === "resolved" && step.binding.verificationPhone
+      ? step.binding
+      : undefined;
   const browserText =
     startUrl &&
     !expected &&
@@ -236,6 +241,19 @@ export function SelectedStepEditor({
           maxLength={2_000}
         />
       </label>
+      {phonePause && (
+        <VerificationPhoneEditor
+          binding={phonePause}
+          busy={busy || changed}
+          onSave={(binding) =>
+            onBind({
+              label: "Updated phone verification",
+              forward: [{ kind: "step.bind", stepId: step.id, binding }],
+              reverse: [{ kind: "step.bind", stepId: step.id, binding: phonePause }],
+            })
+          }
+        />
+      )}
       {browserText ? (
         <p role="status" className="text-xs leading-normal text-muted-foreground">
           {local
@@ -317,16 +335,18 @@ export function SelectedStepEditor({
           onBind={onBind}
         />
       ) : null}
-      <label className="flex min-h-9 cursor-pointer items-center gap-2 text-sm">
-        <Checkbox
-          checked={capture}
-          onCheckedChange={(value) => {
-            setCapture(value === true);
-            updateDraft({ capture: value === true });
-          }}
-        />
-        {local ? "Mark screenshot for review" : "Save a screenshot"}
-      </label>
+      {(!phonePause || entry.step.capture) && (
+        <label className="flex min-h-9 cursor-pointer items-center gap-2 text-sm">
+          <Checkbox
+            checked={capture}
+            onCheckedChange={(value) => {
+              setCapture(value === true);
+              updateDraft({ capture: value === true });
+            }}
+          />
+          {local ? "Mark screenshot for review" : "Save a screenshot"}
+        </label>
+      )}
       {noteOpen || note ? (
         <label className="grid gap-1.5 text-xs font-semibold" htmlFor="selected-step-note">
           <span>Note</span>

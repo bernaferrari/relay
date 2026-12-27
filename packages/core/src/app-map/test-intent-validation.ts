@@ -282,7 +282,16 @@ function assertBinding(step: AppMapScenarioTestStep, label: string): void {
     case "manual": {
       allowedKeys(
         binding,
-        ["status", "kind", "message", "reason", "resumeLabel", "timeoutMs", "verifyAfter"],
+        [
+          "status",
+          "kind",
+          "message",
+          "reason",
+          "verificationPhone",
+          "resumeLabel",
+          "timeoutMs",
+          "verifyAfter",
+        ],
         `${label}.binding`,
       );
       if (binding.kind !== "pause")

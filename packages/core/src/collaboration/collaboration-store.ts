@@ -113,6 +113,7 @@ export type ControlStore = AppMapTestHistoryStore & {
   deleteMatrix(projectId: string, id: string): boolean;
   leases(projectId?: string): DeviceLease[];
   lease(id: string): DeviceLease | undefined;
+  exclusiveLease(id: string, at: number): DeviceLease | undefined;
   activeLeaseOnDevice(serial: string, at: number): DeviceLease | undefined;
   upsertLease(lease: DeviceLease): void;
   variables(projectId: string): Revisioned<TestData[]> | undefined;
@@ -300,6 +301,23 @@ function createStore(db: DatabaseSync): ControlStore {
         db.prepare("SELECT document FROM leases WHERE id = ?").get(id) as
           | { document?: string }
           | undefined,
+      );
+    },
+    // Expiry is computed, never persisted. Records from an older release can
+    // overlap, so authorize neither actor until only one active claim remains.
+    exclusiveLease(id, at) {
+      return parseRowDocument<DeviceLease>(
+        db
+          .prepare(
+            `SELECT document FROM leases AS claim
+           WHERE claim.id = ? AND claim.status = 'leased' AND claim.expires_at > ?
+             AND NOT EXISTS (
+               SELECT 1 FROM leases AS other
+               WHERE other.device_serial = claim.device_serial AND other.id <> claim.id
+                 AND other.status = 'leased' AND other.expires_at > ?
+             )`,
+          )
+          .get(id, at, at) as { document?: string } | undefined,
       );
     },
     activeLeaseOnDevice(serial, at) {

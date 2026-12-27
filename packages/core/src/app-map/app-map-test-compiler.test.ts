@@ -7,6 +7,8 @@ import type {
   Screen,
   TargetProfile,
 } from "@relay/protocol";
+import { operationDefinition } from "@relay/protocol";
+import { verificationResources } from "../session/session-verification-phones.js";
 import { compileAppMapTest } from "./map-work.js";
 import { compileAppMapConnection } from "./app-map-compiler.js";
 import {
@@ -4006,4 +4008,132 @@ test("local steps use exact browser actions, preserve screenshot provenance and 
   );
   work.steps[1]!.intent = 'Click "Delete"';
   assert.throws(() => compileAppMapTest(fixture(), work), /valid local browser/u);
+});
+
+function phoneCheckpoint(id: string, verificationPhone: string) {
+  return {
+    id,
+    kind: "manual",
+    intent: "Verify the sign-in",
+    binding: {
+      status: "resolved",
+      kind: "pause",
+      message: "Check the SMS for this sign-in.",
+      reason: "verification",
+      verificationPhone,
+      resumeLabel: "Continue test",
+      timeoutMs: 120_000,
+      verifyAfter: {
+        target: { identifier: "account-home" },
+        condition: "visible",
+        timeoutMs: 15_000,
+      },
+    },
+  } as const satisfies AppMapScenarioTest["steps"][number];
+}
+
+for (const platform of ["ios", "android"] as const) {
+  test(`compiled ${platform} plans preserve every phone checkpoint and reserve shared receivers once`, () => {
+    const work = scenario();
+    work.steps = [
+      phoneCheckpoint("start", "lab-west"),
+      {
+        id: "route",
+        kind: "decision",
+        intent: "Handle additional sign-in",
+        binding: { status: "resolved", kind: "condition", input: "challenge", operator: "exists" },
+        thenSteps: [
+          {
+            id: "repeat",
+            kind: "loop",
+            intent: "Repeat sign-in",
+            binding: { status: "resolved", kind: "repeat", count: 2 },
+            steps: [phoneCheckpoint("nested", "lab-east")],
+          },
+        ],
+        elseSteps: [phoneCheckpoint("fallback", "lab-west")],
+      },
+    ];
+    const map = fixture();
+    const runtimeTargetProfile = {
+      id: platform,
+      targetId: platform + "-driver",
+      platform,
+      capabilities: [],
+    };
+    map.screens.home!.variantIds = ["mobile"];
+    map.screenVariants.mobile = {
+      ...scope,
+      id: "mobile",
+      screenId: "home",
+      targetProfile: {
+        ...runtimeTargetProfile,
+        name: "Test phone",
+        source: "device",
+        observedAt: at,
+      },
+      evidenceIds: [],
+      createdAt: at,
+      updatedAt: at,
+    };
+    const { root, plan, graph } = compileAppMapTest(map, work, { runtimeTargetProfile });
+    assert.equal(plan.runtimeTargetProfile?.platform, platform);
+    const preflight = preflightCompiledAppMapTestOffline(plan);
+    const parsed = operationDefinition("app-map.test.compile").output.parse(
+      JSON.parse(JSON.stringify({ plan, preflight })),
+    );
+    const intent = createAppMapTestExecutionIntent({
+      plan: parsed.plan,
+      recipeGraph: graph,
+      preflight: parsed.preflight,
+    });
+    for (const [id, alias] of [
+      ["start", "lab-west"],
+      ["nested", "lab-east"],
+      ["fallback", "lab-west"],
+    ] as const) {
+      const source = intent.plan.stepProvenance.find((entry) => entry.testStepId === id);
+      assert.ok(source);
+      const step = intent.plan.recipes[source.recipeId]?.steps[source.stepIndex];
+      assert.ok(step?.kind === "pause");
+      assert.equal(step.verificationPhone, alias);
+      assert.deepEqual(step.verifyAfter, phoneCheckpoint(id, alias).binding.verifyAfter);
+      const [validated] = validateRecipeSteps([step]);
+      assert.ok(validated?.kind === "pause");
+      assert.equal(validated.verificationPhone, step.verificationPhone);
+      assert.equal(validated.verifyAfter?.target.identifier, "account-home");
+    }
+    assert.deepEqual(
+      verificationResources({ recipeSnapshot: root, recipeGraph: intent.recipeGraph }),
+      { exclusiveResources: ["verification-phone:lab-east", "verification-phone:lab-west"] },
+    );
+    assert.deepEqual(
+      new Set(plan.stepProvenance.map((step) => step.testStepId)),
+      new Set(["start", "route", "repeat", "nested", "fallback"]),
+    );
+  });
+}
+
+test("a nested phone pause cannot compile with unsafe aliases or missing sign-in evidence", () => {
+  for (const patch of [
+    { verificationPhone: "lab-123-456" },
+    { verificationPhone: "555123456" },
+    { reason: "review" },
+    { verifyAfter: undefined },
+    { verifyAfter: { target: { label: "Sign in" }, condition: "gone" } },
+  ]) {
+    const checkpoint = phoneCheckpoint("nested", "lab-west");
+    Object.assign(checkpoint.binding, patch);
+    const work = scenario();
+    work.steps = [
+      {
+        id: "repeat",
+        kind: "loop",
+        intent: "Repeat sign-in",
+        binding: { status: "resolved", kind: "repeat", count: 2 },
+        steps: [checkpoint],
+      },
+    ];
+    assert.throws(() => compileAppMapTest(fixture(), work), /phone alias|signed-in control/i);
+  }
 });

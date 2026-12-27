@@ -15,6 +15,10 @@
 
 Run an existing Playwright suite with `relay playwright run ./shop`, create a native Mac test under **New test → Desktop**, or split a saved suite across CI runners. In **Runs**, use **Coverage** to check a build and **Investigations** to inspect related failures. See [release testing](./packages/cli/README.md#release-testing-in-relay) for repeat attempts, repair proposals and issue delivery.
 
+### Multiple phones and SMS verification
+
+Run saved tests on different Android and iOS devices in parallel. For operator-assisted sign-in, use **Add step → Phone verification**. Give the dedicated receiving phone a public alias and choose a control that appears after sign-in. Relay queues jobs sharing that alias and verifies the screen after you resume. [Set up a phone lab](docs/PHONE_LAB.md).
+
 ### Desktop testing on your own Macs
 
 In **Tests**, open an imported project and choose **Plan suite**. Pick the target and download `suite.json`. Relay can [require the exact list of tests](packages/e2e/SELECTION.md) before a worker starts. Without a project, create a starter file with `pnpm e2e:suite init --out ./suite.json`. Preview it without a runner using `pnpm e2e:suite preview --suite ./suite.json --tests 800 --machines 0`. Keep that file when you add a [local Mac or scheduled workers](packages/e2e/SUITE.md). If your CI runners have separate disks, [transfer the plan and collect results as job artifacts](packages/e2e/FLEET.md#private-ci-without-a-shared-filesystem). [Run history](packages/e2e/HISTORY.md) tracks missing coverage and changes in outcomes across builds. After scheduling a suite, [audit the expected windows](packages/e2e/AUDIT.md) to catch missed runs even when the most recent result passed.

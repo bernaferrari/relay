@@ -51,6 +51,7 @@ export {
 export {
   DEVICE_LEASE_RENEW_UNDER_MS,
   DEVICE_LEASE_TTL_MS,
+  DeviceLeaseConflictError,
   isDeviceLeaseClaimActive,
   isDeviceLeaseSessionActive,
   leaseDevice,

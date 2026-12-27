@@ -26,7 +26,12 @@ import {
 } from "./recipe-validation-support.js";
 export { validateRecipeParameters } from "./recipe-validation-support.js";
 import type { HumanCheckpointReason, RecipeStep, StepTarget } from "@relay/protocol";
-import { sequenceAfterIsPlaceholder } from "@relay/protocol";
+import {
+  sequenceAfterIsPlaceholder,
+  isVerificationPhoneAlias,
+  validPhoneCheckpoint,
+  phoneCheckpointMessage,
+} from "@relay/protocol";
 import { parseTourStops } from "./recipe-validation-campaign.js";
 import { parseActuationRecipeStep } from "./recipe-validation-actuation.js";
 import { parseDeviceRecipeStep } from "./recipe-validation-device-steps.js";
@@ -512,9 +517,22 @@ export function validateRecipeSteps(steps: unknown): RecipeStep[] {
               : {}),
           };
         }
+        if (
+          raw.verificationPhone !== undefined &&
+          !validPhoneCheckpoint({
+            verificationPhone: raw.verificationPhone,
+            reason: raw.reason,
+            verifyAfter,
+            optional: raw.optional,
+          })
+        )
+          throw stepErr(index, phoneCheckpointMessage);
         const step: Extract<RecipeStep, { kind: "pause" }> = {
           kind: "pause",
           message: raw.message,
+          ...(isVerificationPhoneAlias(raw.verificationPhone)
+            ? { verificationPhone: raw.verificationPhone }
+            : {}),
           ...(reasons.includes(raw.reason as HumanCheckpointReason)
             ? { reason: raw.reason as HumanCheckpointReason }
             : {}),

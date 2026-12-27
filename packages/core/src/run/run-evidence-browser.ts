@@ -1,3 +1,4 @@
+import { usesVerificationPhone } from "../session/session-verification-phones.js";
 import { captureBrowserProofEvidence } from "../browser/browser-proof-evidence-runtime.js";
 import { now } from "../collaboration/events.js";
 import { ensureRunDir } from "./run-store.js";
@@ -9,7 +10,7 @@ export async function stopBrowserProofEvidence(
   job: TestJob,
   log: (line: string) => void,
 ): Promise<void> {
-  if (job.targetKind !== "browser" || !job.browserTargetId) return;
+  if (job.targetKind !== "browser" || !job.browserTargetId || usesVerificationPhone(job)) return;
   const targetProfile = job.targetProfile;
   const environment = job.browserCaseProfile ?? targetProfile?.browserCaseProfile;
   const sourceRevision = job.sourceRevision;
