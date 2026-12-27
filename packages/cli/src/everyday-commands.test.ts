@@ -544,3 +544,42 @@ test("a pass distinguishes pending screenshot review from failed checks", () => 
   assert.match(result, /PASSED/u);
   assert.match(result, /2 screenshots awaiting review \(exit 10\)/u);
 });
+
+test("ci rechecks once on a frozen revision, reports evidence and preserves the original gate", async () => {
+  const invoke = fakeInvoke();
+  const starts: string[] = [];
+  const result = await runCiCommand({
+    options: {
+      app: "Shop",
+      tests: [],
+      cold: true,
+      workers: 1,
+      reproduceFailures: true,
+      sourceRevision: { vcs: "git", sha: "abcdef0", buildId: "preview-1" },
+    },
+    client: clientFrom(invoke),
+    invoke,
+    actorId: "human:test",
+    env: {},
+    output: new CliOutput("human", true, capture().streams),
+    human: true,
+    signal: new AbortController().signal,
+    pollIntervalMs: 1,
+    runTest: async (request) => {
+      assert.deepEqual(request.revision, { exact: 3 });
+      assert.deepEqual(request.startup, { mode: "cold" });
+      assert.equal(request.sourceRevision?.buildId, "preview-1");
+      starts.push(request.testId);
+      return settled(starts.length === 2 ? "retry" : request.testId);
+    },
+  });
+  assert.deepEqual(starts, ["test-checkout", "test-checkout", "test-search"]);
+  assert.equal(result.exitCode, ExitCode.testFailed);
+  assert.equal(result.report.totals.failed, 1);
+  const finding = result.report.investigations[0]!;
+  assert.equal(finding.kind, "assertion");
+  assert.equal(finding.handoff?.step.expected, "Total is $20");
+  assert.equal(finding.cases[0]?.repeat?.outcome, "passed");
+  assert.equal(finding.cases[0]?.repeat?.verdict.runId, "run-retry");
+  assert.match(result.text, /passed on repeat/u);
+});

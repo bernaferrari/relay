@@ -1,10 +1,10 @@
-import { e2eRunEvidence } from "./e2e-run-evidence.js";
 import { createHash } from "node:crypto";
 import { mkdir, copyFile, readFile, link } from "node:fs/promises";
 import { join } from "node:path";
 import type { FinishedRun } from "@relay/e2e";
 import type { importFinishedRun } from "@relay/e2e";
 import {
+  importedRunEvidence,
   persistPersistedRun,
   readCompletedPersistedRun,
   withRunWriteLock,
@@ -240,13 +240,25 @@ export async function projectE2ERuns(input: {
           );
       });
       const status = owner.status;
+      // The runner calls the *attempt* failed even when its report is blocked.
+      // A suite can include both a blocked sign-in and a genuine product failure.
+      const credentials =
+        failure?.code === "AUTH_CREDENTIAL_UNAVAILABLE" ||
+        failure?.code === "AUTH_CREDENTIAL_INVALID" ||
+        failure?.code === "SECRET_UNAVAILABLE";
+      const blocked =
+        status === "skipped" ||
+        ((status === "failed" || status === "timed-out") &&
+          (report.run.status === "blocked" || credentials));
       const run: PersistedRun = {
         schemaVersion: 5,
         id,
         dir,
         projectId: input.projectId,
         ownerId: input.ownerId,
-        action: `e2e:${owner.id}`,
+        // Upstream result IDs cover the test, target, agent and repeat, but
+        // different projects can share all of those values.
+        action: `e2e:${digest(input.sourceProjectId).slice(0, 32)}:${digest([kind, owner.id]).slice(0, 32)}`,
         title: `e2e · ${owner.titlePath.join(" › ")} · ${owner.targetId}`,
         serial: owner.targetId,
         deviceName: owner.targetId,
@@ -256,7 +268,7 @@ export async function projectE2ERuns(input: {
             ? "succeeded"
             : status === "interrupted"
               ? "cancelled"
-              : status === "skipped"
+              : blocked
                 ? "blocked"
                 : "failed",
         outcome:
@@ -264,7 +276,7 @@ export async function projectE2ERuns(input: {
             ? "passed"
             : status === "interrupted"
               ? "cancelled"
-              : status === "skipped"
+              : blocked
                 ? "harness-failure"
                 : failure?.category === "test"
                   ? "product-failure"
@@ -272,7 +284,12 @@ export async function projectE2ERuns(input: {
                       ["configuration", "infrastructure", "internal"].includes(failure.category)
                     ? "harness-failure"
                     : "uncertain",
-        ...(failure ? { error: failure.message } : {}),
+        ...(failure
+          ? {
+              error:
+                blocked && credentials ? `Sign-in required. ${failure.message}` : failure.message,
+            }
+          : {}),
         attempts: owner.attempts.length,
         queuedAt: time(report.run.startedAt),
         startedAt: time(report.run.startedAt),
@@ -292,7 +309,7 @@ export async function projectE2ERuns(input: {
           ? { captureReviewReceipts: previous.captureReviewReceipts }
           : {}),
       };
-      run.evidence = e2eRunEvidence(run);
+      run.evidence = importedRunEvidence(run);
       await persistPersistedRun(input.runsRoot, run, run, "e2e-import");
     });
     runIds.push(id);

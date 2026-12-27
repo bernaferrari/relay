@@ -2,6 +2,7 @@ import { useNavigate, useRouteContext } from "@tanstack/react-router";
 import type { ProductAppOption } from "../data/recording-product-service";
 import { recordingQueryKeys } from "../data/recording-queries";
 import { catalogQueryKeys } from "../data/catalog-queries";
+import { websiteGoal } from "../data/website-goal";
 import { ensureWebsiteBrowser } from "./new-test-browser-setup";
 import { websiteHost, type WebsiteAccount } from "./new-test-quick-start";
 
@@ -67,7 +68,7 @@ export function useDescribeWebsiteTest({
         throw new Error("This Relay version cannot write steps yet.");
       }
       // A pasted test file is saved exactly as written.
-      if (/^\s*name:|\n\s*steps:/u.test(goal) && testEditorService.applyYaml) {
+      if (websiteGoal(goal).kind === "yaml" && testEditorService.applyYaml) {
         setProgress("Saving test…");
         const yaml = /\n\s*(?:url|app):/u.test(`\n${goal}`) ? goal : `${goal}\nurl: ${url}\n`;
         const applied = await testEditorService.applyYaml(yaml);

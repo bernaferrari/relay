@@ -68,6 +68,10 @@
         "to": "browsers.json"
       },
       {
+        "from": "out/recorder",
+        "to": "recorder"
+      },
+      {
         "from": "out/ios-preview",
         "to": "ios-preview"
       }
@@ -78,6 +82,7 @@
       "hardenedRuntime": true,
       "gatekeeperAssess": false,
       "binaries": [
+        "Contents/Resources/recorder/relay-desktop-recorder",
         "Contents/Resources/ios-preview/relay-ios-preview"
       ],
       "target": [

@@ -6,7 +6,9 @@ description: Use Relay to run saved app tests, verify UI changes and diagnose fa
 Read relay_get_guide for the task (agents, run, debug or record). Call relay_status.
 For a website pass targetKind browser. Verify the intended project and target.
 Find an existing test with relay_list_tests before creating one. If no app exists,
-use relay_get_guide start. Plain-English steps require a configured model.
+use relay_get_guide start. For model-free websites, supply url and one quoted
+command per line, such as Click "Save" and Check "Saved" is visible. Use mode: local
+in YAML to reject unsupported steps. Freeform steps require a configured model.
 Use relay_run_test with testId, appMapId and targetId. For a code change use
 relay_check_change scoped to affected testIds or areas. If running, read
 relay_get_verdict using the runId. Never repeat uncertain input.

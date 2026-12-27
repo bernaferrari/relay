@@ -7,6 +7,12 @@ export function recipeStepPlatformBlocker(
   step: RecipeStep,
   platform: RecipePlatform,
 ): string | undefined {
+  if (
+    (step.kind === "tap" || step.kind === "expect") &&
+    step.browserExact &&
+    platform !== "browser"
+  )
+    return "Exact browser steps require a browser target";
   if (step.kind === "settings" && step.setting === "mobile-data" && platform !== "android") {
     return "settings mobile-data is only supported on Android";
   }

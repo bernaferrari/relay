@@ -13,6 +13,7 @@ import { browserAuthenticationFixtureReferenceSchema } from "../browser/browser-
 import {
   empty,
   identifier,
+  queryBoolean,
   tapPoint,
   targetReference,
   text,
@@ -134,6 +135,9 @@ export const targetOperationInputSchemas = {
   "test.yaml.get": z
     .object({
       testId: z.string().trim().min(1).describe("Test id or name"),
+      portable: queryBoolean
+        .optional()
+        .describe("Export a simple recording as a separate local browser test"),
       app: z.string().trim().min(1).optional().describe("App id or name"),
     })
     .strict(),

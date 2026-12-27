@@ -1,4 +1,5 @@
 export type ElectronAPI = {
+  desktopRecorder?: import("@relay/protocol").DesktopRecorder;
   /** Persistent key/value store (JSON-backed under userData/stores). */
   storeGet: (name: string, key: string) => Promise<string | null>;
   storeSet: (name: string, key: string, value: string) => Promise<void>;

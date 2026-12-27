@@ -242,13 +242,22 @@ async function render(
       />,
     );
   });
-  await settle();
+  // On a cold start, the lazy route can still be loading after a few ticks.
+  await vi.waitFor(
+    async () => {
+      await settle();
+      expect(host.querySelector("h1")).not.toBeNull();
+    },
+    { timeout: 10_000 },
+  );
   return history;
 }
 
 async function settle() {
   for (let index = 0; index < 5; index += 1) {
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+    await act(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    });
   }
 }
 
@@ -287,6 +296,43 @@ async function chooseCheckpoint(label: string) {
 }
 
 describe("Test editor", () => {
+  it("copies portable YAML on request without falling back to a local reference", async () => {
+    const harness = service({ ...initialDocument, recordedPlatforms: ["browser"] });
+    const getYaml = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError(409, "private captured text"))
+      .mockResolvedValueOnce("mode: local")
+      .mockResolvedValueOnce("recorded: step-one");
+    harness.editor.getYaml = getYaml;
+    const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    try {
+      await render(harness.editor);
+      await click("More test actions");
+      await click("Copy portable YAML");
+      expect(getYaml).toHaveBeenCalledWith("test-checkout", "app-private-id", true);
+      expect(write).not.toHaveBeenCalled();
+      expect(document.body.textContent).toContain("needs its original workspace");
+      expect(document.body.textContent).not.toContain("private captured text");
+      await click("Copy portable YAML");
+      expect(write).toHaveBeenLastCalledWith("mode: local");
+      expect(document.body.textContent).toContain("Copied portable YAML");
+      await click("Copy as test file (YAML)");
+      expect(getYaml).toHaveBeenLastCalledWith("test-checkout", "app-private-id");
+      expect(write).toHaveBeenLastCalledWith("recorded: step-one");
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  it("offers the original export alone for a device test", async () => {
+    const harness = service({ ...initialDocument, recordedPlatforms: ["ios"] });
+    harness.editor.getYaml = vi.fn();
+    await render(harness.editor);
+    await click("More test actions");
+    expect(document.body.textContent).toContain("Copy as test file (YAML)");
+    expect(document.body.textContent).not.toContain("Copy portable YAML");
+  });
+
   it("refreshes the Test heading after saving its name in details", async () => {
     const harness = service();
     await render(harness.editor);
@@ -793,6 +839,47 @@ describe("Test editor", () => {
     expect(harness.decisions).toEqual(["approve"]);
     expect(document.body.textContent).not.toContain("Suggested repairs");
     expect(document.body.textContent).toContain("Edited Complete checkout");
+  });
+
+  it("marks a new quoted action as local when editing a website test", async () => {
+    const source = structuredClone(initialDocument);
+    source.test.startUrl = "https://shop.example/";
+    const harness = service(source);
+    await render(harness.editor);
+    await click("Write a step");
+    await fill(
+      document.querySelector<HTMLTextAreaElement>("#selected-step-intent")!,
+      'Click "Reserve seats"',
+    );
+    expect(document.body.textContent).toContain("This step runs locally without a model");
+    expect(document.body.textContent).toContain("Mark screenshot for review");
+    await click("Save");
+    expect(harness.edits.at(-1)).toMatchObject([
+      { kind: "step.patch", patch: { binding: { fromText: true, localBrowser: true } } },
+    ]);
+  });
+
+  it("names the switch to AI when editing a local check into a freeform description", async () => {
+    const source = structuredClone(initialDocument);
+    source.test.startUrl = "https://shop.example/";
+    source.test.steps[1] = {
+      id: "step-pay",
+      kind: "validation",
+      intent: 'Check "Booking confirmed" is visible',
+      binding: { status: "unresolved", reason: "Local", fromText: true, localBrowser: true },
+    };
+    const harness = service(source);
+    await render(harness.editor);
+    await fill(
+      document.querySelector<HTMLTextAreaElement>("#selected-step-intent")!,
+      "The total looks correct",
+    );
+    expect(document.body.textContent).toContain("This edit needs a model key");
+    await click("Save as AI step");
+    const patch = harness.edits.at(-1)?.[0];
+    if (patch?.kind !== "step.patch") throw new Error("Expected step.patch");
+    expect(patch.patch.binding).toMatchObject({ fromText: true });
+    expect(patch.patch.binding).not.toHaveProperty("localBrowser");
   });
 
   it("adds and removes steps through stable canonical edits", async () => {

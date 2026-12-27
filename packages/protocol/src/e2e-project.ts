@@ -1,6 +1,18 @@
 import * as z from "zod/v4";
 
 export const currentE2ERunnerVersion = "0.26.1";
+import { macTestSchema } from "./desktop-recording.js";
+export * from "./desktop-recording.js";
+export * from "./desktop-replay.js";
+/** Only the importing runner knows whether retries changed a verdict. */
+export function hasFlakyExecution(artifacts: unknown): boolean {
+  return (
+    Array.isArray(artifacts) &&
+    artifacts.some(
+      (item) => item?.kind === "e2e-execution" && item.data?.upstreamStatus === "flaky",
+    )
+  );
+}
 
 const test = z
   .object({
@@ -31,13 +43,23 @@ export const e2eExecutionSchema = z
     id: z.string(),
     projectId: z.string(),
     status: z.enum(["running", "importing", "complete", "interrupted", "import-incomplete"]),
+    activeSteps: z.array(z.string().max(256)).max(8).optional(),
     startedAt: z.number(),
     finishedAt: z.number().optional(),
     upstreamStatus: z.string().optional(),
     exitCode: z.number().nullable().optional(),
     runIds: z.array(z.string()),
     results: z
-      .array(z.object({ runId: z.string(), title: z.string(), status: z.string() }).strict())
+      .array(
+        z
+          .object({
+            runId: z.string(),
+            title: z.string(),
+            status: z.string(),
+            blockedReason: z.string().optional(),
+          })
+          .strict(),
+      )
       .optional(),
     logs: z.string(),
     error: z.string().optional(),
@@ -62,6 +84,7 @@ export const e2eOperationInputSchemas = {
       path: z.string().min(1).max(4096),
       trust: z.literal("trusted-project"),
       configFile: z.string().min(1).optional(),
+      createMacTest: macTestSchema.optional(),
     })
     .strict(),
   "e2e.project.refresh": z.object({ projectId }).strict(),

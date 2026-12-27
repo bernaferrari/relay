@@ -170,6 +170,7 @@ export const unresolvedBindingSchema = z
       )
       .optional(),
     fromText: z.literal(true).optional(),
+    localBrowser: z.literal(true).optional(),
     cache: z
       .union([
         z

@@ -421,7 +421,22 @@ export function parseCli(argv: readonly string[], env: Environment = process.env
 
   const renamed = renamedCommandError(tokens.positionals);
   if (renamed) throw renamed;
-  for (const everydayOnly of ["--test", "--junit", "--name"] as const) {
+  if (tokens.switches.has("--portable"))
+    throw new UsageError("--portable is only valid on relay show");
+  if (tokens.switches.has("--propose-repairs"))
+    throw new UsageError("--propose-repairs is only valid on relay ci");
+  if (tokens.switches.has("--cold")) throw new UsageError("--cold is only valid on relay ci");
+  if (tokens.switches.has("--reproduce-failures"))
+    throw new UsageError("--reproduce-failures is only valid on relay ci");
+  for (const everydayOnly of [
+    "--test",
+    "--junit",
+    "--name",
+    "--shard",
+    "--verify-repair",
+    "--workers",
+    "--build-id",
+  ] as const) {
     if (tokens.values.has(everydayOnly)) {
       throw new UsageError(
         `${everydayOnly} is only valid on ${everydayOnly === "--name" ? "relay new" : "relay ci"}`,

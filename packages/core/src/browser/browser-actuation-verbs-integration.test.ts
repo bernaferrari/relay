@@ -4,7 +4,14 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { compileBrowserEnvironment } from "@relay/protocol";
+import { compileBrowserEnvironment, parseLocalBrowserStep } from "@relay/protocol";
+import type { Device } from "../device/device.js";
+import { runRecipeStep } from "../recipe/recipe-runner.js";
+import { RecipeAssertionError } from "../recipe/recipe-wait-policy.js";
+import {
+  runWithTargetSupervisorStore,
+  TargetSupervisorStore,
+} from "../target/target-supervisor-store.js";
 import { runWithTargetContext } from "../target/target-context.js";
 import { deleteTarget, saveBrowserTarget } from "../target/targets.js";
 import type { TestJob } from "../session/session.js";
@@ -133,7 +140,9 @@ let sequence = 0;
 
 /** Open a proof session for a fresh target over the fixture server and run
  * the actuation inside its browser target context. */
-async function withProofBrowser<T>(run: (fixture: { targetId: string }) => Promise<T>): Promise<T> {
+async function withProofBrowser<T>(
+  run: (fixture: { targetId: string; device: Device }) => Promise<T>,
+): Promise<T> {
   sequence += 1;
   const target = await saveBrowserTarget({
     id: `actuation-verbs-${sequence}`,
@@ -154,14 +163,14 @@ async function withProofBrowser<T>(run: (fixture: { targetId: string }) => Promi
     evidencePolicy: { schemaVersion: 1, sensitive: {} },
   } as unknown as TestJob;
   try {
-    await acquirePreparedSessionDevice(
+    const device = await acquirePreparedSessionDevice(
       job,
       { browserTarget: target, deviceAvailable: true },
       () => undefined,
     );
     return await runWithTargetContext(
       { kind: "browser", platform: "browser", targetId: target.id },
-      () => run({ targetId: target.id }),
+      () => run({ targetId: target.id, device }),
     );
   } finally {
     await closeBrowserTarget(target.id, { mode: "proof" }).catch(() => undefined);
@@ -257,4 +266,37 @@ test("switch-tab follows the open pages and records honest evidence", async (t) 
     await assert.rejects(switchBrowserTab({ index: 9 }), /no open page at index 9/u);
     await assert.rejects(switchBrowserTab({ url: "no-such-path" }), /no open page URL contains/u);
   });
+});
+
+test("local browser commands detect false positives, refuse duplicate labels and verify a form", async (t) => {
+  if (!(await chromeAvailable())) return t.skip("Google Chrome is not installed");
+  const store = new TargetSupervisorStore(":memory:");
+  t.after(() => store.close());
+  await runWithTargetSupervisorStore(store, () =>
+    withProofBrowser(async ({ targetId, device }) => {
+      const page = await activePage(await browserProofSessionForTarget(targetId));
+      await page.setContent(`
+      <h1>Not Paid</h1><p hidden>Paid</p>
+      <button onclick="this.remove()">Delete</button>
+      <button onclick="this.remove()">Delete</button>
+      <label>City <select><option>Paris</option><option>Lima</option></select></label>
+      <label>Passenger <input value="replace this"/></label>
+      <button onmouseenter="this.dataset.hovered='yes'" onclick="document.querySelector('h1').textContent =
+         document.querySelector('input').value + ' in ' + document.querySelector('select').value">Book</button>
+    `);
+      const ctx = { log: () => {} };
+      const run = (intent: string) => runRecipeStep(device, parseLocalBrowserStep(intent)!, ctx);
+      await assert.rejects(run('Check "Paid" is visible within 100ms'), RecipeAssertionError);
+      await assert.rejects(run('Click "Delete"'), /ambiguous/iu);
+      assert.equal(await page.getByText("Delete").count(), 2);
+      await run('Select "Lima" from "City"');
+      await run('Type "Ada" into "Passenger"');
+      await run('Press "Tab"');
+      assert.equal(await page.locator(":focus").innerText(), "Book");
+      await run('Hover "Book"');
+      assert.equal(await page.getByText("Book").getAttribute("data-hovered"), "yes");
+      await run('Click "Book"');
+      await run('Check "Ada in Lima" is visible');
+    }),
+  );
 });

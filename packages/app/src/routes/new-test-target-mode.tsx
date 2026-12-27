@@ -1,15 +1,23 @@
 import { Button } from "@relay/ui-react/components/button";
-import { Globe, Smartphone } from "lucide-react";
+import { Globe, Monitor, Smartphone } from "lucide-react";
+
+const targets = [
+  { value: "website", label: "Website", icon: Globe },
+  { value: "device", label: "Phone or tablet", icon: Smartphone },
+  { value: "desktop", label: "Desktop", icon: Monitor },
+] as const;
+
+type TargetMode = (typeof targets)[number]["value"];
 
 /** Target choice stays reversible before recording starts. */
 export function NewTestTargetMode({
-  device,
+  value,
   disabled,
   onChange,
 }: {
-  device: boolean;
+  value: TargetMode;
   disabled: boolean;
-  onChange(device: boolean): void;
+  onChange(value: TargetMode): void;
 }) {
   return (
     <div
@@ -17,21 +25,19 @@ export function NewTestTargetMode({
       role="group"
       aria-label="Test target"
     >
-      {[
-        { device: false, label: "Website", icon: Globe },
-        { device: true, label: "Phone or tablet", icon: Smartphone },
-      ].map(({ device: choice, label, icon: Icon }) => (
+      {targets.map(({ value: choice, label, icon: Icon }) => (
         <Button
           key={label}
           type="button"
-          variant={device === choice ? "secondary" : "ghost"}
+          variant={value === choice ? "secondary" : "ghost"}
           size="sm"
-          aria-pressed={device === choice}
+          aria-pressed={value === choice}
+          aria-label={label}
           disabled={disabled}
           onClick={() => onChange(choice)}
         >
           <Icon aria-hidden="true" />
-          {label}
+          <span className="max-md:sr-only">{label}</span>
         </Button>
       ))}
     </div>

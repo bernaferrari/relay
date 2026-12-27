@@ -61,8 +61,10 @@ func visit(_ node: AXUIElement, _ parent: Int?, _ depth: Int) {
       ["AXTitle", "AXDescription"].lazy.compactMap { read(node, $0) as? String }.first {
         !$0.isEmpty
       } ?? ""
-    let value =
+    var value =
       (role == "AXTextArea" || role == "AXStaticText") ? read(node, "AXValue") as? String : nil
+    // Chromium terminates the contenteditable paragraph with a layout newline.
+    if role == "AXTextArea", label == "Prompt", value?.last == "\n" { value?.removeLast() }
     let name = role == "AXStaticText" && label.isEmpty ? value ?? "" : label
     let rect = Frame(node)
     let enabled = read(node, "AXEnabled") as? Bool ?? true
@@ -99,6 +101,14 @@ func visit(_ node: AXUIElement, _ parent: Int?, _ depth: Int) {
   }
   for child in read(node, "AXChildren") as? [AXUIElement] ?? [] { visit(child, next, depth + 1) }
 }
-for window in read(app, "AXWindows") as? [AXUIElement] ?? [] { visit(window, nil, 0) }
+let windows = read(app, "AXWindows") as? [AXUIElement] ?? []
+// Browser approval leaves the native web view in the background. AXPress
+// may report success there without committing a selection in the popup.
+// Raise only the fresh profile, after login and before opening the chat.
+if args.count >= 6, args[2] == "tap", args[5] == "New Chat", windows.count == 1 {
+  AXUIElementPerformAction(windows[0], kAXRaiseAction as CFString)
+  process.activate(options: [])
+}
+for window in windows { visit(window, nil, 0) }
 if args.count > 2 { exit(2) }
 print(String(decoding: try JSONEncoder().encode(nodes), as: UTF8.self))

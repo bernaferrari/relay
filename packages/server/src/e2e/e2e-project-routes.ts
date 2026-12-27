@@ -28,7 +28,7 @@ export async function handleE2EProjectRoute(input: {
           await parseJsonBody(input.request),
         );
         json(response, 200, {
-          project: await service.open(body.path, body.trust, body.configFile),
+          project: await service.open(body.path, body.trust, body.configFile, body.createMacTest),
         });
         return true;
       }

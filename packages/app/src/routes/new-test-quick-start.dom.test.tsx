@@ -150,7 +150,8 @@ describe("New test as this account", () => {
 });
 
 describe("Website authoring method", () => {
-  async function renderDescribe() {
+  const sample = "http://127.0.0.1:8787/demo/rail";
+  async function renderDescribe(initialAddress = "shop.example") {
     const onStart = vi.fn();
     const onDescribe = vi.fn();
     const host = document.createElement("div");
@@ -160,7 +161,8 @@ describe("Website authoring method", () => {
       root!.render(
         <NewTestQuickStart
           recent={[]}
-          initialAddress="shop.example"
+          initialAddress={initialAddress}
+          sample={sample}
           onStart={onStart}
           onDescribe={onDescribe}
         />,
@@ -182,6 +184,47 @@ describe("Website authoring method", () => {
     }
     return { host, choose, submit, type, onStart, onDescribe };
   }
+
+  it.each(["", sample])(
+    "fills the local train booking example from %s without running it",
+    async (url) => {
+      const { host, choose, submit, onStart, onDescribe } = await renderDescribe(url);
+      await choose("Describe steps");
+      const example = [...host.querySelectorAll("button")].find((button) =>
+        button.textContent?.includes("train booking"),
+      )!;
+      await act(async () => example.click());
+      expect(document.activeElement).toBe(host.querySelector("#new-test-goal"));
+      expect(onStart).not.toHaveBeenCalled();
+      expect(onDescribe).not.toHaveBeenCalled();
+      expect(host.querySelector("#new-test-goal-help")?.textContent).toContain(
+        "2 steps run locally without a model",
+      );
+      await act(async () => submit().click());
+      expect(onDescribe).toHaveBeenCalledWith(
+        'Click "Reserve seats"\nCheck "Booking confirmed" is visible',
+        sample,
+        undefined,
+      );
+    },
+  );
+
+  it("points out the first line that may call a model and updates when fixed", async () => {
+    const { host, choose, type, submit } = await renderDescribe();
+    await choose("Describe steps");
+    const hint = host.querySelector("#new-test-goal-help")!;
+    expect(hint.getAttribute("role")).toBe("status");
+    await type('Type "Boston" into "From"\nPress "Enter"\n\nCheck the results');
+    expect(hint.textContent).toContain("This test may use a model. Line 4");
+    expect(submit().disabled).toBe(false);
+    await type('Type "Boston" into "From"\nPress "Enter"\n\n"Results" is visible');
+    expect(hint.textContent).toContain("3 steps run locally without a model");
+    await type("name: Search\nsteps:\n  - Search for trains");
+    expect(hint.textContent).toContain("YAML");
+    await type("a".repeat(4001));
+    expect(submit().disabled).toBe(true);
+    expect(hint.textContent).toContain("4,000");
+  });
 
   it("explains an invalid address after Enter and clears the error when corrected", async () => {
     const { host, submit, onStart } = await renderDescribe();

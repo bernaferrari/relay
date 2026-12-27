@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { appendFile, copyFile, mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
-import { glob } from "node:fs/promises";
+import { glob, lstat, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const workspace = resolve(process.env.GITHUB_WORKSPACE || process.cwd());
-const resultsDirectory = join(workspace, ".relay-ci");
+// Self-hosted runners and multiple action steps can share a checkout.
+const resultsDirectory = join(workspace, ".relay-ci", randomUUID());
 const resultsFile = join(resultsDirectory, "results.json");
 const junitFile = join(resultsDirectory, "junit.xml");
 const cliLogFile = join(resultsDirectory, "relay-cli.log");
@@ -121,22 +123,100 @@ export function relayPackageSpec(version) {
 // ---------------------------------------------------------------------------
 // Relay CLI interface used by this action. Keep this block aligned with the
 // published CLI; do not add flags here until `relay ci --help` supports them.
-// Current source contract read from packages/cli/src/everyday-commands.ts:
+// The Playwright adapter accepts runner flags after the separator only.
+//   relay playwright run <directory> [relay options] -- [playwright options]
 //   relay ci [<app> | <folder of test files>]
 //     [--device ios|android|browser|<name>]
 //     [--output result.json] [--junit junit.xml]
 //   relay export <runId> --out <directory>
 // ---------------------------------------------------------------------------
-function ciCommandArguments(testsArgument, device) {
+export function ciCommandArguments(testsArgument, device, env = process.env) {
+  const args = [];
+  for (const [flag, value] of [
+    ["--workers", env.RELAY_CI_WORKERS],
+    ["--shard", env.RELAY_CI_SHARD],
+    ["--commit", env.RELAY_CI_COMMIT],
+    ["--build-id", env.RELAY_CI_BUILD_ID],
+  ]) {
+    if (!value) continue;
+    if (value.startsWith("-") || !value.trim()) throw new Error("Invalid " + flag + " value.");
+    args.push(flag, value);
+  }
+  if (env.RELAY_CI_COLD === "true") args.push("--cold");
+  if (env.RELAY_CI_REPRODUCE === "true") args.push("--reproduce-failures");
+  if (env.RELAY_CI_PROPOSE === "true") args.push("--propose-repairs");
   return [
     "ci",
     testsArgument,
     ...(device ? ["--device", device] : []),
+    ...args,
     "--output",
     resultsFile,
     "--junit",
     junitFile,
   ];
+}
+
+export function playwrightCommandArguments(directory, env = process.env) {
+  if (
+    env.RELAY_TESTS_INPUT?.trim() ||
+    env.RELAY_DEVICE?.trim() ||
+    env.RELAY_CI_COLD === "true" ||
+    env.RELAY_CI_PROPOSE === "true"
+  ) {
+    throw new Error(
+      "playwright-directory cannot be combined with tests, device, cold or propose-repairs.",
+    );
+  }
+  const args = [
+    "playwright",
+    "run",
+    directory,
+    "--output",
+    resultsFile,
+    "--junit",
+    junitFile,
+    "--export",
+    evidenceDirectory,
+  ];
+  const runner = [];
+  for (const [flag, value] of [
+    ["--commit", env.RELAY_CI_COMMIT],
+    ["--build-id", env.RELAY_CI_BUILD_ID],
+    ["--workers", env.RELAY_CI_WORKERS],
+    ["--shard", env.RELAY_CI_SHARD],
+    ["--project", env.RELAY_PLAYWRIGHT_PROJECT],
+  ]) {
+    if (!value) continue;
+    if (/^[\s-]|[\r\n]/u.test(value)) throw new Error("Invalid " + flag + " value.");
+    if (flag === "--workers" && (!/^[1-9]\d*$/u.test(value) || Number(value) > 64)) {
+      throw new Error("workers must be an integer between 1 and 64.");
+    }
+    if (flag === "--shard") {
+      const [index, count] = value.split("/").map(Number);
+      if (!/^[1-9]\d*\/[1-9]\d*$/u.test(value) || !Number.isSafeInteger(count) || index > count) {
+        throw new Error("shard must identify an existing slice, such as 1/3.");
+      }
+    }
+    if (flag === "--commit" || flag === "--build-id") args.push(flag, value);
+    else runner.push(flag + "=" + value);
+  }
+  if (env.RELAY_CI_REPRODUCE === "true") args.push("--reproduce-failures");
+  return runner.length ? [...args, "--", ...runner] : args;
+}
+
+async function resolveProject(directory) {
+  const path = await realpath(resolve(workspace, directory));
+  const local = relative(await realpath(workspace), path);
+  if (
+    local === ".." ||
+    local.startsWith(".." + sep) ||
+    isAbsolute(local) ||
+    !(await stat(path)).isDirectory()
+  ) {
+    throw new Error("playwright-directory must be a directory in the checkout.");
+  }
+  return { argument: path, matched: [directory], staged: false };
 }
 
 function exportCommandArguments(runId, outputDirectory) {
@@ -221,15 +301,19 @@ function numberValue(value) {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
-export function verdictFromReport(report, exitCode) {
-  if (!report || report.kind !== "relay-ci") return "error";
-  const totals = report.totals || {};
+export function verdictFromReport(report, exitCode = 0) {
+  if (report?.kind !== "relay-ci" || !report.totals) return "error";
+  const { totals } = report;
+  for (const key of ["passed", "failed", "blocked", "cancelled", "skipped", "pendingReview"]) {
+    if (totals[key] !== undefined && (!Number.isSafeInteger(totals[key]) || totals[key] < 0))
+      return "error";
+  }
   if (numberValue(totals.failed) > 0) return "failed";
   if (numberValue(totals.blocked) > 0) return "blocked";
   if (numberValue(totals.cancelled) > 0) return "cancelled";
   if (numberValue(totals.pendingReview) > 0) return "review-required";
-  if (numberValue(totals.passed) > 0) return "passed";
-  return exitCode === 0 ? "passed" : "blocked";
+  if (numberValue(totals.passed) > 0) return exitCode === 0 ? "passed" : "error";
+  return numberValue(totals.skipped) > 0 || totals.total === 0 ? "blocked" : "error";
 }
 
 async function tailText(path, maxCharacters = 4_000) {
@@ -245,13 +329,20 @@ async function writeEvidenceManifest(entries) {
   await writeFile(evidenceManifestFile, `${JSON.stringify(entries, null, 2)}\n`);
 }
 
-async function exportEvidence(report, packageSpec, npx, cwd) {
-  const verdicts = Array.isArray(report?.verdicts) ? report.verdicts : [];
+async function exportEvidence(report, packageSpec, npx, cwd, inline) {
+  const verdicts = Array.isArray(report?.verdicts) ? [...report.verdicts] : [];
+  for (const group of report?.investigations ?? []) {
+    for (const item of group.cases ?? []) {
+      if (item.repeat?.verdict) verdicts.push(item.repeat.verdict);
+    }
+  }
   const runs = [];
   const seen = new Set();
   for (const verdict of verdicts) {
     const runId = typeof verdict?.runId === "string" ? verdict.runId : "";
     if (!runId || seen.has(runId)) continue;
+    if (inline && !/^playwright-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(runId))
+      continue;
     seen.add(runId);
     runs.push({
       runId,
@@ -262,37 +353,42 @@ async function exportEvidence(report, packageSpec, npx, cwd) {
 
   const entries = [];
   for (const [index, run] of runs.entries()) {
-    const label = sanitizeFilePart(run.title, "run").slice(0, 48);
-    const shortRunId = sanitizeFilePart(run.runId, "run").slice(0, 12);
-    const folder = `${String(index + 1).padStart(2, "0")}-${label}-${shortRunId}`;
-    const outputDirectory = join(evidenceDirectory, folder);
-    const args = [
-      ...npx.args,
-      "-y",
-      packageSpec,
-      ...exportCommandArguments(run.runId, outputDirectory),
-    ];
-    // `relay export` prints the full evidence envelope on stdout even after
-    // writing the files. That duplicates large screenshots into the log, so
-    // stdout is consumed but not persisted; errors still come through stderr.
-    const result = await runCapture(npx.command, args, {
-      cwd,
-      logFile: cliLogFile,
-      echo: false,
-      includeStdout: false,
-    });
-    const tracePack = join(outputDirectory, "trace-pack.json");
-    const walkthrough = join(outputDirectory, "walkthrough.html");
-    const files = [
-      ...((await pathExists(tracePack)) ? ["trace-pack.json"] : []),
-      ...((await pathExists(walkthrough)) ? ["walkthrough.html"] : []),
-    ];
+    // The Playwright command exports its own local runs. Only saved tests
+    // have the server-side context used by the independent export command.
+    let folder = run.runId;
+    let exitCode;
+    if (!inline) {
+      const label = sanitizeFilePart(run.title, "run").slice(0, 48);
+      const shortRunId = sanitizeFilePart(run.runId, "run").slice(0, 12);
+      folder = `${String(index + 1).padStart(2, "0")}-${label}-${shortRunId}`;
+      const args = [
+        ...npx.args,
+        "-y",
+        packageSpec,
+        ...exportCommandArguments(run.runId, join(evidenceDirectory, folder)),
+      ];
+      // `relay export` prints the full evidence envelope on stdout even after
+      // writing the files. That duplicates large screenshots into the log, so
+      // stdout is consumed but not persisted; errors still come through stderr.
+      const result = await runCapture(npx.command, args, {
+        cwd,
+        logFile: cliLogFile,
+        echo: false,
+        includeStdout: false,
+      });
+      exitCode = result.code;
+    }
+    const files = [];
+    for (const name of ["trace-pack.json", "walkthrough.html"]) {
+      const info = await lstat(join(evidenceDirectory, folder, name)).catch(() => undefined);
+      if (info?.isFile() && info.size > 0) files.push(name);
+    }
     entries.push({
       runId: run.runId,
       title: run.title,
       status: run.status,
       path: `evidence/${folder}`,
-      exitCode: result.code,
+      exitCode,
       exported: files.includes("trace-pack.json") && files.includes("walkthrough.html"),
       files,
     });
@@ -319,35 +415,49 @@ async function main() {
   output("results-directory", resultsDirectory);
 
   try {
-    const testsInput = process.env.RELAY_TESTS_INPUT || ".relay/tests/*.yaml";
+    const directory = process.env.RELAY_PLAYWRIGHT_DIRECTORY?.trim();
+    if (!directory && process.env.RELAY_PLAYWRIGHT_PROJECT?.trim()) {
+      throw new Error("playwright-project requires playwright-directory.");
+    }
+    const testsInput = directory || process.env.RELAY_TESTS_INPUT || ".relay/tests/*.yaml";
     const relayVersion = process.env.RELAY_VERSION || "latest";
     const device = (process.env.RELAY_DEVICE || "").trim();
     const packageSpec = relayPackageSpec(relayVersion);
     const npx = await resolveNpxInvocation();
-    const resolution = await materializeTests(testsInput, { cwd: workspace });
+    const resolution = directory
+      ? await resolveProject(directory)
+      : await materializeTests(testsInput, { cwd: workspace });
 
     const ciArgs = [
       ...npx.args,
       "-y",
       packageSpec,
-      ...ciCommandArguments(resolution.argument, device),
+      ...(directory
+        ? playwrightCommandArguments(resolution.argument)
+        : ciCommandArguments(resolution.argument, device)),
     ];
     const ci = await runCapture(npx.command, ciArgs, { cwd: workspace, logFile: cliLogFile });
     const report = await readJson(resultsFile);
-    const reportIsValid =
-      report?.kind === "relay-ci" && report.totals && typeof report.totals === "object";
+    const verdict = verdictFromReport(report, ci.code);
 
     let evidenceEntries = [];
-    if (reportIsValid) {
-      evidenceEntries = await exportEvidence(report, packageSpec, npx, workspace);
+    if (verdict !== "error") {
+      evidenceEntries = await exportEvidence(
+        report,
+        packageSpec,
+        npx,
+        workspace,
+        Boolean(directory),
+      );
     } else {
       await writeEvidenceManifest([]);
-      const tail = await tailText(cliLogFile);
+      // Playwright output can include the tested app's data. Keep it out of PR comments.
+      const tail = directory ? "" : await tailText(cliLogFile);
       await writeActionError(
         [
-          `Relay exited with code ${ci.code} without a readable results.json.`,
+          `Relay exited with code ${ci.code} without a consistent results.json.`,
           report
-            ? "results.json exists but is not a relay-ci report."
+            ? "Check the report format and whether the CLI exited successfully after writing results."
             : "results.json was not written.",
           tail ? `\nLast Relay output:\n${tail.trim()}` : "",
         ]
@@ -356,12 +466,12 @@ async function main() {
       );
     }
 
-    const verdict = verdictFromReport(reportIsValid ? report : undefined, ci.code);
     const metadata = {
       schemaVersion: 1,
       kind: "relay-github-action",
       createdAt: new Date().toISOString(),
       tests: {
+        runner: directory ? "playwright" : "relay",
         input: testsInput,
         matched: resolution.matched,
         staged: resolution.staged,
@@ -386,7 +496,7 @@ async function main() {
       );
     }
 
-    output("exit-code", ci.code);
+    output("exit-code", ci.code || (verdict === "passed" ? 0 : 2));
     output("verdict", verdict);
     output("evidence-exported", metadata.evidence.exported);
   } catch (error) {

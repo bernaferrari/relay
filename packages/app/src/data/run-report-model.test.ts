@@ -115,6 +115,21 @@ it("retains upstream project authority on imported e2e Runs", () => {
   });
 });
 
+it("keeps Playwright source files distinct from replayable Relay recordings", () => {
+  const report = projectRunReport(
+    "playwright-run",
+    {
+      title: "Checkout",
+      outcome: "passed",
+      artifacts: [
+        { kind: "e2e-execution", data: { harness: "playwright", sourceFile: "checkout.spec.ts" } },
+      ],
+    },
+    {},
+  );
+  expect(report.codeExecution).toEqual({ harness: "playwright", sourceFile: "checkout.spec.ts" });
+});
+
 it("maps only in-capture taps with a known logical viewport", () => {
   const artifacts = [
     { kind: "video-start", capturedAt: 1000, data: { path: "video/run.mp4" } },

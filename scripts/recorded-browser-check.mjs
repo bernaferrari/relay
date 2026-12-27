@@ -14,11 +14,18 @@ import { resolveBrowserExecutable } from "../packages/core/src/browser/browser-e
 import { railDemo } from "../packages/server/src/rail-demo.ts";
 const reliability = process.argv.includes("--reliability");
 const firstReplay = process.argv.includes("--first-replay");
-const rail = firstReplay || reliability || process.argv.includes("--rail");
+const portable = process.argv.includes("--portable");
+const rail = firstReplay || reliability || portable || process.argv.includes("--rail");
 const stableRuns = reliability ? 100 : 1;
 const root = resolve(import.meta.dirname, "..");
 const { chromium } = createRequire(resolve(root, "packages/core/package.json"))("playwright-core");
 const workspace = await mkdtemp(resolve(tmpdir(), "relay-recorded-check-"));
+if (portable) {
+  for (const key of Object.keys(process.env)) {
+    if (/API_KEY|MODEL_PROVIDER|MODEL_BASE_URL|GITHUB_STEP_SUMMARY/u.test(key))
+      delete process.env[key];
+  }
+}
 Object.assign(process.env, {
   RELAY_WORKSPACE_ROOT: workspace,
   RELAY_STATE_DIR: resolve(workspace, ".relay"),
@@ -57,7 +64,9 @@ try {
       stdio: ["ignore", "pipe", "inherit"],
     },
   );
-  const [ready] = await once(service.stdout, "data", { signal: AbortSignal.timeout(45_000) });
+  const [ready] = await once(service.stdout, "data", {
+    signal: AbortSignal.timeout(portable ? 90_000 : 45_000),
+  });
   process.env.RELAY_URL = ready.toString().match(/http:\/\/127\.0\.0\.1:\d+/u)?.[0];
   assert.match(process.env.RELAY_URL, /^http:/u, ready.toString());
   renderer = await createVite({
@@ -169,7 +178,12 @@ try {
   await text(
     rail ? "Check “Booking confirmed” is on screen" : "Check “Done” is on screen",
   ).waitFor();
-  if (process.argv.includes("--agent")) {
+  if (portable) {
+    const { checkPortableRecording } = await import("./portable-browser-check.mjs");
+    await checkPortableRecording(page, (mode) => {
+      result = mode;
+    });
+  } else if (process.argv.includes("--agent")) {
     const { benchmarkAgent } = await import("./agent-live.mjs");
     await benchmarkAgent({
       root,

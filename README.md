@@ -1,6 +1,6 @@
 # Relay
 
-**Record a test once. Replay it from the app, a terminal, or a coding agent.** Relay drives a browser, Android device, or iPhone and saves the steps and screenshots locally. Recorded actions and visible-text checks work without a model key.
+**Record a test once. Replay it from the app, a terminal, or a coding agent.** Relay drives a browser, Android device, or iPhone and saves the steps and screenshots locally. Recordings and [local browser tests](#run-a-browser-test-from-git-without-a-model-key) work without a model key.
 
 [Quick start](#quick-start) · [First test](./docs/FIRST_TEST.md) · [Coding agents](#for-coding-agents) · [Documentation](https://relay-lime-pi.vercel.app/docs) · [MIT license](./LICENSE)
 
@@ -10,6 +10,10 @@
     <img src="./packages/site/public/images/rail-review.webp" width="100%" alt="Relay shows the recorded click on Reserve seats and a check for Booking confirmed." />
   </picture>
 </a>
+
+## Test a release
+
+Run an existing Playwright suite with `relay playwright run ./shop`, create a native Mac test under **New test → Desktop**, or split a saved suite across CI runners. In **Runs**, use **Coverage** to check a build and **Investigations** to inspect related failures. See [release testing](./packages/cli/README.md#release-testing-in-relay) for repeat attempts, repair proposals and issue delivery.
 
 ## Quick start
 
@@ -24,6 +28,30 @@ pnpm quick-start
 This prepares the device runtime, installs dependencies from the lockfile, checks your setup and starts Relay. If no supported browser is installed, the launcher downloads Chromium using Playwright. Open the local URL printed in the terminal. Next time, use `pnpm quick-start --launch-only`. Add `--desktop` to launch the desktop app. See [installation](./packages/site/content/docs/getting-started/installation.mdx) for manual setup.
 
 On a new workspace, choose **Try sample → Start recording**. Click **Reserve seats** and accept the suggested check for **Booking confirmed**. Choose **Stop and review**, name the test, save it and select **Run**. The bundled sample makes no real purchases. For a website of your own, use the address field or select a detected local port.
+
+### Run a browser test from Git without a model key
+
+Start the sample in a second terminal with `node examples/rail/server.mjs`. Run the [booking test](./examples/rail/booking.yaml) from the Relay checkout.
+
+```bash
+pnpm relay ci examples/rail/booking.yaml --device browser --confirm --junit booking.xml
+```
+
+```yaml
+name: Reserve train seats
+id: rail-reservation
+mode: local
+url: http://127.0.0.1:4173/
+steps:
+  - Click "Reserve seats"
+  - check: '"Booking confirmed" is visible'
+```
+
+Restart the sample with `--sold-out` and run the same command. The check fails and shows what appeared on screen. Each run keeps screenshots locally. The file is enough to repeat the test in a new workspace with the same website and a browser. Relay charges no fee per run. You supply the computer or CI runner.
+
+In **New test → Website → Describe steps**, choose **Try the train booking sample** or write one [quoted command](./packages/site/content/docs/agents/test-files.mdx) per line. The editor shows when the whole test can run locally. Choose **Create test → Run**. If Relay asks for approval, review the destination and steps before choosing **Allow and run once**. In YAML, `mode: local` rejects unsupported commands before execution.
+
+For your own app, run `relay init --url http://localhost:3000 --expect "Welcome"` from your project with a heading you expect to see. Review the generated file before running `relay ci .relay/tests/smoke.yaml --confirm`.
 
 ### Test different train booking outcomes
 
@@ -113,8 +141,8 @@ See [MCP setup](./packages/site/content/docs/agents/mcp.mdx) for Cursor, Codex, 
 ## Working with your own app
 
 - **[Record a flow](./packages/site/content/docs/workflows/recording.mdx).** Check for a message that appears only after a successful action, such as “Your order has been placed.” Avoid order numbers that change on every run.
-- **[Keep tests in Git](./packages/site/content/docs/agents/test-files.mdx).** **Save test** stores a recording in your workspace. Export YAML for version control. Recorded references need the original workspace. For a portable website test, write a URL and plain instructions.
-- **[Configure a model](./packages/site/content/docs/getting-started/installation.mdx).** Describing new steps or asking a model to judge a screen requires a provider. Model-assisted steps can send screen content to that provider. See [evidence and privacy](./packages/site/content/docs/reference/evidence.mdx).
+- **[Keep tests in Git](./packages/site/content/docs/agents/test-files.mdx).** For a simple browser recording, choose **More test actions → Copy portable YAML** or run `relay show "Reserve train seats" --portable > booking.yaml`. The file runs in a fresh workspace. Captured typing and unsupported steps block portable export. Standard YAML with recorded references still needs the original workspace.
+- **[Configure a model](./packages/site/content/docs/getting-started/installation.mdx).** Freeform actions and visual judgments require a provider. Model-assisted steps can send screen content to that provider. See [evidence and privacy](./packages/site/content/docs/reference/evidence.mdx).
 - **[Review screenshots](./packages/site/content/docs/workflows/review.mdx).** A text check can pass even when a button overlaps the price. Inspect the image before approving its appearance.
 - **[Explore the map](./packages/site/content/docs/workflows/map.mdx)** to see how screens connect, or [run a plan](./packages/site/content/docs/workflows/data-sets.mdx) across inputs and devices.
 
@@ -125,6 +153,7 @@ pnpm run check
 pnpm typecheck
 pnpm test
 pnpm test:recorded-browser
+pnpm test:portable
 pnpm dev:site
 ```
 

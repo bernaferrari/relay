@@ -61,6 +61,7 @@ export function TestEditorSelectedStep({
     <SelectedStepEditor
       key={`${selected.step.id}:${editorDocument.revision}`}
       entry={selected}
+      startUrl={editorDocument.test.startUrl}
       savedPaths={editorDocument.savedPaths}
       appMapId={editorDocument.appMapId}
       draft={stepDrafts[selected.step.id]}

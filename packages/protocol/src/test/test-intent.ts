@@ -90,6 +90,8 @@ export type UnresolvedTestBinding = {
   candidates?: AppMapTestBindingCandidate[];
   /** Run from its words (model taps an Action, a judge decides a Check). */
   fromText?: true;
+  /** Explicit local browser syntax. Invalid edits must never invoke a model. */
+  localBrowser?: true;
   /** Actions that last carried out these words; replayed before the model. */
   cache?: PlainEnglishStepCacheLegacy | PlainEnglishStepCacheV2;
 };

@@ -36,7 +36,7 @@ const createTestInput = z
       .max(100_000)
       .optional()
       .describe(
-        "A test file: name, url or app, and steps (plain text for actions, `check: ...` for checks). The same name updates the Test in place.",
+        "A file with name, url or app, and steps. Use mode: local with a URL and quoted commands for model-free browser tests. See relay_get_guide describe. The same name updates the Test in place.",
       ),
     url: z
       .string()

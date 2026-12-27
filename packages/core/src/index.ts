@@ -84,6 +84,7 @@ export * from "./evidence/evidence-triage.js";
 export * from "./discovery/goal-observation.js";
 export * from "./run/outcomes.js";
 export * from "./run/run-evidence.js";
+export * from "./run/imported-run-evidence.js";
 export * from "./run/run-observatory.js";
 export * from "./run/run-test-step-evidence.js";
 export * from "./offline/offline-run-replay.js";
@@ -284,6 +285,7 @@ export {
   type TestYaml,
   type TestYamlStep,
 } from "./recipe/test-yaml.js";
+export { portableTestYaml } from "./recipe/portable-test.js";
 
 export * from "./workspace/managed-fixtures.js";
 export * from "./recorded/recorded-control-label.js";

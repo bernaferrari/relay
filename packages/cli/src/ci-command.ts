@@ -13,8 +13,22 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import type { AppMap, AppMapScenarioTest } from "@relay/protocol";
-import type { WorkflowSnapshot } from "@relay/workflows";
+import type { RunTestOutcomeIntent, WorkflowSnapshot } from "@relay/workflows";
 import { createRelayOutcomeJobs } from "@relay/workflow-runners/outcomes";
+import {
+  canReproduce,
+  formatInvestigations,
+  investigateSuite,
+  type CiInvestigation,
+} from "./ci-investigations.js";
+import { formatRepairs, proposeCiRepairs, type RepairReport } from "./ci-repair.js";
+import {
+  prepareRepairVerification,
+  verifyRepairRun,
+  formatRepairVerification,
+  type RepairVerification,
+} from "./ci-verify-repair.js";
+import { shardSuite, type PoolOptions } from "./ci-pool.js";
 import { callerCwd } from "./caller-cwd.js";
 import { classifyError, ExitCode, UsageError } from "./errors.js";
 import {
@@ -40,7 +54,7 @@ import { waitForOutcome } from "./outcome-wait.js";
 import type { CliOutput } from "./output.js";
 import { testReadiness } from "./test-discovery.js";
 
-export type CiOptions = {
+export type CiOptions = PoolOptions & {
   app?: string;
   tests: string[];
   device?: string;
@@ -60,6 +74,11 @@ export type CiReport = {
   app: { id: string; name: string };
   device?: string;
   totals: CiTotals;
+  investigations: CiInvestigation[];
+  repairs?: RepairReport;
+  repairVerification?: RepairVerification;
+  sourceRevision?: RunTestOutcomeIntent["sourceRevision"];
+  shard?: PoolOptions["shard"];
   verdicts: Verdict[];
   skipped: CiSkipped[];
 };
@@ -128,6 +147,13 @@ export function ciExitCode(totals: CiTotals, interrupted: boolean): ExitCode {
   return totals.passed > 0 ? ExitCode.success : ExitCode.blocked;
 }
 
+type CiRequest = Pick<RunTestOutcomeIntent, "startup" | "sourceRevision" | "revision"> & {
+  appMapId: string;
+  testId: string;
+  targetId?: string;
+  confirmRisk?: true;
+};
+
 export async function runCiCommand(input: {
   options: CiOptions;
   client: OperationInvoker;
@@ -139,17 +165,24 @@ export async function runCiCommand(input: {
   signal: AbortSignal;
   pollIntervalMs: number;
   /** Start one Test and wait for it to settle. Tests replace the workflow façade. */
-  runTest?: (input: {
-    appMapId: string;
-    testId: string;
-    targetId?: string;
-    confirmRisk?: true;
-  }) => Promise<WorkflowSnapshot>;
+  runTest?: (input: CiRequest) => Promise<WorkflowSnapshot>;
 }): Promise<{ report: CiReport; exitCode: ExitCode; text: string }> {
   const { options, invoke, output, signal } = input;
   const config = readProjectConfig(input.env);
   const app = await chooseApp(invoke, options.app, config);
-  const { tests, skipped } = selectCiTests(app, options.tests);
+  const verification = options.verifyRepair
+    ? await prepareRepairVerification(invoke, app, options.verifyRepair)
+    : undefined;
+  const suite = verification
+    ? { tests: [verification.test], skipped: [] }
+    : selectCiTests(app, options.tests);
+  if (options.shard && options.shard.count > suite.tests.length) {
+    throw new UsageError(
+      "Use at most one shard per ready Test (" + suite.tests.length + " ready).",
+    );
+  }
+  const tests = shardSuite(suite.tests, options.shard);
+  const skipped = shardSuite(suite.skipped, options.shard);
   const deviceName = options.device ?? config.device;
   const browserStartUrl = config.url ?? tests.find((test) => test.startUrl)?.startUrl;
   const targetId = deviceName
@@ -159,12 +192,7 @@ export async function runCiCommand(input: {
     : undefined;
   const runTest =
     input.runTest ??
-    (async (request: {
-      appMapId: string;
-      testId: string;
-      targetId?: string;
-      confirmRisk?: true;
-    }) => {
+    (async (request: CiRequest) => {
       const jobs = createRelayOutcomeJobs(
         {
           invoke: (id, payload) => invoke(id, payload as Record<string, unknown>),
@@ -188,62 +216,89 @@ export async function runCiCommand(input: {
   // Tests pipeline through a bounded pool in suite order. Verdicts are
   // assembled by index afterwards, so parallel execution never reorders the
   // report, and a cancellation still leaves unpulled Tests unstarted.
-  const settled: (Verdict | undefined)[] = tests.map(() => undefined);
+  const settled: { testId: string; verdict: Verdict; repeat?: Verdict }[] = [];
   let interrupted = false;
   let cursor = 0;
+  let verificationSnapshot: WorkflowSnapshot | undefined;
+  const attempt = async (test: AppMapScenarioTest): Promise<Verdict> => {
+    try {
+      const result = await runTest({
+        appMapId: app.id,
+        testId: test.id,
+        ...(options.cold ? { startup: { mode: "cold" as const } } : {}),
+        ...(options.sourceRevision ? { sourceRevision: options.sourceRevision } : {}),
+        ...(options.reproduceFailures || verification ? { revision: { exact: app.revision } } : {}),
+        ...(targetId ? { targetId } : {}),
+        ...(options.confirmRisk ? { confirmRisk: true } : {}),
+      });
+      if (verification) verificationSnapshot = result;
+      const verdict = await readVerdict(input.client, result, signal);
+      if (!verdict || verdict.status === "running") return verdictWithoutRun(test, result);
+      return {
+        ...verdict,
+        title: verdict.title || test.name,
+        review: { pending: (result.kind === "run-test" ? result.review?.pending : undefined) ?? 0 },
+      };
+    } catch (error) {
+      const classified = classifyError(error);
+      if (classified.exitCode === ExitCode.cancellation || signal.aborted) {
+        interrupted = true;
+        return { runId: "", title: test.name, status: "cancelled", summary: "Stopped", steps: [] };
+      }
+      return {
+        runId: "",
+        title: test.name,
+        status: "blocked",
+        summary: "Relay could not run this Test",
+        reason: classified.message,
+        steps: [],
+      };
+    }
+  };
   const worker = async (): Promise<void> => {
     while (!interrupted && !signal.aborted) {
-      const index = cursor;
-      cursor += 1;
+      const index = cursor++;
       if (index >= tests.length) return;
       const test = tests[index]!;
       output.heartbeat(`[${index + 1}/${tests.length}] ${test.name}`);
-      try {
-        const result = await runTest({
-          appMapId: app.id,
-          testId: test.id,
-          ...(targetId ? { targetId } : {}),
-          ...(options.confirmRisk ? { confirmRisk: true } : {}),
-        });
-        const verdict = await readVerdict(input.client, result, signal);
-        settled[index] =
-          verdict && verdict.status !== "running"
-            ? {
-                ...verdict,
-                title: verdict.title || test.name,
-                review: {
-                  pending: (result.kind === "run-test" ? result.review?.pending : undefined) ?? 0,
-                },
-              }
-            : verdictWithoutRun(test, result);
-      } catch (error) {
-        const classified = classifyError(error);
-        if (classified.exitCode === ExitCode.cancellation || signal.aborted) {
-          interrupted = true;
-          settled[index] = {
-            runId: "",
-            title: test.name,
-            status: "cancelled",
-            summary: "Stopped",
-            steps: [],
-          };
-          return;
-        }
-        settled[index] = {
-          runId: "",
-          title: test.name,
-          status: "blocked",
-          summary: "Relay could not run this Test",
-          reason: classified.message,
-          steps: [],
-        };
+      const verdict = await attempt(test);
+      settled[index] = { testId: test.id, verdict };
+      if (options.reproduceFailures && !interrupted && !signal.aborted && canReproduce(verdict)) {
+        output.heartbeat("Rechecking " + test.name);
+        settled[index].repeat = await attempt(test);
       }
     }
   };
   await Promise.all(
-    Array.from({ length: Math.min(CI_START_CONCURRENCY, tests.length) }, () => worker()),
+    Array.from({ length: Math.min(options.workers ?? CI_START_CONCURRENCY, tests.length) }, () =>
+      worker(),
+    ),
   );
-  const verdicts: Verdict[] = settled.flatMap((verdict) => (verdict ? [verdict] : []));
+  const first = settled[0]?.verdict;
+  const repairVerification = verification
+    ? await verifyRepairRun(invoke, verification, verificationSnapshot, first)
+    : undefined;
+  // A passing run alone cannot establish the approved repair. Keep missing
+  // proof red in the table and JUnit too, preserving the distinct review gate.
+  if (
+    repairVerification?.status === "incomplete" &&
+    first?.status === "passed" &&
+    !first.review?.pending
+  ) {
+    first.status = "blocked";
+    first.summary = "Repair verification incomplete";
+    first.reason = repairVerification.reason;
+  }
+  const verdicts = settled.map(({ verdict }) => verdict);
+  const investigations = investigateSuite(app.id, settled);
+  const repairs =
+    options.proposeRepairs && !interrupted
+      ? await proposeCiRepairs(invoke, app, investigations, signal)
+      : undefined;
+  const findings =
+    formatInvestigations(investigations) +
+    formatRepairs(repairs, app.id) +
+    formatRepairVerification(repairVerification);
   const totals = ciTotals(verdicts, skipped.length);
   const report: CiReport = {
     schemaVersion: 1,
@@ -251,6 +306,11 @@ export async function runCiCommand(input: {
     app: { id: app.id, name: appName(app) },
     ...(targetId ? { device: targetId } : {}),
     totals,
+    investigations,
+    ...(repairs ? { repairs } : {}),
+    ...(repairVerification ? { repairVerification } : {}),
+    ...(options.sourceRevision ? { sourceRevision: options.sourceRevision } : {}),
+    ...(options.shard ? { shard: options.shard } : {}),
     verdicts,
     skipped,
   };
@@ -269,17 +329,17 @@ export async function runCiCommand(input: {
     const { appendFile } = await import("node:fs/promises");
     await appendFile(
       summaryPath,
-      ciMarkdown({ app: appName(app), verdicts, skipped, totals }),
+      ciMarkdown({ app: appName(app), verdicts, skipped, totals }) + findings,
     ).catch(() => undefined);
   }
   return {
     report,
-    exitCode: ciExitCode(totals, interrupted),
-    text: formatCiReport({ app: appName(app), verdicts, skipped, totals }),
+    exitCode: ciExitCode(totals, interrupted || signal.aborted),
+    text: formatCiReport({ app: appName(app), verdicts, skipped, totals }) + findings,
   };
 }
 
-async function writeReport(path: string, contents: string): Promise<void> {
+export async function writeReport(path: string, contents: string): Promise<void> {
   try {
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, contents);

@@ -23,6 +23,26 @@ import { inboxCommandDescriptors } from "./inbox-commands.js";
 import { laneCommandDescriptors } from "./lane-commands.js";
 
 export const cliOperationDescriptors: readonly CliOperationDescriptor[] = [
+  {
+    operationId: "issue.destinations",
+    exclusion: "ui-only",
+    reason: "External delivery is reviewed and confirmed in the Relay issue dialog.",
+  },
+  {
+    operationId: "issue.links",
+    exclusion: "ui-only",
+    reason: "Linked issues are available to administrators in the Relay issue dialog.",
+  },
+  {
+    operationId: "issue.status",
+    exclusion: "ui-only",
+    reason: "Linked issues are available to administrators in the Relay issue dialog.",
+  },
+  {
+    operationId: "issue.deliver",
+    exclusion: "ui-only",
+    reason: "External delivery is reviewed and confirmed in the Relay issue dialog.",
+  },
   mapped("e2e.project.list", path("e2e projects")),
   mapped("e2e.project.open", path("e2e open", ["path"])),
   mapped("e2e.project.refresh", path("e2e refresh", ["projectId"])),

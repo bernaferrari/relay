@@ -16,7 +16,9 @@ const relay = defineService({
     const dir = await mkdtemp(join(tmpdir(), "relay-desktop-test-"));
     const child = spawn(
       process.execPath,
-      ["--import", "tsx", "packages/server/src/index.ts", "--port", "0"],
+      process.env.RELAY_LIVE_RECORDER === "1"
+        ? ["packages/desktop/out/server/index.cjs", "--port", "0"]
+        : ["--import", "tsx", "packages/server/src/index.ts", "--port", "0"],
       {
         cwd: resolve("../../../.."),
         env: {
@@ -52,6 +54,9 @@ const relay = defineService({
 
 export default defineConfig({
   services: { relay },
+  ...(process.env.RELAY_LIVE_RECORDER === "1"
+    ? { tests: "recorder/*.e2e.ts", timeout: 180_000 }
+    : {}),
   ...(process.env.RELAY_LIVE_CHAT === "1" ? { tests: "live/*.e2e.ts", timeout: 480_000 } : {}),
   targets: [
     {

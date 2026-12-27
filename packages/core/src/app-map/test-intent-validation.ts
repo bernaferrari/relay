@@ -14,7 +14,7 @@ import {
   isRoutineSharingPolicy,
   isRoutineStartingStateFact,
 } from "@relay/protocol";
-import { BROWSER_ENGINES } from "@relay/protocol";
+import { BROWSER_ENGINES, localBrowserStepForIntent } from "@relay/protocol";
 import { validateRecipeSteps } from "../recipe/recipe-validation.js";
 import { parseRecipeNetworkStubs } from "../recipe/recipe-network-stubs.js";
 import { appMapFail } from "./errors.js";
@@ -84,9 +84,23 @@ function assertBinding(step: AppMapScenarioTestStep, label: string): void {
   if (binding.status === "unresolved") {
     allowedKeys(
       binding,
-      ["status", "reason", "candidates", "fromText", "cache"],
+      ["status", "reason", "candidates", "fromText", "cache", "localBrowser"],
       `${label}.binding`,
     );
+    if (binding.localBrowser !== undefined) {
+      const action =
+        step.kind === "instruction" || step.kind === "validation"
+          ? localBrowserStepForIntent(step.kind, step.intent)
+          : undefined;
+      if (
+        !action ||
+        binding.localBrowser !== true ||
+        binding.fromText !== true ||
+        binding.cache !== undefined
+      )
+        appMapFail("invalid-map", `${label} needs a valid local browser instruction or check`);
+      validateCanonicalStep(action, label);
+    }
     if (binding.cache !== undefined) {
       const cache = objectValue(binding.cache, `${label}.binding.cache`);
       allowedKeys(

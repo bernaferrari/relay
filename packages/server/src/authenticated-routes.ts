@@ -1,4 +1,5 @@
 import type { captureScreenshot } from "@relay/core";
+import { handleIssueDeliveryRoute } from "./issue-delivery-routes.js";
 import { handleE2EProjectRoute } from "./e2e/e2e-project-routes.js";
 import { handleEverydayRoute } from "./everyday-routes.js";
 import {
@@ -71,6 +72,7 @@ const authenticatedRoutes: readonly AuthenticatedRoute[] = [
   (input, { primary }) => handleActionRunRoute({ ...input, runtime: primary.jobs }),
   (input, { liveVideoStream, captureTargetScreenshot }) =>
     handleManualTargetRoute({ ...input, liveVideoStream, captureTargetScreenshot }),
+  handleIssueDeliveryRoute,
   handleE2EProjectRoute,
   handleEverydayRoute,
   handleLiveRunRoute,

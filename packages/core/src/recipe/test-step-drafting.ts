@@ -4,7 +4,13 @@
  * sentence becomes a step and verification phrasing becomes a Check.
  */
 import { z } from "zod";
-import { APP_MAP_TEST_INTENT_LIMITS, type AppMap } from "@relay/protocol";
+import {
+  APP_MAP_TEST_INTENT_LIMITS,
+  localBrowserSteps,
+  localBrowserStepForIntent,
+  type AppMap,
+} from "@relay/protocol";
+import { validateRecipeSteps } from "./recipe-validation.js";
 import { createModelClient } from "../model/model-provider.js";
 
 export type DraftedTestStep = { kind: "instruction" | "validation"; intent: string };
@@ -138,6 +144,16 @@ export async function draftTestSteps(input: {
 }): Promise<DraftedTest> {
   const goal = input.goal.trim();
   if (!goal) throw new Error("Describe what should work.");
+  const local = input.startUrl && localBrowserSteps(goal);
+  if (local) {
+    if (local.length > APP_MAP_TEST_INTENT_LIMITS.maxSteps)
+      throw new Error(`Use at most ${APP_MAP_TEST_INTENT_LIMITS.maxSteps} steps.`);
+    const [first] = validateRecipeSteps(
+      local.map(({ kind, intent }) => localBrowserStepForIntent(kind, intent)),
+    );
+    const name = first?.kind === "type" ? `Fill ${first.target?.label ?? "field"}` : goal;
+    return { name: draftTestName(name), steps: local, source: "lines" };
+  }
   const knownScreens = Object.values(input.appMap?.screens ?? {}).map((screen) => screen.title);
   const fallback = (): DraftedTest => ({
     name: draftTestName(goal),

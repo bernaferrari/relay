@@ -22,10 +22,9 @@ what it saw, and a screenshot.
    website address or the App. Relay writes Action and Check steps and saves
    the Test (read relay guide describe; MCP: relay_get_guide describe).
 2. Run it. The result is one verdict: passed, failed, blocked or cancelled.
-3. When a step must be exact, or must run without a model, record it (relay
-   guide record). Recorded steps, saved replay, screenshots and human review
-   need no model; steps written from words need a model key (OPENROUTER_API_KEY
-   or one saved in Settings).
+3. For a model-free website test, write one quoted command per line (relay
+   guide describe). You can also record actions and checks (relay guide
+   record). Freeform steps require a configured model.
 
 From a checkout, use pnpm relay for the commands below: describe a Test,
 run it on a browser (or ios, android, a device name), then run every ready
@@ -52,10 +51,12 @@ line. Give the website address for a web app, or the App's id or name when it
 already exists. Relay drafts Action steps (what to do) and Check steps (what
 must be true), finds or creates the App, and saves the Test.
 
-Run it right away. Actions are carried out by a model reading the screen, and
-Checks are judged against what Relay sees, so running needs a model key
-(OPENROUTER_API_KEY or one saved in Settings). Without a model, Relay splits
-your lines into steps but cannot run them until you record them.
+For a model-free browser test, give a website URL and one quoted command
+per line. Try Click "Reserve seats" followed on a new line by
+Check "Booking confirmed" is visible. Other commands include
+Type "Ada" into "Passenger", Press "Enter", Hover "Help", and
+Select "Lima" from "City". Use public test values only.
+Freeform actions and visual judgments need a model key in Settings.
 
 Read the verdict: passed, failed, blocked or cancelled, a one-line reason, and
 for a failed step what it expected, what it saw, and a screenshot. A failed
@@ -64,19 +65,17 @@ the step's words, then run again.
 
 A Test is also a small file you can keep in your repo and edit by hand:
 
-  name: Create an API key
-  url: https://shop.example/settings
+  name: Train reservation
+  mode: local
+  url: http://127.0.0.1:4173/
   steps:
-    - Open the API keys page
-    - Create a new API key
-    - check: The new key is listed
+    - Click "Reserve seats"
+    - check: '"Booking confirmed" is visible'
 
-Plain text is an Action, check: is a Check. Applying the file again with the
-same name (or id:) updates the Test in place and keeps any recorded step whose
-words did not change. Copy any Test as its file from the app's test menu.
-
-When a step must be exact, fast, or model-free, record it (relay guide record).
-Recording replaces guessing with the taps you made and the checks you added.
+Local mode rejects unsupported steps. It never calls a model. Omit mode for
+freeform steps or local recording references. Applying the same name or ID
+updates that Test. To move a simple recording to a fresh workspace use
+relay show "Train reservation" --portable. Recorded typing cannot be exported.
 
 MCP (qa): relay_create_test {goal, url | app} or {yaml} returns the Test and the exact
 relay_run_test call. relay_run_test waits for the verdict by default; pass
@@ -441,8 +440,9 @@ areas or Test ids when you know them). It runs the relevant ready Tests and
 returns their verdicts — a quick signal for you, not a merge decision; gated,
 human-approved merge checks use the Proof flow in the full profile.
 
-Steps written from words need a model key. When a step must be exact or
-model-free, record it with the device profile: relay_get_guide record covers
+For a model-free website test use YAML with mode: local as shown in
+relay_get_guide describe. Freeform steps need a model key. To record an
+exact flow, use the device profile. relay_get_guide record covers
 the action, check, stop, save, and repeat sequence. Each recording mutation
 uses workflowId and numeric expectedVersion from the latest returned workflow,
 subject to allowedNextActions. Use relay_list_devices with targetKind: device

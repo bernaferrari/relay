@@ -20,7 +20,8 @@ import {
   captureReviewQueueForRun,
   KeyedSerialQueue,
 } from "@relay/core";
-import type { E2EProject, E2EExecution } from "@relay/protocol";
+import type { E2EProject, E2EExecution, MacTest } from "@relay/protocol";
+import { createMacTestProject } from "./create-mac-test.js";
 import { projectE2ERuns } from "./e2e-run-projection.js";
 
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -49,6 +50,7 @@ export function createE2EProjectService(
   };
   const projectPath = (id: string) => join(root, "projects", `${safeId(id)}.json`);
   const executionPath = (id: string) => join(root, "executions", safeId(id), "execution.json");
+  const progressPath = (id: string) => join(root, "executions", safeId(id), "progress.json");
   async function project(id: string): Promise<E2EProject> {
     return JSON.parse(await readFile(projectPath(id), "utf8"));
   }
@@ -76,7 +78,12 @@ export function createE2EProjectService(
     for (const runId of value.runIds) {
       const run = await readPersistedRun(runId);
       if (!run) continue;
-      results.push({ runId, title: run.title ?? "e2e result", status: run.status });
+      results.push({
+        runId,
+        title: run.title ?? "e2e result",
+        status: run.status,
+        ...(run.status === "blocked" && run.error ? { blockedReason: run.error } : {}),
+      });
       const q = captureReviewQueueForRun(run).summary;
       pending += q.pending;
       accepted += q.accepted;
@@ -84,6 +91,19 @@ export function createE2EProjectService(
     }
     if (["running", "importing"].includes(view.status) && !active.has(id))
       view.status = "interrupted";
+    if (view.status === "running") {
+      try {
+        const labels = JSON.parse(await readFile(progressPath(id), "utf8"));
+        if (
+          Array.isArray(labels) &&
+          labels.length <= 8 &&
+          labels.every((label) => typeof label === "string" && label.length <= 256)
+        )
+          view.activeSteps = labels;
+      } catch {
+        // No named steps have started yet, or progress is unavailable.
+      }
+    }
     return { ...view, results, pendingReview: pending, accepted, issues };
   }
   async function config(path: string, chosen?: string) {
@@ -95,8 +115,12 @@ export function createE2EProjectService(
     }
     throw new Error("Choose an e2e configuration inside this project folder");
   }
-  async function open(path: string, trust: string, chosen?: string) {
+  async function open(path: string, trust: string, chosen?: string, createMacTest?: MacTest) {
     if (trust !== "trusted-project") throw new Error("Explicit project trust is required");
+    if (createMacTest) {
+      if (chosen) throw new Error("A new project supplies its own configuration.");
+      await createMacTestProject(path, createMacTest);
+    }
     const resolved = await pinnedE2EProject(path);
     const configFile = await config(resolved.root, chosen);
     const tests = await discoverE2EProject(resolved.root, configFile, AbortSignal.timeout(30_000));
@@ -279,7 +303,7 @@ export function createE2EProjectService(
     const evidence = join(directory, "import");
     await writeFile(
       configurationPath,
-      `import config from ${JSON.stringify(pathToFileURL(resolve(p.path, p.configFile)).href)};\nimport {relayReporter} from ${JSON.stringify(pathToFileURL(reporter).href)};\nexport default {...config,reporters:[...(config.reporters??['list']),relayReporter(${JSON.stringify({ directory: evidence, ...requirements })})]};\n`,
+      `import config from ${JSON.stringify(pathToFileURL(resolve(p.path, p.configFile)).href)};\nimport {relayReporter} from ${JSON.stringify(pathToFileURL(reporter).href)};\nexport default {...config,reporters:[...(config.reporters??['list']),relayReporter(${JSON.stringify({ directory: evidence, progressPath: progressPath(executionId), ...requirements })})]};\n`,
       { flag: "wx", mode: 0o600 },
     );
     const value: ExecutionRecord = {

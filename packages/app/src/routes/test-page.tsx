@@ -491,6 +491,12 @@ export function TestPage() {
         }
         appMapId={test.data?.appMapId}
         testName={editorDocument.data?.test.name ?? test.data?.name}
+        browserRecording={Boolean(
+          editorDocument.data?.recordedPlatforms?.includes("browser") &&
+          editorDocument.data.test.steps.some(
+            (step) => step.kind === "instruction" && step.binding.status === "resolved",
+          ),
+        )}
         testPresent={Boolean(test.data)}
         inPlan={typeof search.plan === "string"}
         activeRun={Boolean(activeRun || liveRunId)}

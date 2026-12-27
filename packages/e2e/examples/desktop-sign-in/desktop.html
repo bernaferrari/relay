@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Local desktop fixture</title>
+    <style>
+      body {
+        font: 16px system-ui;
+        color: #15253e;
+        margin: 34px auto;
+        max-width: 530px;
+      }
+      header {
+        color: #49617c;
+        font-size: 14px;
+      }
+      h1 {
+        margin: 8px 0 24px;
+        font-size: 26px;
+      }
+      section {
+        border-left: 3px solid #adbdd2;
+        padding-left: 14px;
+        margin-bottom: 18px;
+      }
+      section:last-child {
+        border-color: #27967b;
+      }
+      p {
+        margin: 4px 0 0;
+        font:
+          16px ui-monospace,
+          monospace;
+      }
+      strong {
+        font-weight: 600;
+        font-size: 14px;
+      }
+      form {
+        display: flex;
+        gap: 10px;
+        padding-top: 12px;
+      }
+      button,
+      input {
+        font: inherit;
+        border-radius: 8px;
+        padding: 10px 14px;
+      }
+      input {
+        flex: 1;
+        min-width: 0;
+        border: 1px solid #8296ac;
+      }
+      button {
+        background: #214bd8;
+        color: white;
+        border: 0;
+        padding-inline: 22px;
+      }
+    </style>
+  </head>
+  <body>
+    <header>Local fixture · Messages stay on this Mac</header>
+    <h1>Test workspace</h1>
+    <button id="sign-in">Sign in</button>
+    <main hidden>
+      <div aria-live="polite">
+        <section aria-label="You" hidden>
+          <strong>You</strong>
+          <p id="sent"></p>
+        </section>
+        <section aria-label="Local reply" hidden>
+          <strong>Local reply</strong>
+          <p id="reply"></p>
+        </section>
+      </div>
+      <form>
+        <input aria-label="Message" required placeholder="Send a local message" maxlength="120" />
+        <button>Send</button>
+      </form>
+    </main>
+    <script>
+      const signIn = document.querySelector("#sign-in");
+      const heading = document.querySelector("h1");
+      signIn.onclick = () => {
+        signIn.hidden = true;
+        window.open("/approve/{{grant}}", "_blank");
+        heading.textContent = "Continue in your browser";
+        async function check() {
+          const response = await fetch("/status/{{device}}");
+          if (response.status === 202) return setTimeout(check, 250);
+          if (!response.ok) return;
+          heading.textContent = await response.text();
+          document.querySelector("main").hidden = false;
+        }
+        check();
+      };
+      document.forms[0].onsubmit = async (event) => {
+        event.preventDefault();
+        const input = document.querySelector("input");
+        const sent = document.querySelector("#sent");
+        const reply = document.querySelector("#reply");
+        sent.textContent = input.value;
+        sent.parentElement.hidden = false;
+        reply.parentElement.hidden = true;
+        input.value = "";
+        const response = await fetch("/messages", { method: "POST", body: sent.textContent });
+        reply.textContent = response.ok ? await response.text() : "Message rejected";
+        reply.parentElement.hidden = false;
+      };
+    </script>
+  </body>
+</html>

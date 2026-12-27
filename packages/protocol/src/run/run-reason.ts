@@ -15,7 +15,7 @@ const QUOTED_TARGET = /\((?:label|text|identifier|id) "(.+?)"\)/u;
 /** Exact runner phrasings seen in persisted runs, as sentences a person can repeat. */
 const PHRASES: readonly [RegExp, (match: RegExpExecArray, line: string) => string][] = [
   [
-    /^"(?:text|label) "(.+)"" not visible after (\d+)s$/u,
+    /^"(?:text|label) "(.+)"" not visible after (\d+(?:\.\d+)?)s$/u,
     (match) => `“${match[1]}” did not appear within ${match[2]} seconds.`,
   ],
   [
@@ -170,7 +170,7 @@ export function visibleCheckEvidence(
     typeof error !== "string"
   )
     return;
-  const match = /^expect: "text "(.+)"" not visible after (\d+)s$/u.exec(error);
+  const match = /^expect: "text "(.+)"" not visible after (\d+(?:\.\d+)?)s$/u.exec(error);
   if (!match || step.title !== `check text "${match[1]}" visible`) return;
   const headings = new Set<string>();
   for (const artifact of artifacts) {

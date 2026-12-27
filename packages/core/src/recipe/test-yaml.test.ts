@@ -243,3 +243,48 @@ test("recorded checks stay bound to the exact local step or fail before replacem
   );
   assert.deepEqual(stepsFromYaml("order", parsed.steps.reverse(), steps), [steps[1], steps[0]]);
 });
+
+const localFile = `name: Train reservation
+mode: local
+url: http://localhost:4173/
+steps:
+  - Click "Reserve seats"
+  - check: '"Booking confirmed" is visible'
+`;
+
+test("a local file round-trips without a recording, cache or model", () => {
+  const file = parseTestYaml(localFile);
+  const steps = stepsFromYaml("booking", file.steps);
+  assert.equal(steps.length, 2);
+  assert.ok(
+    steps.every((step) => step.binding.status === "unresolved" && step.binding.localBrowser),
+  );
+  const exported = testToYaml({ name: file.name, startUrl: file.url, steps } as never, "booking");
+  assert.deepEqual(parseTestYaml(exported), file);
+  assert.deepEqual(stepsFromYaml("booking", parseTestYaml(exported).steps, steps), steps);
+  assert.doesNotMatch(exported, /recorded:|app:|cache:/u);
+  assert.throws(
+    () =>
+      stepsFromYaml("booking", file.steps, [
+        {
+          ...steps[0],
+          binding: { status: "resolved", kind: "connections", connectionIds: ["c1"] },
+        } as never,
+      ]),
+    /new ID/u,
+  );
+});
+
+test("local files reject anything that would require guessing or a model", () => {
+  for (const [before, after, issue] of [
+    ["mode: local", "mode: auto", /mode/u],
+    ["url: http://localhost:4173/", "app: rail", /url/u],
+    ["http://localhost:4173/", "https://localhost:bad/", /url/u],
+    ["http://localhost:4173/", "http://user:pass@localhost/", /credentials/u],
+    ['Click "Reserve seats"', "Book the train", /Step 1/u],
+    ['Click "Reserve seats"', 'Type "abc" into "Password"', /secret reference/u],
+    ['Click "Reserve seats"', 'do: Click "Reserve seats"\n    recorded: x', /Step 1/u],
+    ["check: '\"Booking confirmed\" is visible'", 'check: Click "Remove"', /Step 2/u],
+  ] as const)
+    assert.throws(() => parseTestYaml(localFile.replace(before, after)), issue);
+});

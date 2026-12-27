@@ -23,7 +23,7 @@ export function useNewTestSetup(
     spaces?: readonly ProductBrowserSpace[];
   },
 ) {
-  const [choice, setSetupMode] = useState<"website" | "detailed">();
+  const [choice, setSetupMode] = useState<"website" | "detailed" | "desktop">();
   const [address, setBrowserUrl] = useState<string | undefined>(input.requestedSite);
   const setupMode = choice ?? (input.deviceOnly ? "detailed" : initialSetupMode(input));
   const savedAddress =

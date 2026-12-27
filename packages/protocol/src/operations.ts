@@ -264,6 +264,17 @@ export const operationDefinitions = [
   ...authoringOperationDefinitions,
   ...scheduleOperationDefinitions,
   ...managedFixtureOperationDefinitions,
+  query("issue.destinations", "List issue and message destinations", "/issues/destinations"),
+  query("issue.links", "List linked issues", "/issues/links", { minimumRole: "admin" }),
+  command("issue.status", "Refresh linked issue status", "POST", "/issues/status", {
+    minimumRole: "admin",
+    idempotency: "inherent",
+  }),
+  command("issue.deliver", "Send reviewed issue draft", "POST", "/issues/deliver", {
+    minimumRole: "admin",
+    confirmation: "confirm",
+    idempotency: "inherent",
+  }),
   ...e2eOperationDefinitions,
   ...discoveryOperationDefinitions,
   query("job.list", "List jobs", "/jobs", { category: "execution" }),

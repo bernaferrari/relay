@@ -142,7 +142,14 @@ export function RunReportActions({
           Review result
         </Button>
       ) : null}
-      {report.codeExecution ? (
+      {report.codeExecution?.harness === "playwright" ? (
+        <span
+          className="max-w-60 truncate text-sm text-muted-foreground"
+          title={report.codeExecution.sourceFile}
+        >
+          {report.codeExecution.sourceFile ?? "Playwright"}
+        </span>
+      ) : report.codeExecution ? (
         <Button
           nativeButton={false}
           variant="outline"

@@ -7,6 +7,7 @@ import { useNewTestSetup, useNewTestTargets } from "./use-new-test-setup";
 import { NewTestSetupProblem, useNewTestDeviceRecovery } from "./use-new-test-device-recovery";
 import { NewTestDetailedSetup } from "./new-test-detailed-setup";
 import { NewTestTargetMode } from "./new-test-target-mode";
+import { NewTestDesktop } from "./new-test-desktop";
 import { useWebsiteAccountPreference } from "./use-website-account-preference";
 import { useDescribeWebsiteTest, useWebsiteApp } from "./use-website-test-start";
 import {
@@ -85,6 +86,7 @@ export function NewTestPage() {
   const [creatingApp, setCreatingApp] = useState(false);
   const [startup] = useState(createRecordingSetupAdmission);
   const [quickProgress, setQuickProgress] = useState<string>();
+  const [desktopBusy, setDesktopBusy] = useState(false);
   const [wantsDevice, setWantsDevice] = useState(
     search.targetKind === "device" ||
       Boolean(requestedOriginApplication && !/^https?:\/\//iu.test(requestedOriginApplication)),
@@ -272,7 +274,7 @@ export function NewTestPage() {
     service: productService,
     attempt: previewAttempt,
     mode: setupMode,
-    enabled: search.view !== "review",
+    enabled: search.view !== "review" && setupMode !== "desktop",
     onSnapshot: (state) => {
       setPreviewStatus(state.status);
       setPreviewIssue(
@@ -479,7 +481,7 @@ export function NewTestPage() {
     <WorkbenchPage className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-card !p-0">
       <div className="flex min-h-0 flex-1 flex-col">
         <AuthoringHeader
-          phase="setup"
+          phase={setupMode === "desktop" ? undefined : "setup"}
           title="New test"
           back={
             <Button
@@ -494,15 +496,24 @@ export function NewTestPage() {
           center={
             !startsFromPath && !blocksNewRecording ? (
               <NewTestTargetMode
-                device={
-                  setupMode === "detailed" && (deviceOnly || selectedTarget?.kind === "device")
+                value={
+                  setupMode === "desktop"
+                    ? "desktop"
+                    : setupMode === "detailed" && (deviceOnly || selectedTarget?.kind === "device")
+                      ? "device"
+                      : "website"
                 }
-                disabled={begin.isPending || reconnectPreview.isPending || Boolean(quickProgress)}
-                onChange={(device) => {
+                disabled={
+                  desktopBusy ||
+                  begin.isPending ||
+                  reconnectPreview.isPending ||
+                  Boolean(quickProgress)
+                }
+                onChange={(mode) => {
                   if (!startup.mayEdit()) return;
-                  setWantsDevice(device);
-                  setSetupMode(device ? "detailed" : "website");
-                  if (device && selectedTarget?.kind === "browser") chooseTarget("");
+                  setWantsDevice(mode === "device");
+                  setSetupMode(mode === "device" ? "detailed" : mode);
+                  if (mode === "device" && selectedTarget?.kind === "browser") chooseTarget("");
                 }}
               />
             ) : null
@@ -580,6 +591,7 @@ export function NewTestPage() {
           }
         />
 
+        {setupMode === "desktop" && setupOpen ? <NewTestDesktop onBusy={setDesktopBusy} /> : null}
         {setupMode === "website" && setupOpen ? (
           <NewTestQuickStart
             recent={recentWebsites(savedBrowsers.data ?? [])}

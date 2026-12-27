@@ -14,6 +14,24 @@ const api: ElectronAPI = {
   setLaneCookie: (input) => ipcRenderer.invoke("lane-tab-set-cookie", input),
   getLaneCookies: (input) => ipcRenderer.invoke("lane-tab-cookies", input),
 
+  desktopRecorder:
+    process.platform === "darwin"
+      ? {
+          choosePath: (kind) => ipcRenderer.invoke("desktop-record:choose", kind),
+          start: (app) => ipcRenderer.invoke("desktop-record:start", app),
+          stop: () => ipcRenderer.invoke("desktop-record:stop"),
+          subscribe(listener) {
+            const handler = (
+              _event: Electron.IpcRendererEvent,
+              event: Parameters<typeof listener>[0],
+            ) => listener(event);
+            ipcRenderer.on("desktop-record:event", handler);
+            return () => {
+              ipcRenderer.removeListener("desktop-record:event", handler);
+            };
+          },
+        }
+      : undefined,
   openXcode: () => ipcRenderer.invoke("open-xcode"),
 
   notify: (title, body) => {

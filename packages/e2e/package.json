@@ -4,13 +4,18 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./browser-sign-in": "./src/browser-sign-in.ts"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node --import tsx --test \"src/**/*.test.ts\"",
-    "test:upstream": "tsx scripts/verify-upstream.ts"
+    "test:upstream": "tsx scripts/verify-upstream.ts",
+    "test:desktop-sign-in": "node --import tsx --test --test-concurrency=1 scripts/browser-sign-in.test.ts && cd examples/desktop-sign-in && E2E_TELEMETRY_DISABLED=1 e2e run"
+  },
+  "dependencies": {
+    "playwright-core": "^1.66.1"
   },
   "devDependencies": {
     "@e2e-dev/desktop": "0.1.1",

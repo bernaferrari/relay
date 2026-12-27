@@ -16,20 +16,25 @@ import { randomUUID } from "node:crypto";
 import { parseDocument, stringify } from "yaml";
 import {
   APP_MAP_TEST_INTENT_LIMITS,
+  localBrowserBinding,
+  localBrowserStepForIntent,
   type AppMapScenarioTest,
   type AppMapScenarioTestStep,
   type RecipeNetworkStub,
 } from "@relay/protocol";
+import { validateRecipeSteps } from "./recipe-validation.js";
 import { parseRecipeNetworkStubs } from "./recipe-network-stubs.js";
 
 export type TestYamlStep = {
   kind: "instruction" | "validation";
   intent: string;
   recorded?: string;
+  localBrowser?: true;
 };
 
 export type TestYaml = {
   name: string;
+  mode?: "local";
   id?: string;
   app?: string;
   url?: string;
@@ -44,7 +49,7 @@ export class TestYamlError extends Error {
   }
 }
 
-const KEYS = new Set(["name", "id", "app", "url", "stubs", "steps"]);
+const KEYS = new Set(["name", "id", "app", "url", "stubs", "steps", "mode"]);
 
 function text(value: unknown, where: string): string {
   if (typeof value !== "string" || !value.trim())
@@ -62,13 +67,24 @@ export function parseTestYaml(source: string): TestYaml {
   const unknown = Object.keys(record).filter((key) => !KEYS.has(key));
   if (unknown.length)
     throw new TestYamlError(
-      `Unknown field${unknown.length === 1 ? "" : "s"} ${unknown.map((key) => `\`${key}\``).join(", ")}. Use name, app, url, id, stubs, steps.`,
+      `Unknown field${unknown.length === 1 ? "" : "s"} ${unknown.map((key) => `\`${key}\``).join(", ")}. Use name, app, url, id, stubs, steps, mode.`,
     );
   const name = text(record.name, "`name`");
   if (name.length > 200) throw new TestYamlError("`name` must be under 200 characters.");
   const url = record.url === undefined ? undefined : text(record.url, "`url`");
   if (url && !/^https?:\/\/\S+$/iu.test(url))
     throw new TestYamlError("`url` must start with http:// or https://");
+  if (record.mode !== undefined && record.mode !== "local")
+    throw new TestYamlError(
+      "The only supported mode is `local`. Omit it for description-based tests.",
+    );
+  if (record.mode === "local") {
+    const website = url && URL.parse(url);
+    if (!website || website.username || website.password)
+      throw new TestYamlError(
+        "Local browser tests need a valid website (`url`) without credentials.",
+      );
+  }
   const app = record.app === undefined ? undefined : text(record.app, "`app`");
   const id = record.id === undefined ? undefined : text(record.id, "`id`");
   if (id && !/^[A-Za-z0-9][\w.-]{0,127}$/u.test(id))
@@ -111,10 +127,27 @@ export function parseTestYaml(source: string): TestYaml {
       throw new TestYamlError(
         `Step ${index + 1} must be under ${APP_MAP_TEST_INTENT_LIMITS.maxIntentLength + 1} characters.`,
       );
+  if (record.mode === "local") {
+    const commands = steps.map((step, index) => {
+      const command = localBrowserStepForIntent(step.kind, step.intent);
+      if (!command || step.recorded)
+        throw new TestYamlError(
+          `Step ${index + 1} needs a local browser command. Use Click "Save" or check: '"Saved" is visible'.`,
+        );
+      step.localBrowser = true;
+      return command;
+    });
+    try {
+      validateRecipeSteps(commands);
+    } catch (error) {
+      throw new TestYamlError(error instanceof Error ? error.message : String(error));
+    }
+  }
   if (!app && !url)
     throw new TestYamlError("Say which app (`app`) or which website the test opens (`url`).");
   return {
     name,
+    ...(record.mode === "local" ? { mode: "local" as const } : {}),
     ...(id ? { id } : {}),
     ...(app ? { app } : {}),
     ...(url ? { url } : {}),
@@ -141,9 +174,18 @@ function needsLocalStep(step: AppMapScenarioTestStep) {
   );
 }
 
+function localStep(step: AppMapScenarioTestStep) {
+  return step.binding.status === "unresolved" && step.binding.localBrowser === true;
+}
+
 /** Keep local replay bindings explicit without exporting session data. */
 export function testToYaml(test: AppMapScenarioTest, appName: string, testId?: string): string {
   requireLinearSteps(test.steps);
+  const local = test.steps.some(localStep);
+  if (local && (!test.startUrl || !test.steps.every(localStep)))
+    throw new TestYamlError(
+      "A local browser file needs a website and only local steps. Edit this mixed test in Relay.",
+    );
   const steps = test.steps.map((step) => {
     if (needsLocalStep(step))
       return { [step.kind === "validation" ? "check" : "do"]: step.intent, recorded: step.id };
@@ -152,6 +194,7 @@ export function testToYaml(test: AppMapScenarioTest, appName: string, testId?: s
   return stringify(
     {
       name: test.name,
+      ...(local ? { mode: "local" } : {}),
       ...(testId ? { id: testId } : {}),
       ...(!test.startUrl || test.steps.some(needsLocalStep) ? { app: appName } : {}),
       ...(test.startUrl ? { url: test.startUrl } : {}),
@@ -173,6 +216,13 @@ export function stepsFromYaml(
   existing: readonly AppMapScenarioTestStep[] = [],
 ): AppMapScenarioTestStep[] {
   requireLinearSteps(existing);
+  if (
+    wanted.some((step) => step.localBrowser) &&
+    existing.some((step) => !localStep(step) || step.execution?.status === "disabled")
+  )
+    throw new TestYamlError(
+      "This ID belongs to a different or disabled test. Use a new ID to keep the original test intact.",
+    );
   const reserved = new Set(wanted.map((step) => step.recorded).filter(Boolean));
   const available = [...existing];
   return wanted.map((step, index) => {
@@ -181,6 +231,7 @@ export function stepsFromYaml(
         (step.recorded
           ? candidate.id === step.recorded && needsLocalStep(candidate)
           : !reserved.has(candidate.id)) &&
+        localStep(candidate) === Boolean(step.localBrowser) &&
         candidate.kind === step.kind &&
         candidate.intent.trim() === step.intent,
     );
@@ -193,11 +244,13 @@ export function stepsFromYaml(
       id: `${testId}-step-${index + 1}-${randomUUID().slice(0, 8)}`,
       kind: step.kind,
       intent: step.intent,
-      binding: {
-        status: "unresolved",
-        reason: "Runs from its description. Record it to make it faster and exact.",
-        fromText: true,
-      },
+      binding: step.localBrowser
+        ? localBrowserBinding()
+        : {
+            status: "unresolved",
+            reason: "Runs from its description. Record it to make it faster and exact.",
+            fromText: true,
+          },
     } as AppMapScenarioTestStep;
   });
 }

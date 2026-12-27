@@ -1,7 +1,8 @@
+import { runComparisonKey } from "./run-comparison-key.js";
 import { runFailureSummary } from "./run-failure-summary.js";
 import { captureReviewQueueForRun } from "../capture/capture-review-queue.js";
 import { runSummaryLineage } from "./run-matrix-case.js";
-import type { RunSummary } from "@relay/protocol";
+import { hasFlakyExecution, type RunSummary } from "@relay/protocol";
 import { catalogSummaryPage, rebuildRunCatalog } from "./run-catalog.js";
 import type { PersistedRun } from "./run-store.js";
 
@@ -61,8 +62,11 @@ export type PersistedRunSummaryPageInput = RunSummaryPageInput & {
 function persistedSummary(run: PersistedRun): RunSummary {
   const lineage = runSummaryLineage(run);
   const failureSummary = runFailureSummary(run);
+  const comparisonKey = runComparisonKey(run);
   return {
     ...lineage,
+    ...(comparisonKey ? { comparisonKey } : {}),
+    ...(hasFlakyExecution(run.artifacts) ? { flaky: true } : {}),
     ...(failureSummary ? { failureSummary } : {}),
     captureSummary: captureReviewQueueForRun(run).summary,
     id: run.id,
@@ -76,6 +80,7 @@ function persistedSummary(run: PersistedRun): RunSummary {
     ...(run.platform ? { platform: run.platform } : {}),
     ...(run.serial ? { serial: run.serial } : {}),
     ...(run.targetProfile?.id ? { targetProfileId: run.targetProfile.id } : {}),
+    ...(run.appVersion ? { appVersion: run.appVersion } : {}),
     ...(run.outcome ? { outcome: run.outcome } : {}),
     ...(run.sourceRevision ? { sourceRevision: run.sourceRevision } : {}),
     ...(run.review ? { review: run.review } : {}),

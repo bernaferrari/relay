@@ -20,19 +20,22 @@ export const projectConfigHelp = `Project defaults (relay.json, or .relay/config
   app and device apply to run, ci, tests, and record; url applies to new.`;
 
 const usage: Record<string, string> = {
-  init: `relay init [--url <url>] [--force] [--agent codex|claude|cursor] [--verify [--confirm]]
+  init: `relay init [--url <url>] [--expect "text"] [--force] [--agent codex|claude|cursor] [--verify [--confirm]]
 
 Create a starter test and optionally connect your coding agent.
 
 Detects a local web project and writes .relay/config.json and .relay/tests/smoke.yaml.
 Existing files are kept unless --force is passed. Mobile projects get recording instructions.
+--expect checks visible text locally without a model key. A different existing starter stops setup.
 --agent installs project-local MCP settings and a skill, then checks the connector.
 Start Relay first for the live check. Existing agent settings are preserved.
---verify saves and runs only .relay/tests/smoke.yaml on a browser. A model may receive screen content.
+--verify saves and runs only .relay/tests/smoke.yaml in a browser. Add --confirm to approve
+the run after reviewing the test and URL. Model-backed checks may send screen content to a provider.
 
 Examples:
   relay init
   relay init --url http://127.0.0.1:3000
+  relay init --url http://127.0.0.1:3000 --expect "Welcome" --agent codex --verify --confirm
   relay ci .relay/tests --confirm`,
   new: `relay new "<what should work>" [--url <website>] [--app <name>] [--name <test name>]
 relay new --file <test.yaml>
@@ -40,18 +43,34 @@ relay new --file <test.yaml>
 Describe what should work in plain English; Relay writes the steps and saves
 the Test. Give --url for a website (the app is created on first use) or --app
 for an existing app. --file saves a test file as written.
+For a website, use one quoted command per line to run locally without a model.
+Try Click "Save" and Check "Saved" is visible. See relay guide describe.
 
 Examples:
   relay new "Add a shirt to the cart and check the total" --url https://shop.example.com
   relay new "Sign in and open settings" --app Shop`,
   ci: `relay ci [<app> | <folder of test files>] [--test <name>]... [--device ios|android|browser|<name>]
+         [--commit SHA [--build-id ID]] [--cold]
+         [--workers N] [--shard INDEX/COUNT] [--reproduce-failures] [--propose-repairs]
          [--confirm] [--output result.json] [--junit junit.xml] [--json]
+  relay ci <app> --verify-repair <proposal-id> [--device <name>] [--output result.json]
 
-Runs every ready Test of the app one after another (or only the --test ones),
+Runs ready Tests concurrently (or only the --test ones),
 waits for each, and prints one table. Tests that are not ready yet are listed
 as skipped and do not fail the build.
 
---output writes {totals, verdicts, skipped}; each verdict has status, summary,
+--commit and --build-id identify the source and build under test.
+--cold requests a cold start for each attempt.
+--workers limits concurrent starts per host (1 to 64, default 8).
+--shard 1/3 runs the first of three slices of the same suite across hosts.
+--reproduce-failures repeats each eligible failed Test once, including its
+actions. Use only with repeatable data. The first verdict still gates CI.
+--propose-repairs submits observed replacement controls for review. It
+never accepts a change, disables a check or updates a baseline.
+--verify-repair runs only the original saved Test on the approved selector
+revision. Missing proof or a failed check keeps CI red. Review separately
+before running this command. Omit test files, sharding and repeat flags.
+--output writes totals, verdicts, skipped Tests and grouped investigations; each verdict has status, summary,
 and every step's expected and saw. --junit writes JUnit XML for CI dashboards.
 --confirm accepts once-per-run guarded risk, such as opening the website under
 test; destructive and human-only steps still do not run.
@@ -73,22 +92,35 @@ Examples:
 
 Saves test files (and every .yaml under a folder). A file looks like:
 
-  name: Create an API key
-  url: https://shop.example/settings
+  name: Train reservation
+  mode: local
+  url: http://127.0.0.1:4173/
   steps:
-    - Open the API keys page
-    - Create a new API key
-    - check: The new key is listed
+    - Click "Reserve seats"
+    - check: '"Booking confirmed" is visible'
+
+Local mode runs quoted browser steps without a model and rejects unsupported
+commands. Omit mode for descriptions that need a model or existing recordings.
 
 Plain text is an Action, check: is a Check. The same name (or id:) updates the
 test in place. Steps with a recorded field require the original workspace
 and unchanged action or check text. A missing recording stops the update.`,
-  show: `relay show "<test name>" [--app <name>]
+  show: `relay show "<test name>" [--app <name>] [--portable [--url <website>]]
 
 Prints a linear test as YAML. A recorded field points to a local step.
 The file does not include the recording itself. Use a URL and plain steps
 for a test you can share across workspaces. Edit branches, loops, manual
-steps and modules in the app.`,
+steps and modules in the app.
+
+--portable converts a simple browser recording into a separate model-free
+test. It copies named clicks, hovers, key presses and visible-text checks.
+Review settings and screenshot baselines stay in the original workspace.
+Supply --url to change the starting page or replace a missing browser.
+Relay stops if any step needs the original workspace or includes typed input.
+Review the URL, labels and checks before sharing the file.
+
+  relay show "Reserve seats" --portable --url http://127.0.0.1:4173 > seats.yaml
+  relay ci seats.yaml --device browser --confirm`,
   fix: `relay fix <runId> [<step>]
 
 Writes a ready-to-paste prompt for a coding agent (Claude Code, Cursor,

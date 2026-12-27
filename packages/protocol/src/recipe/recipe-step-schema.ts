@@ -303,6 +303,7 @@ const tapStepSchema = z
   .object({
     ...recipeStepMetadataShape,
     kind: z.literal("tap"),
+    browserExact: z.literal(true).optional(),
     target: stepTargetSchema,
     expectedApp: z.string().optional(),
     fallbackTargets: z.array(stepTargetSchema).optional(),
@@ -429,6 +430,7 @@ const recipeStepSchemaUnion = z.union([
     .object({
       ...recipeStepMetadataShape,
       kind: z.literal("expect"),
+      browserExact: z.literal(true).optional(),
       target: stepTargetSchema,
       condition: z.enum(["visible", "gone"]),
       timeoutMs: z.number().optional(),

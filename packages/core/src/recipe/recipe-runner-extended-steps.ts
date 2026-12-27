@@ -1,6 +1,14 @@
 import type { Device } from "../device/device.js";
 import { scrollBrowserHorizontal } from "../browser/browser-actuation.js";
-import { replaceText, scrollDown, scrollUp, sleep, snapshot, typeText } from "../device/device.js";
+import {
+  pressExactBrowserLabel,
+  replaceText,
+  scrollDown,
+  scrollUp,
+  sleep,
+  snapshot,
+  typeText,
+} from "../device/device.js";
 import { cooperativeCheckpoint } from "../execution/control.js";
 import { now } from "../collaboration/events.js";
 import {
@@ -104,6 +112,7 @@ export async function runTapStep(
   step: Extract<RecipeStep, { kind: "tap" }>,
   ctx: RecipeStepContext,
 ): Promise<void> {
+  if (step.browserExact) return pressExactBrowserLabel(device, step.target.label ?? "");
   if (step.gesture === "hold") return longPressRecordedTarget(device, step, ctx);
   const multi = step.gesture === "multi";
   await tapRecordedTarget(

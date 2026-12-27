@@ -66,6 +66,8 @@ export type RouteDefinition = {
   back: "history";
   allowedSearchKeys: readonly (
     | "plan"
+    | "history"
+    | "build"
     | "planApp"
     | "e2eProject"
     | "item"
@@ -190,7 +192,15 @@ export const ROUTE_DEFINITIONS = [
     ["view", "step", "screen"],
   ),
   d("/review", "/runs", "Review", "Run", "runs", "review-run", ["app", "view", "item", "filter"]),
-  d("/runs", "/tests", "Runs", "Run", "runs", "review-run", ["status", "app", "test", "view", "q"]),
+  d("/runs", "/tests", "Runs", "Run", "runs", "review-run", [
+    "status",
+    "app",
+    "test",
+    "view",
+    "q",
+    "history",
+    "build",
+  ]),
   d("/runs/:runId", "/runs", "Run", "Run", "runs", "inspect-run", [
     "returnTo",
     "plan",

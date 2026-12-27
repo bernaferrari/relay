@@ -379,10 +379,11 @@ async function startServerWithStateLease(
   });
   await pruneIosVideoTakes();
   assertSafeBinding(host, token, externalIdentityVerifier);
-  if (!isLoopbackHost(host) && !redaction.enabled) {
+  const localTrusted = isLoopbackHost(host) && !opts.requireAuthentication;
+  if (!localTrusted && !redaction.enabled) {
     throw new Error("Refusing a non-local binding while evidence redaction is disabled");
   }
-  assertExplicitRemoteServiceTokenScope(host, token);
+  assertExplicitRemoteServiceTokenScope(host, token, opts.requireAuthentication);
   const targetRuntimeScope = createTargetRuntimeScope(targetDriverRegistry);
   const sse = createSseHub(CORS_HEADERS);
   const requestHandlers = createRequestHandlerLifecycle();
@@ -393,7 +394,7 @@ async function startServerWithStateLease(
           handleRequest(req, res, {
             token,
             externalIdentityVerifier,
-            localTrusted: isLoopbackHost(host),
+            localTrusted,
             browserOrigins,
             sse,
             authoringRuntime: opts.authoringRuntime,

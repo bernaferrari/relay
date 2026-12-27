@@ -7,7 +7,53 @@ Use YAML for a small, readable list of instructions. Use [recording](/docs/workf
 
 Follow [installation](/docs/getting-started/installation) to set `RELAY_CLI`, then run the examples from your project folder.
 
-## Write a Test
+## Run a browser test without a model
+
+Use `mode: local` to run in a new workspace without a recording, model key or Relay account. Keep the test in Git. In the Relay checkout, run `node examples/rail/server.mjs` and open another terminal to try this file.
+
+```yaml title="booking.yaml"
+name: Reserve train seats
+id: rail-reservation
+mode: local
+url: http://127.0.0.1:4173/
+steps:
+  - Click "Reserve seats"
+  - check: '"Booking confirmed" is visible'
+```
+
+```bash
+node "$RELAY_CLI" ci booking.yaml --device browser --confirm --junit booking.xml
+```
+
+Use `--confirm` after reviewing the starting address and actions. Relay saves each completed step’s screenshot locally. Restart the sample with `--sold-out` and repeat the command to see the failed check. CI exits with code 1 on a test failure.
+
+### Supported commands
+
+| Command | What happens |
+| --- | --- |
+| `Click "Reserve seats"` | Click the control with that name. Ambiguous names stop the test. |
+| `Type "Ada" into "Passenger"` | Replace the field contents with a public test value. Keep credentials out of these files. |
+| `Select "Lima" from "City"` | Choose the named option from an HTML select. |
+| `Hover "Help"` | Move the pointer over the named control. |
+| `Press "Enter"` | Send Enter, Tab, Escape, Backspace or an arrow key such as ArrowDown. |
+| `check: '"Paid" is visible'` | Wait up to 10 seconds for matching visible text. “Not Paid” does not pass. |
+| `check: '"Paid" is visible within 2500ms'` | Set the wait in milliseconds, from 1 to 900000. |
+
+Use double quotes around labels and values. The outer single quotes on a check keep the double quotes intact in YAML. Local mode requires a URL and stops on unsupported instructions. It never asks a model to interpret the file. For a first check on another site, `node "$RELAY_CLI" init --url http://localhost:3000 --expect "Welcome"` writes a local starter in `.relay/tests/smoke.yaml`.
+
+In **Describe steps** or an agent's `relay_create_test` goal, provide a website and put one command on each line. For a check, write `Check "Paid" is visible`. A list that includes a freeform step may use a model.
+
+### Export a recording for another workspace
+
+Open the saved browser test, choose **More test actions → Copy portable YAML** and paste the result into `booking.yaml`. To set a different starting address, use the CLI.
+
+```bash
+node "$RELAY_CLI" show "Reserve train seats" --portable --url http://127.0.0.1:4173 > booking.yaml
+```
+
+This creates a separate test ID and copies named clicks, hovers, individual keys and visible-text checks. The exported test uses exact matching. Review it against your site before sharing. You can omit `--url` when Relay can recover a suitable starting page. Choose a public URL without credentials, query strings or fragments. Recorded typing, saved sign-ins, and unsupported steps block export. Screenshot baselines and review settings stay in the original workspace.
+
+## Write a freeform Test
 
 Save this as `settings.yaml`. Replace the URL with your test website and adapt the steps to its interface.
 
@@ -32,12 +78,13 @@ node "$RELAY_CLI" apply ./settings.yaml
 node "$RELAY_CLI" run settings-opens --device browser --out ./evidence
 ```
 
-`apply` saves the Test; it does not execute it. New or changed description-based steps need a configured model during execution. Applying YAML does not make those steps model-free. After a passing Run, successful browser actions and directly visible checks can replay through [saved paths](/docs/workflows/saved-paths); native actions and visual checks still evaluate live. To choose exact interactions yourself, record them and verify a replay.
+`apply` saves the Test; it does not execute it. With no `mode` field, new or changed description-based steps need a configured model during execution. After a passing Run, successful browser actions and directly visible checks can replay through [saved paths](/docs/workflows/saved-paths); native actions and visual checks still evaluate live. To choose exact interactions yourself, record them and verify a replay.
 
 ## Supported fields
 
 | Field   | Meaning                                                                     |
 | ------- | --------------------------------------------------------------------------- |
+| `mode` | Optional. Use `local` for quoted website commands only. |
 | `name`  | Required display name.                                                      |
 | `id`    | Optional stable ID. Keep it when renaming or updating the same Test.        |
 | `url`   | Website address beginning with `http://` or `https://`.                     |
@@ -63,7 +110,7 @@ steps:
     recorded: step-123
 ```
 
-That ID points to the original step in your local workspace. Keep the reference and its instruction together when applying the file there. A Git checkout alone cannot replay the captured interaction. For a portable test, write plain `do` and `check` steps with a website URL and configure a model for their first run.
+That ID points to the original step in your local workspace. Keep the reference and its instruction together when applying the file there. A Git checkout alone cannot replay the captured interaction. Use `--portable` for supported recordings or write a new local test.
 
 Relay refuses to export or replace tests containing decisions, loops, manual steps or modules. Edit these tests in the workspace to preserve their structure. Screenshots and run history stay local.
 

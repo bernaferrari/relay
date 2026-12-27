@@ -53,7 +53,7 @@ export type SettingsProductService = {
     options?: { provider?: string; baseURL?: string },
   ): Promise<{ configured: boolean; source: string; provider?: string }>;
   androidSetup(): Promise<unknown>;
-  /** Optional for existing settings fixture adapters; production exposes the read-only integration seam. */
+  /** Optional for existing settings fixture adapters; production supports reviewed delivery. */
   integrations?: IntegrationsProductService;
 };
 

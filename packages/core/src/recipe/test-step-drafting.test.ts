@@ -95,3 +95,33 @@ test("a written list is kept as-is and model failures fall back to lines", async
   }
   await assert.rejects(() => draftTestSteps({ goal: " " }), /Describe what should work/);
 });
+
+test("a local website draft bypasses a configured provider and never splits quoted text", async () => {
+  let calls = 0;
+  const unregister = registerTestStepDrafter(async () => {
+    calls++;
+    throw new Error("should not reach a provider");
+  });
+  try {
+    const startUrl = "http://localhost:4173/";
+    const intent = 'Type "A  B. Then C" into "Search"';
+    const single = await draftTestSteps({ goal: intent, startUrl });
+    assert.equal(single.name, "Fill Search");
+    assert.deepEqual(single.steps, [{ kind: "instruction", intent }]);
+    assert.equal(single.source, "lines");
+    const many = await draftTestSteps({
+      goal: Array(20).fill('Click "I should continue"').join("\n") + '\nCheck "Success" is visible',
+      startUrl,
+    });
+    assert.equal(many.steps.length, 21);
+    assert.equal(many.steps[0]?.kind, "instruction");
+    assert.equal(many.steps[20]?.kind, "validation");
+    await assert.rejects(
+      draftTestSteps({ goal: 'Type "abc" into "Password"', startUrl }),
+      /secret reference/u,
+    );
+    assert.equal(calls, 0);
+  } finally {
+    unregister();
+  }
+});

@@ -1,3 +1,4 @@
+import { runComparisonKey, runTargetProfileId } from "./run-comparison-key.js";
 import { runFailureSummary } from "./run-failure-summary.js";
 import { readCommittedRunManifest } from "./run-manifest.js";
 import {
@@ -9,7 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import type { RunReview, RunSummary } from "@relay/protocol";
-import { parseOptionalSourceRevision } from "@relay/protocol";
+import { hasFlakyExecution, parseOptionalSourceRevision } from "@relay/protocol";
 
 export type CatalogRecord = RunSummary & { dir: string };
 
@@ -100,7 +101,15 @@ function database(root: string): DatabaseSync {
     db.exec("ALTER TABLE runs ADD COLUMN matrix_case_json TEXT");
   if (!columns.some((column) => column.name === "failure_summary"))
     db.exec("ALTER TABLE runs ADD COLUMN failure_summary TEXT");
-  db.exec("PRAGMA user_version=6");
+  if (!columns.some((column) => column.name === "upstream_flaky"))
+    db.exec("ALTER TABLE runs ADD COLUMN upstream_flaky INTEGER");
+  if (!columns.some((column) => column.name === "comparison_key"))
+    db.exec("ALTER TABLE runs ADD COLUMN comparison_key TEXT");
+  if (!columns.some((column) => column.name === "target_profile_id"))
+    db.exec("ALTER TABLE runs ADD COLUMN target_profile_id TEXT");
+  if (!columns.some((column) => column.name === "app_version"))
+    db.exec("ALTER TABLE runs ADD COLUMN app_version TEXT");
+  db.exec("PRAGMA user_version=9");
   return db;
 }
 
@@ -110,9 +119,42 @@ const SUMMARY_MIGRATION_KEYS = [
   "capture-summary-v1",
   "matrix-case-v2",
   "failure-summary-v1",
+  "run-comparison-v2",
 ] as const;
 /** Screenshot counts re-read under the "first capture on a passing run" policy. */
 const PASSING_RUN_POLICY_KEY = "capture-summary-explicit-review-v2";
+const FLAKY_EXECUTION_KEY = "upstream-flaky-v1";
+
+/** Only pre-migration code runs can have an unindexed runner verdict. */
+async function reprojectFlakyExecutions(root: string) {
+  const db = database(root);
+  try {
+    const rows = db
+      .prepare(`
+      SELECT id, dir, written_at FROM runs
+      WHERE upstream_flaky IS NULL AND (action GLOB 'e2e:*' OR action GLOB 'playwright:*')
+    `)
+      .all() as Array<{ id: string; dir: string; written_at: number }>;
+    const update = db.prepare(
+      "UPDATE runs SET upstream_flaky=? WHERE id=? AND written_at=? AND upstream_flaky IS NULL",
+    );
+    for (const row of rows) {
+      let run: { artifacts?: unknown; id?: unknown; writtenAt?: unknown };
+      try {
+        run = JSON.parse((await readCommittedRunManifest(row.dir)).raw);
+      } catch {
+        continue;
+      }
+      if (run?.id === row.id && run.writtenAt === row.written_at)
+        update.run(Number(hasFlakyExecution(run.artifacts)), row.id, row.written_at);
+    }
+    db.prepare("INSERT OR REPLACE INTO metadata(key,value) VALUES(?, '1')").run(
+      FLAKY_EXECUTION_KEY,
+    );
+  } finally {
+    db.close();
+  }
+}
 
 /**
  * Passing runs recorded before the review policy still list their first
@@ -154,7 +196,8 @@ async function summaryDatabase(root: string): Promise<DatabaseSync> {
     Boolean(db.prepare("SELECT value FROM metadata WHERE key=?").get(key));
   const backfill = !SUMMARY_MIGRATION_KEYS.every(recorded);
   const reproject = !recorded(PASSING_RUN_POLICY_KEY);
-  if (!backfill && !reproject) return db;
+  const reindexFlaky = !recorded(FLAKY_EXECUTION_KEY);
+  if (!backfill && !reproject && !reindexFlaky) return db;
   db.close();
   const key = resolve(root);
   let migration = summaryMigrations.get(key);
@@ -172,7 +215,8 @@ async function summaryDatabase(root: string): Promise<DatabaseSync> {
           migrated.close();
         }
       }
-      await reprojectPassingRunSummaries(root);
+      if (reproject || backfill) await reprojectPassingRunSummaries(root);
+      if (reindexFlaky) await reprojectFlakyExecutions(root);
     })();
     summaryMigrations.set(key, migration);
   }
@@ -186,6 +230,14 @@ async function summaryDatabase(root: string): Promise<DatabaseSync> {
 
 function rowToRecord(row: Record<string, unknown>): CatalogRecord {
   return {
+    ...(row.comparison_key
+      ? { comparisonKey: requiredText(row.comparison_key, "comparison_key") }
+      : {}),
+    ...(row.target_profile_id
+      ? { targetProfileId: requiredText(row.target_profile_id, "target_profile_id") }
+      : {}),
+    ...(row.app_version ? { appVersion: requiredText(row.app_version, "app_version") } : {}),
+    ...(row.upstream_flaky === 1 ? { flaky: true } : {}),
     ...(row.matrix_case_json
       ? { matrixCase: JSON.parse(requiredText(row.matrix_case_json, "matrix_case_json")) }
       : {}),
@@ -295,6 +347,9 @@ export async function indexRun(
   let backfillTransaction = false;
   try {
     const lineage = runSummaryLineage(run);
+    const comparisonKey = runComparisonKey(run) ?? null;
+    const targetProfileId = runTargetProfileId(run) ?? null;
+    const appVersion = optionalText(run.appVersion, "appVersion");
     // Lock before checking existence so a concurrent normal index cannot turn
     // this historical insert into an overwrite of current mutable Run state.
     if (options.backfillSummariesOnly) {
@@ -305,12 +360,24 @@ export async function indexRun(
           UPDATE runs SET
             capture_summary_json=COALESCE(capture_summary_json, ?),
             source_test_json=?, matrix_case_json=?,
+            comparison_key=CASE WHEN written_at=? THEN ? ELSE comparison_key END,
+            target_profile_id=CASE WHEN written_at=? THEN ? ELSE target_profile_id END,
+            app_version=CASE WHEN written_at=? THEN ? ELSE app_version END,
+            upstream_flaky=CASE WHEN written_at=? THEN ? ELSE upstream_flaky END,
             failure_summary=CASE WHEN written_at=? AND outcome IS ? THEN ? ELSE failure_summary END
           WHERE id=?
         `).run(
           JSON.stringify(captureReviewQueueForRun(run as CaptureReviewRun).summary),
           JSON.stringify(lineage.sourceTest) ?? null,
           JSON.stringify(lineage.matrixCase) ?? null,
+          Number(run.writtenAt),
+          comparisonKey,
+          Number(run.writtenAt),
+          targetProfileId,
+          Number(run.writtenAt),
+          appVersion,
+          Number(run.writtenAt),
+          Number(hasFlakyExecution(run.artifacts)),
           Number(run.writtenAt),
           optionalText(run.outcome, "outcome"),
           runFailureSummary(run) ?? null,
@@ -360,8 +427,8 @@ export async function indexRun(
       INSERT INTO runs (
         id, dir, action, title, status, outcome, review_json, platform, serial, batch_id,
         queued_at, started_at, finished_at, duration_ms, written_at, frame_count,
-        artifact_count, artifact_bytes, storage_bytes, evidence_complete, source_revision_json, source_test_json, capture_summary_json, matrix_case_json, failure_summary
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        artifact_count, artifact_bytes, storage_bytes, evidence_complete, source_revision_json, source_test_json, capture_summary_json, matrix_case_json, failure_summary, upstream_flaky, comparison_key, target_profile_id, app_version
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         dir=excluded.dir, action=excluded.action, title=excluded.title, status=excluded.status,
         outcome=excluded.outcome, review_json=excluded.review_json, platform=excluded.platform, serial=excluded.serial,
@@ -370,7 +437,8 @@ export async function indexRun(
         written_at=excluded.written_at, frame_count=excluded.frame_count,
         artifact_count=excluded.artifact_count, artifact_bytes=excluded.artifact_bytes,
         storage_bytes=excluded.storage_bytes, evidence_complete=excluded.evidence_complete,
-        source_revision_json=excluded.source_revision_json, source_test_json=excluded.source_test_json, capture_summary_json=excluded.capture_summary_json, matrix_case_json=excluded.matrix_case_json, failure_summary=excluded.failure_summary
+        source_revision_json=excluded.source_revision_json, source_test_json=excluded.source_test_json, capture_summary_json=excluded.capture_summary_json, matrix_case_json=excluded.matrix_case_json, failure_summary=excluded.failure_summary, upstream_flaky=excluded.upstream_flaky, comparison_key=excluded.comparison_key,
+        target_profile_id=excluded.target_profile_id, app_version=excluded.app_version
     `).run(
       String(run.id),
       String(run.dir),
@@ -397,6 +465,10 @@ export async function indexRun(
       JSON.stringify(captureReviewQueueForRun(run as CaptureReviewRun).summary),
       JSON.stringify(lineage.matrixCase) ?? null,
       runFailureSummary(run) ?? null,
+      Number(hasFlakyExecution(run.artifacts)),
+      comparisonKey,
+      targetProfileId,
+      appVersion,
     );
     db.prepare("DELETE FROM surface_comparisons WHERE run_id=?").run(String(run.id));
     const insertSurfaceComparison = db.prepare(`

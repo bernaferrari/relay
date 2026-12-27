@@ -1,8 +1,8 @@
 import type { EvidenceChannel, EvidenceManifest } from "@relay/protocol";
-import type { PersistedRun } from "@relay/core";
+import type { PersistedRun } from "./run-store.js";
 
 /** Describe only retained evidence. Upstream diagnostics are not invented as native collectors. */
-export function e2eRunEvidence(
+export function importedRunEvidence(
   run: Pick<
     PersistedRun,
     "id" | "platform" | "serial" | "startedAt" | "finishedAt" | "frames" | "artifacts"

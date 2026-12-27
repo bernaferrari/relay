@@ -411,7 +411,7 @@ test("Run list applies public views after the server-scoped query", async () => 
   assert.deepEqual(scripted.invocations[0]?.input, { appMapId: "app-one" });
 });
 
-test("Complete run history follows the canonical opaque cursor", async () => {
+test("Complete run history keeps the full page size across opaque cursors", async () => {
   const map = app("app-one", "Shopping", { ready: scenario("ready", "Checkout") });
   const scripted = createScriptedRelayClient([
     {
@@ -448,9 +448,25 @@ test("Complete run history follows the canonical opaque cursor", async () => {
     scripted.invocations.slice(0, 2).map((item) => item.input),
     [
       { appMapId: "app-one", limit: 200 },
-      { appMapId: "app-one", cursor: "cursor-page-2" },
+      { appMapId: "app-one", cursor: "cursor-page-2", limit: 200 },
     ],
   );
+});
+
+test("Complete history still stops at the page cap without an app filter", async () => {
+  const scripted = createScriptedRelayClient(
+    Array.from({ length: 100 }, (_, index) => ({
+      id: "run.list" as const,
+      output: { runs: [], nextCursor: "page-" + (index + 2) },
+    })),
+  );
+  await assert.rejects(
+    createProductCatalog(scripted.client).listRunsComplete!(),
+    /bounded pagination window/u,
+  );
+  assert.equal(scripted.invocations.length, 100);
+  assert.deepEqual(scripted.invocations[0]?.input, { limit: 200 });
+  assert.deepEqual(scripted.invocations.at(-1)?.input, { cursor: "page-100", limit: 200 });
 });
 
 test("latest run view keeps one newest durable run per test", async () => {
@@ -628,4 +644,20 @@ test("a run Relay could not finish is blocked, not failed; an uncertain one need
     projected.filter((item) => productRunPhaseDidNotPass(item.phase)).map((item) => item.id),
     ["product", "harness", "legacy"],
   );
+});
+
+test("retains upstream flakiness independently of the final passing outcome", () => {
+  const result = run({
+    id: "one",
+    action: "e2e:project:case",
+    status: "succeeded",
+    outcome: "passed",
+    queuedAt: 1,
+    flaky: true,
+  });
+  const [summary] = projectProductRuns([result]);
+  assert.equal(summary?.flaky, true);
+  assert.equal(summary?.outcome, "passed");
+  const [other] = projectProductRuns([{ ...result, flaky: undefined }]);
+  assert.equal(other?.flaky, undefined);
 });

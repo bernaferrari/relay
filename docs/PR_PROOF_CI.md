@@ -7,12 +7,13 @@ simulator, or browser, and fails the build when a Test fails. One command does i
 relay ci <app> --output result.json --junit junit.xml
 ```
 
-It runs every ready Test of the app one after another (or only `--test "<name>"`, repeatable),
-waits for each, prints one table, and writes:
+Relay starts up to eight ready tests concurrently. Repeat `--test "<name>"` to select specific tests.
+See [release testing](../packages/cli/README.md#release-testing-in-relay) for sharding, build filters, repeat attempts and reviewed repairs.
 
-- `result.json`: `{ totals, verdicts, skipped }`; each verdict has `status`, `summary`, `reason`,
-  `runId`, and every step's `expected`, `saw`, and `screenshot`;
-- `junit.xml`: one test case per Test for CI dashboards.
+Relay prints a table and writes both reports.
+
+- `result.json` includes totals, verdicts, skipped tests and investigations with step evidence when available.
+- `junit.xml` lists one case per test for CI dashboards.
 
 Tests that are not ready yet (drafts, steps still to record) are listed as skipped and do not fail
 the build. `--device ios|android|browser|<name>` picks the device; a `relay.json` with

@@ -49,7 +49,6 @@ export { DEFAULT_HUMAN_CHECKPOINT_TIMEOUT_MS } from "./recipe-runner-readiness.j
 import {
   awaitAndroidSemanticReadiness,
   isAndroidSemanticReadinessTarget,
-  pollUntil,
 } from "./recipe-runner-readiness.js";
 import {
   pressKey,
@@ -91,10 +90,8 @@ import {
 } from "../device/still-screen-wait.js";
 import {
   boundRecipeWaitMs,
-  RecipeAssertionError,
   RECIPE_TRANSIENT_PRESENCE_DRAIN_MS,
   RECIPE_TRANSIENT_PRESENCE_SLEEP_MS,
-  TargetVisibleWaitTimeoutError,
 } from "./recipe-wait-policy.js";
 import { isIosRunnerPresenceDrainError } from "../ios/ios-runtime-recovery.js";
 import {
@@ -106,6 +103,7 @@ import {
   runUploadStep,
 } from "./recipe-runner-qa-steps.js";
 import { labelsForIdentifierPrefix, labelsForScope } from "./recipe-target-match.js";
+import { runExpectStep } from "./recipe-runner-expect.js";
 import { runLayoutAssertionStep } from "./recipe-runner-layout-assertion.js";
 import { runTourStep } from "./recipe-runner-tour.js";
 import { captureRecipeScreenshot, runExpectScreenStep } from "./recipe-runner-screen.js";
@@ -240,51 +238,9 @@ async function runRequiredRecipeStep(
     case "wait-response":
       await waitForResponseCompletion(device, step, ctx);
       break;
-    case "expect": {
-      const target = step.target;
-      const timeout = boundRecipeWaitMs(step.timeoutMs, DEFAULT_EXPECT_TIMEOUT_MS);
-      const timeoutSec = Math.round(timeout / 1000);
-      const label = describeTarget(target);
-
-      if (step.condition === "visible") {
-        try {
-          if (!target.identifier && !target.ref && !target.label && !target.text) {
-            throw new Error(`expect: target has no identifier/ref/label/text`);
-          }
-          await waitForTargetVisible({
-            present: () => targetPresent(device, target, ctx.recordingIosAppBundleId),
-            captureFingerprint: () => captureStillScreenFingerprint(device),
-            sleep: (ms) => sleep(ms, device),
-            timeoutMs: timeout,
-            kind: "expect",
-            expected: label,
-            log: ctx.log,
-            isTransientPresenceError: isIosRunnerPresenceDrainError,
-            transientBudgetMs: RECIPE_TRANSIENT_PRESENCE_DRAIN_MS,
-            transientSleepMs: RECIPE_TRANSIENT_PRESENCE_SLEEP_MS,
-          });
-        } catch (err) {
-          if (isCancel(err)) throw err;
-          // Transport/runner failures retain their original receipt. Only the
-          // wait loop exhausting the authored condition budget is an assertion.
-          if (!(err instanceof TargetVisibleWaitTimeoutError)) throw err;
-          throw new RecipeAssertionError(`expect: "${label}" not visible after ${timeoutSec}s`);
-        }
-      } else {
-        // condition === "gone": poll until the target no longer resolves.
-        const end = Date.now() + timeout;
-        if (
-          !(await pollUntil(
-            device,
-            end,
-            async () => !(await targetPresent(device, target, ctx.recordingIosAppBundleId)),
-          ))
-        ) {
-          throw new RecipeAssertionError(`expect: "${label}" still visible after ${timeoutSec}s`);
-        }
-      }
+    case "expect":
+      await runExpectStep(device, step, ctx);
       break;
-    }
     case "expect-set": {
       const timeout = Math.min(step.timeoutMs ?? DEFAULT_EXPECT_TIMEOUT_MS, MAX_WAIT_MS);
       const deadline = Date.now() + timeout;

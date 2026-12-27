@@ -1,3 +1,4 @@
+import { bundleDesktopRecorder } from "./bundle-desktop-recorder.mjs";
 /**
  * Bundle Electron main + preload with esbuild (Vite+ has no electron-vite support).
  */
@@ -18,6 +19,7 @@ const shared = {
 };
 
 export async function bundleElectron({ watch = false } = {}) {
+  bundleDesktopRecorder();
   mkdirSync(resolve(root, "out/main"), { recursive: true });
   mkdirSync(resolve(root, "out/preload"), { recursive: true });
 

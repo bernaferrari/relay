@@ -6,6 +6,7 @@
 import { summarizeTargetOperationResult } from "@relay/protocol";
 import { tokenize, type ParsedTokens } from "./cli-argv.js";
 import { agentHost, setupAgent } from "./agent-setup.js";
+import { parsePoolOptions } from "./ci-pool.js";
 import { runCiCommand } from "./ci-command.js";
 import { parseCli } from "./config.js";
 import { classifyError, ExitCode, UsageError } from "./errors.js";
@@ -33,6 +34,7 @@ import { protocolOperationInput } from "./protocol-input.js";
 import { testReadiness } from "./test-discovery.js";
 import { callerCwd } from "./caller-cwd.js";
 import { applyTestFiles, isPath, type AppliedTestFile } from "./test-files.js";
+import { exportPortableTest } from "./portable-test.js";
 
 export type EverydayDependencies = {
   streams: OutputStreams;
@@ -81,19 +83,33 @@ const connectionFlags = [
 ] as const;
 const verbFlags: Record<Verb, readonly string[]> = {
   version: [],
-  init: ["--url", "--agent"],
+  init: ["--url", "--expect", "--agent"],
   apps: [],
   tests: ["--app"],
   runs: ["--app"],
   devices: [],
   new: ["--url", "--app", "--name", "--file"],
-  ci: ["--app", "--test", "--device", "--output", "--junit"],
+  ci: [
+    "--app",
+    "--test",
+    "--device",
+    "--output",
+    "--junit",
+    "--shard",
+    "--verify-repair",
+    "--workers",
+    "--commit",
+    "--build-id",
+  ],
   apply: [],
-  show: ["--app"],
+  show: ["--app", "--url"],
   fix: [],
 };
 
 function assertFlags(verb: Verb, tokens: ParsedTokens): void {
+  if (verb === "ci") parsePoolOptions(tokens);
+  if (verb === "show" && tokens.values.has("--url") && !tokens.switches.has("--portable"))
+    throw new UsageError("Use --url with relay show --portable.");
   const allowed = new Set<string>([...connectionFlags, ...verbFlags[verb]]);
   for (const flag of tokens.values.keys()) {
     if (!allowed.has(flag)) throw new UsageError(`${flag} is not an option of relay ${verb}`);
@@ -105,8 +121,9 @@ function assertFlags(verb: Verb, tokens: ParsedTokens): void {
     "--version",
     "--wait",
     ...(verb === "devices" ? ["--all"] : []),
+    ...(verb === "show" ? ["--portable"] : []),
     ...(verb === "init" ? ["--force", "--verify", "--confirm"] : []),
-    ...(verb === "ci" ? ["--confirm"] : []),
+    ...(verb === "ci" ? ["--confirm", "--reproduce-failures", "--cold", "--propose-repairs"] : []),
   ]);
   for (const flag of tokens.switches) {
     if (!switches.has(flag)) throw new UsageError(`${flag} is not an option of relay ${verb}`);
@@ -249,7 +266,8 @@ export async function runEverydayCommand(
         }
       | undefined;
     if (verb === "init") {
-      if (args.length) throw new UsageError("Expected: relay init [--url <url>] [--force]");
+      if (args.length)
+        throw new UsageError('Use relay init [--url <url>] [--expect "text"] [--force]');
       const selectedHost = tokens.values.get("--agent");
       const host = selectedHost ? agentHost(selectedHost) : undefined;
       const verify = tokens.switches.has("--verify");
@@ -259,6 +277,7 @@ export async function runEverydayCommand(
       const result = await runInitCommand({
         cwd: callerCwd(deps.env),
         ...(explicitUrl ? { url: explicitUrl } : {}),
+        expect: tokens.values.get("--expect"),
         force: tokens.switches.has("--force"),
         env: deps.env,
       });
@@ -273,7 +292,7 @@ export async function runEverydayCommand(
         result.nextSteps = result.nextSteps.filter(
           (step) => !step.startsWith("Connect a coding agent"),
         );
-        if (agent.modelConfigured !== null) {
+        if (result.scaffold?.mode !== "local" && agent.modelConfigured !== null) {
           result.needsModelKey = !agent.modelConfigured;
           result.nextSteps = result.nextSteps.filter((step) => !step.startsWith("Set a model key"));
           if (result.needsModelKey && result.scaffold)
@@ -284,6 +303,7 @@ export async function runEverydayCommand(
         const status = agent.connectorReady ? "READY" : "NOT READY";
         if (verify && agent.connectorReady && result.scaffold) {
           if (
+            result.scaffold.mode !== "local" &&
             agent.modelConfigured === false &&
             (await readFile(resolve(callerCwd(deps.env), result.scaffold.testPath), "utf8")) ===
               yamlFor(result.scaffold.url)
@@ -403,9 +423,11 @@ export async function runEverydayCommand(
       const test = onlyArgument(verb, args, "test");
       if (!test) throw new UsageError('Expected: relay show "<test name>" [--app <name>]');
       const app = tokens.values.get("--app") ?? project.app;
-      const result = (await invoke("test.yaml.get", { testId: test, ...(app ? { app } : {}) })) as {
-        yaml: string;
-      };
+      const result = tokens.switches.has("--portable")
+        ? await exportPortableTest(invoke, test, app, tokens.values.get("--url"))
+        : ((await invoke("test.yaml.get", { testId: test, ...(app ? { app } : {}) })) as {
+            yaml: string;
+          });
       output.result(operationId, result, true, result.yaml.trimEnd());
       return ExitCode.success;
     }
@@ -435,6 +457,10 @@ export async function runEverydayCommand(
       tokens.values.get("--app");
     // `relay ci relay/tests`: save the files, then run exactly those Tests.
     if (app && (await isPath(cwd, app))) {
+      if (tokens.values.has("--verify-repair"))
+        throw new UsageError(
+          "--verify-repair needs a saved App. Applying files would change the reviewed revision.",
+        );
       output.heartbeat("Saving test files…");
       const applied = await applyTestFiles(invoke, cwd, app);
       const apps = [...new Set(applied.map((item) => item.appId))];
@@ -450,6 +476,7 @@ export async function runEverydayCommand(
     const junit = tokens.values.get("--junit");
     const ci = await runCiCommand({
       options: {
+        ...parsePoolOptions(tokens),
         tests,
         ...(app ? { app } : {}),
         ...(device ? { device } : {}),
@@ -466,6 +493,13 @@ export async function runEverydayCommand(
       signal: abort.signal,
       pollIntervalMs: deps.pollIntervalMs,
     });
+    if (
+      setup?.project.scaffold?.mode === "local" &&
+      ci.report.totals.passed + ci.report.totals.failed > 0
+    ) {
+      // A browser verdict supersedes the quick URL probe and first-run instructions.
+      setup.project.nextSteps = [setup.agent.next];
+    }
     output.result(
       operationId,
       setup ? { ...setup, verification: ci.report } : ci.report,

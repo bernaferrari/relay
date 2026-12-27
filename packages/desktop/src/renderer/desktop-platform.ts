@@ -15,6 +15,7 @@ export function createDesktopPlatform(): Platform {
 
   return {
     platform: "desktop",
+    desktopRecorder: api.desktopRecorder,
     version: "0.1.0",
     openExternal: (url) => {
       api.openExternal(url);

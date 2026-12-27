@@ -19,6 +19,9 @@ import {
   listRunSummariesPageAtRoot,
   RunListCursorError,
 } from "./run-summary-pagination.js";
+import { preflightCompiledAppMapTestOffline } from "../offline/offline-test-preflight.js";
+import { createAppMapTestExecutionIntent } from "../app-map/app-map-test-execution-intent.js";
+import type { AppMapCompiledTest } from "@relay/protocol";
 import type { PersistedRun } from "./run-store.js";
 
 const matrix = {
@@ -452,5 +455,187 @@ test("both run lists distinguish check failures without copying raw driver logs"
     }
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("indexes only explicit upstream flaky verdicts, including pre-migration code runs", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-flaky-catalog-"));
+  try {
+    const records: PersistedRun[] = [];
+    const examples = [
+      ["native", "e2e", "flaky"],
+      ["web", "playwright", "flaky"],
+      ["retry", "e2e", "passed"],
+      ["manual", "other", "flaky"],
+    ] as const;
+    for (const [index, [id, harness, verdict]] of examples.entries()) {
+      records.push(
+        await commit(
+          root,
+          run(id, index + 1, {
+            action: harness + ":" + id,
+            attempts: 3,
+            status: "succeeded",
+            outcome: "passed",
+            artifacts: [
+              {
+                kind: harness === "other" ? "frozen-inputs" : "e2e-execution",
+                capturedAt: 1,
+                data: { harness, upstreamStatus: verdict },
+              },
+            ],
+          }),
+        ),
+      );
+    }
+    const flags = (rows: readonly { id: string; flaky?: boolean }[]) =>
+      rows
+        .filter((row) => row.flaky)
+        .map((row) => row.id)
+        .sort();
+    assert.deepEqual(flags(await catalogSummaries(root)), ["native", "web"]);
+    const persisted = await listPersistedRunSummariesPageAtRoot({
+      rootDirectory: root,
+      projectId: "project-a",
+      ownerId: "owner-a",
+      loadRuns: async () => records,
+    });
+    assert.deepEqual(flags(persisted.runs), ["native", "web"]);
+    const db = new DatabaseSync(join(root, ".catalog.sqlite"));
+    db.exec(
+      "ALTER TABLE runs DROP COLUMN upstream_flaky; DELETE FROM metadata WHERE key='upstream-flaky-v1'",
+    );
+    db.close();
+    assert.deepEqual(flags((await catalogSummaryPage(root)).summaries), ["native", "web"]);
+    await indexRun(root, { ...records[0]!, artifacts: [] });
+    assert.deepEqual(flags(await catalogSummaries(root)), ["web"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("compares frozen setups across list backends and backfill without disclosing inputs", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "relay-comparable-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const recipe = {
+    id: "main",
+    title: "Login",
+    source: "custom" as const,
+    steps: [],
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  function artifact(revision: number) {
+    const plan: AppMapCompiledTest = {
+      schemaVersion: 1,
+      appMapId: "store",
+      appMapRevision: revision,
+      test: { id: "login", name: "Login", kind: "scenario", intentSchemaVersion: 1 },
+      rootRecipeId: recipe.id,
+      recipes: { main: { id: recipe.id, title: recipe.title, parameters: [], steps: [] } },
+      stepProvenance: [],
+      startup: { mode: "cold" },
+      performance: {
+        executableOperations: 0,
+        moduleCalls: 0,
+        operationCounts: {},
+        screenshotCount: 0,
+        destinationProofCount: 0,
+      },
+    };
+    const data = createAppMapTestExecutionIntent({
+      plan,
+      recipeGraph: { main: recipe },
+      preflight: preflightCompiledAppMapTestOffline(plan),
+    });
+    return { kind: data.kind, capturedAt: 1, data };
+  }
+  const same = artifact(1);
+  const inputs = "a".repeat(64);
+  const profile = {
+    id: "pixel",
+    targetId: "device-1",
+    source: "device",
+    platform: "android",
+    name: "Private device name",
+    capabilities: [],
+    observedAt: 1,
+  } satisfies NonNullable<PersistedRun["targetProfile"]>;
+  const saved: PersistedRun[] = [];
+  for (const [i, artifacts] of [
+    [same],
+    [same],
+    [artifact(2)],
+    [same],
+    [same],
+    [same],
+    [same],
+    [same, same],
+    [],
+  ].entries()) {
+    saved.push(
+      await commit(
+        root,
+        run(String(i), 10 - i, {
+          action: "app-map:store:test:login",
+          inputDigest: i === 3 ? "b".repeat(64) : inputs,
+          targetProfile: { ...profile, id: i === 4 ? "other" : "pixel", observedAt: i },
+          appVersion: i === 5 ? "2.0" : "1.0",
+          sourceRevision: {
+            vcs: "git",
+            sha: "abcdef1",
+            artifactDigest: i === 6 ? "digest-B" : "digest-A",
+          },
+          artifacts,
+        }),
+      ),
+    );
+  }
+  const auth = await listPersistedRunSummariesPageAtRoot({
+    rootDirectory: root,
+    projectId: "project-a",
+    ownerId: "owner-a",
+    loadRuns: async () => saved,
+  });
+  const keys = auth.runs.map((row) => row.comparisonKey);
+  assert.match(keys[0]!, /^[a-f0-9]{64}$/u);
+  assert.equal(keys[0], keys[1]);
+  assert.equal(new Set(keys.slice(0, 7)).size, 6);
+  assert.deepEqual(keys.slice(7), [undefined, undefined]);
+  assert.equal(auth.runs[4]?.targetProfileId, "other");
+  assert.equal(auth.runs[5]?.appVersion, "2.0");
+  assert.equal(auth.runs[6]?.sourceRevision?.artifactDigest, "digest-B");
+  assert.ok(!JSON.stringify(auth.runs).includes(profile.name));
+  assert.ok(!JSON.stringify(auth.runs).includes(inputs));
+  for (const migrate of [false, true]) {
+    if (migrate) {
+      const db = new DatabaseSync(join(root, ".catalog.sqlite"));
+      db.exec(
+        `ALTER TABLE runs DROP COLUMN target_profile_id;
+          ALTER TABLE runs DROP COLUMN app_version;
+          UPDATE runs SET comparison_key = 'legacy';
+          DELETE FROM metadata WHERE key='run-comparison-v2';
+          INSERT OR REPLACE INTO metadata(key, value) VALUES('run-comparison-v1', '1')`,
+      );
+      db.close();
+    }
+    const rows = (await catalogSummaryPage(root)).summaries;
+    assert.deepEqual(
+      rows.map((row) => row.comparisonKey),
+      keys,
+    );
+    assert.deepEqual(
+      rows.map((row) => row.targetProfileId),
+      auth.runs.map((row) => row.targetProfileId),
+    );
+    assert.deepEqual(
+      rows.map((row) => row.appVersion),
+      auth.runs.map((row) => row.appVersion),
+    );
+    assert.deepEqual(
+      rows.map((row) => row.sourceRevision),
+      auth.runs.map((row) => row.sourceRevision),
+    );
+    assert.ok(!JSON.stringify(rows).includes(profile.name));
   }
 });

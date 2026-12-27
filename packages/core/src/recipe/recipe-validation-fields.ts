@@ -17,6 +17,7 @@ const STEP_METADATA_FIELDS = [
 const ORDINARY_STEP_FIELDS: Record<string, readonly string[]> = {
   tap: [
     "kind",
+    "browserExact",
     "target",
     "expectedApp",
     "fallbackTargets",
@@ -39,7 +40,7 @@ const ORDINARY_STEP_FIELDS: Record<string, readonly string[]> = {
   drag: ["kind", "from", "to", ...STEP_METADATA_FIELDS],
   "upload-file": ["kind", "file", "target", ...STEP_METADATA_FIELDS],
   "switch-tab": ["kind", "index", "url", ...STEP_METADATA_FIELDS],
-  expect: ["kind", "target", "condition", "timeoutMs", ...STEP_METADATA_FIELDS],
+  expect: ["kind", "browserExact", "target", "condition", "timeoutMs", ...STEP_METADATA_FIELDS],
   screenshot: ["kind", "caption", "review", ...STEP_METADATA_FIELDS],
   "assert-layout": ["kind", "relation", "first", "second", "timeoutMs", ...STEP_METADATA_FIELDS],
   "capture-surface": [

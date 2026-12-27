@@ -27,6 +27,10 @@ test("operation descriptors map to unique names and expressly exclude renderer t
   assert.deepEqual(
     relayMcpExclusions.map(({ operationId }) => operationId),
     [
+      "issue.destinations",
+      "issue.links",
+      "issue.status",
+      "issue.deliver",
       "event.stream",
       "target.stream.open",
       "target.browser-device.open",

@@ -3973,3 +3973,37 @@ test("plain-English Test stubs fail closed for a native compile target", () => {
       /Network stubs are supported only for browser tests/u.test(error.message),
   );
 });
+
+test("local steps use exact browser actions, preserve screenshot provenance and never call a model", () => {
+  const work = scenario();
+  work.startUrl = "https://shop.example.test/";
+  const binding = {
+    status: "unresolved",
+    reason: "Local",
+    fromText: true,
+    localBrowser: true,
+  } as const;
+  work.steps = [
+    { id: "add", kind: "instruction", intent: 'Click "Add"', binding },
+    { id: "check", kind: "validation", intent: 'Check "Added" is visible', binding },
+  ];
+  const { root, plan } = compileAppMapTest(fixture(), work);
+  assert.deepEqual(
+    root.steps.map((s) => s.kind),
+    ["app", "tap", "screenshot", "expect", "screenshot"],
+  );
+  assert.deepEqual(
+    plan.stepProvenance.map((p) => p.testStepId),
+    ["add", "add", "add", "check", "check"],
+  );
+  assert.ok(root.steps.filter((s) => s.kind === "screenshot").every((s) => !s.review));
+  const steps = validateRecipeSteps(root.steps);
+  assert.ok(steps.some((s) => s.kind === "tap" && s.browserExact));
+  assert.ok(steps.some((s) => s.kind === "expect" && s.browserExact));
+  assert.throws(
+    () => compileAppMapTest(fixture(), { ...work, startUrl: undefined }),
+    /website and a browser/u,
+  );
+  work.steps[1]!.intent = 'Click "Delete"';
+  assert.throws(() => compileAppMapTest(fixture(), work), /valid local browser/u);
+});

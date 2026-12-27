@@ -17,6 +17,22 @@ export const defaultRelayMcpProfile: RelayMcpProfile = "qa";
 
 export const relayMcpExclusions = [
   {
+    operationId: "issue.destinations",
+    reason: "External delivery is reviewed and confirmed in the Relay issue dialog.",
+  },
+  {
+    operationId: "issue.links",
+    reason: "Linked issues are available to administrators in the Relay issue dialog.",
+  },
+  {
+    operationId: "issue.status",
+    reason: "Linked issues are available to administrators in the Relay issue dialog.",
+  },
+  {
+    operationId: "issue.deliver",
+    reason: "External delivery is reviewed and confirmed in the Relay issue dialog.",
+  },
+  {
     operationId: "event.stream",
     reason: "Relay event streams are resource-only and are not exposed as MCP tools.",
   },

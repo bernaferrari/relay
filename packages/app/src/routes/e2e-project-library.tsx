@@ -493,6 +493,11 @@ function Execution({
           </Button>
         ) : null}
       </div>
+      {execution.status === "running" && execution.activeSteps?.length ? (
+        <p className="text-sm wrap-anywhere" aria-live="polite">
+          {execution.activeSteps.join(" · ")}
+        </p>
+      ) : null}
       {execution.availableCaptures !== undefined &&
       (execution.availableCaptures > 0 || execution.requiredCaptures !== undefined) ? (
         <p className="text-sm text-muted-foreground">
@@ -525,8 +530,13 @@ function Execution({
                 params={{ runId }}
                 className="flex min-w-0 items-center gap-2 py-2 text-sm hover:underline focus-visible:outline-ring"
               >
-                <span className="min-w-0 flex-1 wrap-anywhere">
+                <span className="grid min-w-0 flex-1 gap-1 wrap-anywhere">
                   {result?.title ?? `Open result ${index + 1}`}
+                  {result?.blockedReason ? (
+                    <span className="text-xs text-muted-foreground">
+                      Blocked · {result.blockedReason}
+                    </span>
+                  ) : null}
                 </span>
                 <ArrowUpRight
                   aria-hidden="true"

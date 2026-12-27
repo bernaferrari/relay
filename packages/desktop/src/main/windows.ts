@@ -2,6 +2,7 @@ import { app, BrowserWindow, nativeTheme, screen } from "electron";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { registerDesktopRecorder } from "./desktop-recorder.js";
 import { clampWindowBounds, parseWindowState, type PersistedWindowState } from "./window-state.js";
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -122,6 +123,8 @@ export function createMainWindow(): BrowserWindow {
     },
   });
 
+  if (process.platform === "darwin")
+    registerDesktopRecorder(win, join(root, "../renderer/index.html"));
   if (savedState?.maximized) win.maximize();
   trackWindowState(win);
 

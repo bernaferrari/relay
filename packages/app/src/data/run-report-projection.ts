@@ -852,7 +852,14 @@ export function projectRunReport(
             sourceFile: text(external.sourceFile),
           },
         }
-      : {}),
+      : external?.harness === "playwright"
+        ? {
+            codeExecution: {
+              harness: "playwright" as const,
+              sourceFile: text(external.sourceFile),
+            },
+          }
+        : {}),
     ...(testId ? { testId } : {}),
     title: resolvedTitle ?? canonical?.title ?? text(run.title) ?? "Test run",
     ...(outcome ? { outcome } : {}),

@@ -89,11 +89,8 @@ function scopeId(value: unknown, label: string, maxLength: number): string {
   return value;
 }
 
-/**
- * Creates the only runtime-branded external identity Relay will accept. Call
- * this after (not instead of) cryptographic credential verification.
- */
-export function verifiedExternalIdentity(input: ExternalIdentityInput): VerifiedExternalIdentity {
+/** Validate configured scope without branding it as authenticated. */
+export function externalIdentityGrant(input: Omit<ExternalIdentityInput, "expiresAt">) {
   const subject = scopeId(input.subject, "External subject", MAX_SUBJECT_LENGTH);
   const organizationId = scopeId(
     input.organizationId,
@@ -118,19 +115,29 @@ export function verifiedExternalIdentity(input: ExternalIdentityInput): Verified
       return role as ProjectRole;
     })();
   }
-  if (!Number.isSafeInteger(input.expiresAt) || input.expiresAt <= 0) {
-    throw new Error("External identity expiry must be a positive epoch-millisecond integer");
-  }
   if (input.actorKind !== undefined && input.actorKind !== "human" && input.actorKind !== "agent") {
     throw new Error("External actorKind must be human or agent");
   }
 
-  const identity = Object.freeze({
+  return Object.freeze({
     subject,
     organizationId,
     projectRoles: Object.freeze(normalizedProjectRoles),
-    expiresAt: input.expiresAt,
     actorKind: input.actorKind ?? "human",
+  });
+}
+
+/**
+ * Creates the only runtime-branded external identity Relay will accept. Call
+ * this after (not instead of) cryptographic credential verification.
+ */
+export function verifiedExternalIdentity(input: ExternalIdentityInput): VerifiedExternalIdentity {
+  if (!Number.isSafeInteger(input.expiresAt) || input.expiresAt <= 0) {
+    throw new Error("External identity expiry must be a positive epoch-millisecond integer");
+  }
+  const identity = Object.freeze({
+    ...externalIdentityGrant(input),
+    expiresAt: input.expiresAt,
     [verifiedExternalIdentityBrand]: true as const,
   });
   trustedIdentities.add(identity);

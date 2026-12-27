@@ -8,7 +8,7 @@ export async function verifyMessage(screen: Screen) {
   await account.tap();
 
   await screen.getByRole("button", "New Chat").tap();
-  await expect(screen.getByRole("heading", "Chat: New Agent")).toBeVisible();
+  await expect(screen.getByRole("textbox", "Prompt")).toHaveValue("");
   const scratch = screen.getByRole("combobox", "Start from scratch, select project");
   if (!(await scratch.isVisible())) {
     await screen.getByRole("combobox", "Select project").tap();
@@ -35,10 +35,10 @@ export async function verifyMessage(screen: Screen) {
   await screen.getByRole("button", "Send message").tap();
 
   const transcript = screen.getByRole("group", "Chat transcript");
-  await expect(transcript.getByRole("group", "You").getByText(message)).toBeVisible({
+  await expect(transcript.getByText(message, { exact: true })).toBeVisible({
     timeout: 15_000,
   });
-  await expect(transcript.getByRole("group", "Agent").getByText(reply)).toBeVisible({
+  await expect(transcript.getByText(reply, { exact: true })).toBeVisible({
     timeout: 60_000,
   });
   await expect(transcript.getByRole("button", "Copy message")).toBeVisible({ timeout: 15_000 });

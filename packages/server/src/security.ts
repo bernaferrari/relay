@@ -269,8 +269,12 @@ function configuredProjectRole(): ProjectRole {
  * Relay can safely infer access. Refuse defaults that would otherwise turn a
  * typo into a remote administrator for `local/default`.
  */
-export function assertExplicitRemoteServiceTokenScope(host: string, token?: string): void {
-  if (isLoopbackHost(host) || !token) return;
+export function assertExplicitRemoteServiceTokenScope(
+  host: string,
+  token?: string,
+  requireAuthentication = false,
+): void {
+  if ((isLoopbackHost(host) && !requireAuthentication) || !token) return;
   const role = process.env.RELAY_AUTH_ROLE?.trim();
   const organization = process.env.RELAY_AUTH_ORGANIZATION_ID?.trim();
   const projects = (process.env.RELAY_AUTH_PROJECT_IDS ?? "")

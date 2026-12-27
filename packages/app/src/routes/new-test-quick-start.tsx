@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "@relay/ui-react/components/button";
 import { Input } from "@relay/ui-react/components/input";
 import { Label } from "@relay/ui-react/components/label";
@@ -7,6 +7,7 @@ import { RadioGroup, RadioGroupItem } from "@relay/ui-react/components/radio-gro
 import { Textarea } from "@relay/ui-react/components/textarea";
 import { ArrowRight, Globe, LoaderCircle, Smartphone } from "lucide-react";
 import type { ProductBrowserSpace } from "../data/browser-spaces-product-service";
+import { websiteGoal } from "../data/website-goal";
 import { SelectField } from "../components/filter-select";
 import { parseWebsiteAddress, websiteAddress, websiteHost } from "./new-test-website";
 export { websiteAddress, websiteHost } from "./new-test-website";
@@ -38,9 +39,28 @@ const authoringMethods = [
   {
     value: "describe",
     title: "Describe steps",
-    detail: "Write a test to review.\nAI runs need a model key.",
+    detail: "Write exact steps or ask AI.\nAI runs need a model key.",
   },
 ] as const;
+
+const trainBookingSteps = 'Click "Reserve seats"\nCheck "Booking confirmed" is visible';
+
+function goalHint(analysis: ReturnType<typeof websiteGoal>): string {
+  switch (analysis.kind) {
+    case "empty":
+      return "Write one step per line, or describe a goal for AI.";
+    case "yaml":
+      return "Relay will import the steps from your YAML file.";
+    case "invalid":
+      return analysis.issue;
+    case "description":
+      return `This test may use a model. Line ${analysis.line} doesn’t match a local step.`;
+    case "local":
+      return analysis.steps.length === 1
+        ? "This step runs locally without a model. Relay saves a screenshot."
+        : `All ${analysis.steps.length} steps run locally without a model. Relay saves a screenshot after each step.`;
+  }
+}
 
 export function NewTestQuickStart({
   sample,
@@ -85,11 +105,16 @@ export function NewTestQuickStart({
   onUseDevice?(): void;
   manualAction?: ReactNode;
 }) {
+  const goalInput = useRef<HTMLTextAreaElement>(null);
   const [goal, setGoal] = useState("");
+  const analysis = websiteGoal(goal);
   const [method, setMethod] = useState<"record" | "describe">("record");
   const describing = method === "describe" && Boolean(onDescribe);
   const [localValue, setValue] = useState(initialAddress ?? "");
   const value = controlledAddress ?? localValue;
+  const offerSample = describing
+    ? (!value || value === sample) && analysis.kind === "empty"
+    : !value;
   function changeAddress(value: string) {
     setValue(value);
     onAddressChange?.(value);
@@ -110,7 +135,7 @@ export function NewTestQuickStart({
     !busy &&
     setupStatus === "ready" &&
     !missingAccount &&
-    (!describing || Boolean(goal.trim()));
+    (!describing || (analysis.kind !== "empty" && analysis.kind !== "invalid"));
   function submit(event: FormEvent) {
     event.preventDefault();
     if (!canSubmit) return;
@@ -210,7 +235,7 @@ export function NewTestQuickStart({
                       : "Relay opens the site here in a fresh browser."}
             </p>
           </div>
-          {sample && !value && !describing ? (
+          {sample && offerSample ? (
             <Button
               type="button"
               className="w-fit"
@@ -219,9 +244,15 @@ export function NewTestQuickStart({
               onClick={() => {
                 changeAddress(sample);
                 setChosen("");
+                if (describing) {
+                  setGoal(trainBookingSteps);
+                  goalInput.current?.focus();
+                }
               }}
             >
-              Try the train booking sample
+              {describing && value === sample
+                ? "Use train booking steps"
+                : "Try the train booking sample"}
             </Button>
           ) : null}
           {setupStatus === "unavailable" ? (
@@ -266,13 +297,18 @@ export function NewTestQuickStart({
               <Label htmlFor="new-test-goal">What should work?</Label>
               <Textarea
                 id="new-test-goal"
-                className="min-h-24 text-base"
+                ref={goalInput}
+                className="min-h-24 text-base md:text-base"
                 rows={3}
                 value={goal}
                 required
                 disabled={busy}
+                spellCheck={false}
+                autoCorrect="off"
+                autoCapitalize="none"
+                aria-invalid={analysis.kind === "invalid"}
                 aria-describedby="new-test-goal-help"
-                placeholder={"Click Add to cart\nCheck that the cart shows one item"}
+                placeholder={trainBookingSteps}
                 onChange={(event) => setGoal(event.currentTarget.value)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
@@ -281,9 +317,33 @@ export function NewTestQuickStart({
                   }
                 }}
               />
-              <p className="text-sm text-muted-foreground" id="new-test-goal-help">
-                Describe the goal in a sentence or write one step per line.
+              <p
+                className={
+                  analysis.kind === "invalid"
+                    ? "text-sm text-destructive"
+                    : "text-sm text-muted-foreground"
+                }
+                id="new-test-goal-help"
+                role="status"
+              >
+                {goalHint(analysis)}
               </p>
+              <details className="text-sm">
+                <summary className="w-fit cursor-pointer rounded-sm font-medium focus-visible:ring-2 focus-visible:ring-ring">
+                  Examples without a model
+                </summary>
+                <div className="mt-2 grid gap-2">
+                  <code className="rounded-lg bg-muted p-3 text-xs leading-5 whitespace-pre-wrap">
+                    {
+                      'Type "Lisbon" into "Destination"\nPress "Enter"\nSelect "First" from "Class"\nClick "Search"\nCheck "Available trains" is visible'
+                    }
+                  </code>
+                  <p className="text-muted-foreground">
+                    Use double quotes around the exact labels and text on your site. Keep passwords
+                    out of saved steps.
+                  </p>
+                </div>
+              </details>
             </div>
           ) : null}
           <Button type="submit" size="lg" className="h-11" disabled={!canSubmit}>

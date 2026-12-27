@@ -6,7 +6,9 @@ export { importFinishedRun, runDirectory } from "./import-run.js";
 export type { CaptureObligation, ImportOptions } from "./import-run.js";
 
 /** No constructor side effects: upstream workers also instantiate config reporters. */
-export function relayReporter(options: ImportOptions & { maxQueuedEventBytes?: number }): Reporter {
+export function relayReporter(
+  options: ImportOptions & { maxQueuedEventBytes?: number; progressPath?: string },
+): Reporter {
   let directory: string | undefined;
   let queue: string[] = [];
   let queuedBytes = 0;
@@ -14,6 +16,8 @@ export function relayReporter(options: ImportOptions & { maxQueuedEventBytes?: n
   let failed = false;
   let draining: Promise<void> | undefined;
   let lastSequence = -1;
+  const activeSteps = new Map<string, string>();
+  let progressChanged = false;
   const writes = new AbortController();
   const drain = () => {
     if (draining || !directory) return;
@@ -29,6 +33,13 @@ export function relayReporter(options: ImportOptions & { maxQueuedEventBytes?: n
             flag: "a",
             signal: writes.signal,
           });
+          if (progressChanged && options.progressPath) {
+            progressChanged = false;
+            // Named steps arrive redacted by e2e. Progress is advisory only.
+            await atomicJson(options.progressPath, [...activeSteps.values()].slice(-8)).catch(
+              () => undefined,
+            );
+          }
         } catch (error) {
           dropped += batch.length;
           throw error;
@@ -53,6 +64,16 @@ export function relayReporter(options: ImportOptions & { maxQueuedEventBytes?: n
         if (event.type === "run-started") directory = runDirectory(options.directory, event.runId);
         if (!directory || event.seq <= lastSequence) return;
         lastSequence = event.seq;
+        if (options.progressPath && event.type === "step" && event.progress.api === "test.step") {
+          const { progress } = event;
+          const id = progress.identity;
+          if (id && (progress.phase === "start" || progress.phase === "end")) {
+            const key = JSON.stringify([id.attemptId, id.stepId]);
+            if (progress.phase === "start") activeSteps.set(key, progress.label.slice(0, 256));
+            else activeSteps.delete(key);
+            progressChanged = true;
+          }
+        }
         if (failed) {
           dropped++;
           return;

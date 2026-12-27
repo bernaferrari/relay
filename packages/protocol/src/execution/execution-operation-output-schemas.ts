@@ -21,7 +21,13 @@ const runSummarySchema = jobSummarySchema
     writtenAt: z.number(),
     artifactCount: z.number(),
     artifactBytes: z.number(),
+    appVersion: z.string().optional(),
+    comparisonKey: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/u)
+      .optional(),
     failureSummary: z.string().max(256).optional(),
+    flaky: z.boolean().optional(),
     captureSummary: z
       .object({
         captured: z.number(),

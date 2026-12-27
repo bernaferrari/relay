@@ -18,8 +18,13 @@ import {
 import { currentE2ERunnerVersion, e2eOperationOutputSchemas } from "@relay/protocol";
 import { createE2EProjectService } from "./e2e-project-service.js";
 
-const wait = async (service: ReturnType<typeof createE2EProjectService>, id: string) => {
-  const deadline = Date.now() + 30_000;
+const wait = async (
+  service: ReturnType<typeof createE2EProjectService>,
+  id: string,
+  // Includes a cold upstream Node worker and browser launch on shared CI hosts.
+  timeout = 100_000,
+) => {
+  const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     const execution = await service.execution(id);
     if (!["running", "importing"].includes(execution.status)) return execution;
@@ -30,7 +35,7 @@ const wait = async (service: ReturnType<typeof createE2EProjectService>, id: str
 
 test(
   "trusted upstream project runs unchanged, retains review after restart, repairs, and recovers without actions",
-  { timeout: 90_000 },
+  { timeout: 240_000 },
   async () => {
     const dir = await mkdtemp(join(tmpdir(), "relay-e2e-project-"));
     const path = join(dir, "project"),
@@ -346,6 +351,139 @@ test("serial screenshot requirements match each member even when labels repeat",
     const run = await readPersistedRun(result.runIds[0]!);
     assert(run);
     assert.equal(new Set(run.frames.map((frame) => frame.stepId)).size, 2);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("creates and discovers editable native Mac tests without opening or overwriting anything else", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "relay-e2e-starter-"));
+  try {
+    const service = createE2EProjectService(join(dir, "state"));
+    const path = join(dir, "calculator");
+    const input = {
+      app: "com.apple.calculator",
+      role: "button" as const,
+      label: '7");throw new Error("oops',
+    };
+    await assert.rejects(service.open(path, "untrusted", undefined, input), /trust/i);
+    await assert.rejects(
+      service.open("relative", "trusted-project", undefined, input),
+      /absolute/i,
+    );
+    await assert.rejects(
+      service.open(path, "trusted-project", undefined, { ...input, app: "-invalid" }),
+    );
+    const project = await service.open(path, "trusted-project", undefined, input);
+    assert.equal(project.tests.length, 1);
+    assert.equal(project.tests[0]?.title, `Shows ${input.label} on launch`);
+    assert.equal(project.tests[0]?.target, "macOS");
+    const original = await service.source(project.id, "tests/launch.e2e.ts");
+    assert(original.text.includes(JSON.stringify(input.label)));
+    await assert.rejects(
+      service.open(path, "trusted-project", undefined, input),
+      /already exists/i,
+    );
+    assert.deepEqual(await service.source(project.id, "tests/launch.e2e.ts"), original);
+    assert.deepEqual((await service.list()).executions, []);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("distinguishes an unfinished browser sign-in from a broken signed-in UI in a mixed E2E suite", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "relay-e2e-login-"));
+  const app = createServer((_req, res) => {
+    res.setHeader("content-type", "text/html");
+    res.end('<button onclick="this.remove()">Log In</button>');
+  });
+  await new Promise<void>((done) => app.listen(0, "127.0.0.1", done));
+  try {
+    const address = app.address();
+    assert(address && typeof address !== "string");
+    const path = join(dir, "project");
+    const workspace = resolve(findWorkspaceRoot(), "packages/e2e");
+    await mkdir(join(path, "tests"), { recursive: true });
+    await symlink(join(workspace, "node_modules"), join(path, "node_modules"), "dir");
+    await writeFile(join(path, "package.json"), JSON.stringify({ type: "module" }));
+    await writeFile(
+      join(path, "e2e.config.ts"),
+      `import {web} from '@e2e-dev/web';export default {targets:[{name:'web',engine:web(),app:{url:'http://127.0.0.1:${address.port}'}}],workers:1,cache:'off',retries:0}`,
+    );
+    await writeFile(
+      join(path, "tests/login.e2e.ts"),
+      `import {test} from 'e2e';
+import {waitForDesktopSession} from ${JSON.stringify(join(workspace, "examples/cursor-fresh-live/browser-sign-in.ts"))};
+test('sign-in pending', async ({app, screen}) => {
+  await app.open();
+  await test.step("Wait for the browser", async () => waitForDesktopSession(screen, 500));
+});
+test('chat missing', async ({app, screen}) => {
+  await app.open();
+  await screen.getByRole("button", "Log In").click();
+  await waitForDesktopSession(screen, 500);
+});`,
+    );
+    const service = createE2EProjectService(join(dir, "state"));
+    const project = await service.open(path, "trusted-project");
+    const scope = { projectId: "local", ownerId: "local-human" };
+    const mixed = await wait(
+      service,
+      (await service.run(project.id, undefined, scope)).id,
+      100_000,
+    );
+    assert.equal(mixed.upstreamStatus, "error", JSON.stringify(mixed));
+    const blocked = mixed.results?.find((result) => result.title.includes("sign-in pending"));
+    assert.equal(blocked?.status, "blocked", JSON.stringify(mixed));
+    assert.match(blocked?.blockedReason ?? "", /^Sign-in required\. .*still signed out/);
+    assert.equal(
+      mixed.results?.find((result) => result.title.includes("chat missing"))?.status,
+      "failed",
+    );
+    const run = await readPersistedRun(blocked!.runId);
+    assert(run);
+    assert.equal(buildRunVerdict(run).status, "blocked");
+    const only = await wait(
+      service,
+      (await service.run(project.id, project.tests[0]!.id, scope)).id,
+      100_000,
+    );
+    assert.equal(only.upstreamStatus, "blocked", JSON.stringify(only));
+    assert.equal(only.results?.length, 1);
+    const repeated = await readPersistedRun(only.runIds[0]!);
+    assert.match(run.action, /^e2e:[a-f0-9]{32}:[a-f0-9]{32}$/);
+    assert.equal(repeated?.action, run.action);
+  } finally {
+    app.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("discovers the reviewed desktop chat with its isolated driver without signing in or sending", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "relay-reviewed-chat-"));
+  try {
+    const service = createE2EProjectService(join(dir, "state"));
+    const root = join(dir, "scratch");
+    const project = await service.open(root, "trusted-project", undefined, {
+      app: "/Applications/Cursor.app",
+      role: "text",
+      label: "RELAY_OK_TEST",
+      steps: [
+        { kind: "click", target: { by: "button", label: "Log In" } },
+        { kind: "click", target: { by: "button", label: "New Chat" } },
+        { kind: "click", target: { by: "textbox", label: "Prompt" } },
+        { kind: "input", text: "Reply with RELAY_OK_TEST" },
+        { kind: "click", target: { by: "button", label: "Send message" } },
+      ],
+    });
+    assert.equal(project.tests.length, 1);
+    assert.equal(project.tests[0]?.target, "macOS");
+    assert.match(project.tests[0]!.title, /verify the response/);
+    assert.match(await readFile(join(root, "replay.cua.js"), "utf8"), /relayChat.composer/);
+    assert.match(await readFile(join(root, "driver", "launch-cua.mjs"), "utf8"), /--user-data-dir/);
+    assert.match(await readFile(join(root, "driver", "controls.swift"), "utf8"), /kAXRaiseAction/);
+    assert.equal(JSON.parse(await readFile(join(root, "reviewed.json"), "utf8")).steps.length, 5);
+    assert.deepEqual((await service.list()).executions, []);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

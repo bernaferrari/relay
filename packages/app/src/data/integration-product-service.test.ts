@@ -7,7 +7,18 @@ import {
 
 describe("integration and issue handoff product service", () => {
   it("reports only provable workspace/provider capability state", async () => {
+    const requests: Request[] = [];
+    const target = { provider: "slack", destination: "C00ABCDE" } as const;
     const service = createIntegrationsProductService({
+      fetch: async (input, init) => {
+        const request = new Request(input, init);
+        requests.push(request);
+        return Response.json(
+          request.method === "GET"
+            ? { destinations: [target] }
+            : { reference: "555.1234", duplicate: false },
+        );
+      },
       platform: "web",
       getServerUrl: () => "http://127.0.0.1:8787",
       storage: { get: () => null, set: () => {} },
@@ -19,9 +30,57 @@ describe("integration and issue handoff product service", () => {
     });
     expect(integrations.some(({ provider }) => provider === "github")).toBe(false);
     expect(integrations.find(({ provider }) => provider === "slack")).toMatchObject({
-      state: "unsupported",
+      state: "server-managed",
+      target,
+      capabilities: ["messages"],
     });
     expect(JSON.stringify(integrations)).not.toMatch(/token|secret|credential/iu);
+    expect(requests.map((request) => request.method)).toEqual(["GET"]);
+    expect(
+      await service.deliver({
+        target,
+        source: { kind: "run", id: "run-1" },
+        title: "Checkout",
+        body: "Edited password=not-for-slack",
+        confirmation: "send-reviewed-draft",
+      }),
+    ).toEqual({ reference: "555.1234", duplicate: false });
+    expect(requests[1]?.url).toBe("http://127.0.0.1:8787/issues/deliver");
+    expect(requests[1]?.method).toBe("POST");
+    expect(await requests[1]?.json()).toMatchObject({
+      target,
+      body: "Edited password=[redacted]",
+      confirmation: "send-reviewed-draft",
+    });
+  });
+
+  it("loads Jira links from Relay and requests only the selected status on refresh", async () => {
+    const requests: Request[] = [];
+    const target = { provider: "jira", destination: "acme/QA" } as const;
+    const source = { kind: "batch", id: "batch & smoke" } as const;
+    const issue = { target, reference: "QA-12" };
+    const status = { name: "Resolved", checkedAt: 1760000000000 };
+    const service = createIntegrationsProductService({
+      fetch: async (input, init) => {
+        const request = new Request(input, init);
+        requests.push(request);
+        const path = new URL(request.url).pathname;
+        if (path === "/issues/destinations") return Response.json({ destinations: [target] });
+        if (path === "/issues/links") return Response.json({ issues: [issue] });
+        return Response.json(status);
+      },
+      platform: "web",
+      getServerUrl: () => "http://127.0.0.1:8787",
+      storage: { get: () => null, set: () => {} },
+    });
+    expect(await service.list()).toContainEqual(expect.objectContaining({ target, name: "Jira" }));
+    expect(await service.links(source)).toEqual([issue]);
+    expect(requests.map(({ method }) => method)).toEqual(["GET", "GET"]);
+    expect(Object.fromEntries(new URL(requests[1]!.url).searchParams)).toEqual(source);
+    expect(await service.refreshStatus({ ...issue, source })).toEqual(status);
+    expect(requests[2]!.method).toBe("POST");
+    expect(requests[2]!.url).toBe("http://127.0.0.1:8787/issues/status");
+    expect(await requests[2]!.json()).toEqual({ ...issue, source });
   });
 
   it("composes a redacted run handoff and never creates a delivery payload", () => {

@@ -374,6 +374,35 @@ describe("Test editor product history transport", () => {
 });
 
 describe("manual test drafts", () => {
+  it("requests portable YAML explicitly and rejects ordinary YAML from an older server", async () => {
+    const original = { appId: "store", testId: "checkout", yaml: "recorded: step-one" };
+    clientRef.current.invoke
+      .mockReset()
+      .mockResolvedValueOnce(original)
+      .mockResolvedValueOnce(original)
+      .mockResolvedValueOnce({
+        ...original,
+        testId: "another-test",
+        portable: true,
+        yaml: "mode: local",
+      });
+    const service = createTestEditorProductService(platform);
+    expect(await service.getYaml!("checkout", "store")).toBe(original.yaml);
+    expect(clientRef.current.invoke).toHaveBeenLastCalledWith("test.yaml.get", {
+      testId: "checkout",
+      app: "store",
+    });
+    await expect(service.getYaml!("checkout", "store", true)).rejects.toThrow(
+      "cannot export portable tests",
+    );
+    expect(await service.getYaml!("checkout", "store", true)).toBe("mode: local");
+    expect(clientRef.current.invoke).toHaveBeenLastCalledWith("test.yaml.get", {
+      testId: "checkout",
+      app: "store",
+      portable: true,
+    });
+  });
+
   it("saves written actions unresolved through the canonical operation", async () => {
     clientRef.current.invoke.mockReset();
     const current = map(8);
@@ -445,6 +474,40 @@ describe("manual test drafts", () => {
       expect(created.test.steps.map((step) => step.kind)).toEqual(["instruction", "validation"]);
     },
   );
+  it("saves local browser bindings only for a complete exact website draft", async () => {
+    const service = createTestEditorProductService(platform);
+    const steps = [
+      { kind: "instruction", intent: 'Click "Reserve seats"' },
+      { kind: "validation", intent: 'Check "Booking confirmed" is visible' },
+    ];
+    const request = {
+      appMapId: "store",
+      startUrl: "https://shop.example/",
+      goal: steps.map(({ intent }) => intent).join("\n"),
+    };
+    const response = { name: "Book seats", steps, source: "lines" };
+    const current = map(5);
+    clientRef.current.invoke
+      .mockReset()
+      .mockResolvedValueOnce(response)
+      .mockResolvedValueOnce({ appMap: current })
+      .mockImplementationOnce(async (_id, input) => ({
+        appMap: { ...current, tests: { checkout: { ...test, ...input.test } } },
+      }));
+    const draft = await service.draftSteps!(request);
+    const saved = await service.createDraft!({ ...request, ...draft, testId: "checkout" });
+    expect(saved.test.steps.map((step) => step.binding)).toEqual(
+      steps.map(() => expect.objectContaining({ localBrowser: true, fromText: true })),
+    );
+    clientRef.current.invoke.mockResolvedValueOnce(response).mockResolvedValueOnce(response);
+    expect((await service.draftSteps!({ ...request, startUrl: undefined })).steps).toEqual(steps);
+    expect(
+      (await service.draftSteps!({ ...request, goal: request.goal + "\nTry another train" })).steps,
+    ).toEqual(steps);
+    clientRef.current.invoke.mockResolvedValueOnce({ ...response, steps: steps.slice(1) });
+    await expect(service.draftSteps!(request)).rejects.toThrow("could not keep these steps local");
+  });
+
   it("edits only the addressed recorded text through a revisioned connection patch", async () => {
     const current = map(10);
     current.tests.checkout!.steps = [

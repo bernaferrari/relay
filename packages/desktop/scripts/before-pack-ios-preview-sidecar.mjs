@@ -1,3 +1,4 @@
+import { bundleDesktopRecorder } from "./bundle-desktop-recorder.mjs";
 import { bundleIosPreviewSidecar } from "./bundle-ios-preview-sidecar.mjs";
 import { macTargetArch } from "./mac-target-arch.mjs";
 
@@ -8,5 +9,6 @@ import { macTargetArch } from "./mac-target-arch.mjs";
  */
 export default async function beforePack(context) {
   if (context.electronPlatformName !== "darwin") return;
+  bundleDesktopRecorder(macTargetArch(context.arch));
   await bundleIosPreviewSidecar({ arch: macTargetArch(context.arch) });
 }

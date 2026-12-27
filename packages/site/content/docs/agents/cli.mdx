@@ -32,7 +32,14 @@ Replace “My app” with an App from the first command. Keep its Test ID and th
 
 ## Create a Test
 
-With Relay running and a model key configured for plain-English authoring:
+For a browser check without a model, provide a URL and a [quoted command](/docs/agents/test-files).
+
+```bash
+pnpm relay new 'Check "Welcome" is visible' --name "Welcome heading" --url http://localhost:3000
+pnpm relay run "Welcome heading" --device browser --confirm
+```
+
+For a freeform goal, configure a model key and try a description.
 
 ```bash
 pnpm relay new "Add a shirt to the cart and check the total" \

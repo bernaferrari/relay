@@ -190,3 +190,47 @@ test("a test file creates a Test, updates it in place, and exports again", async
     await server.close();
   }
 });
+
+test("a local website goal compiles and round-trips through the public client without a model", async () => {
+  const server = await startServer({ host: "127.0.0.1", port: 0 });
+  try {
+    const client = clientFor(server.port);
+    await assert.rejects(
+      client.invoke("test.create-from-goal", {
+        goal: 'Click "Reserve seats"',
+        url: "https://user:pass@rail.example/",
+      }),
+      /without credentials/u,
+    );
+    const created = await client.invoke("test.create-from-goal", {
+      name: "Train reservation",
+      goal: 'Click "Reserve seats"\nCheck "Booking confirmed" is visible',
+      url: "https://rail.example/",
+    });
+    assert.equal(created.source, "lines");
+    const { testId, appId } = created;
+    const file = await client.invoke("test.yaml.get", { testId, app: appId });
+    assert.match(file.yaml, /mode: local/u);
+    assert.doesNotMatch(file.yaml, /recorded:/u);
+    const applied = await client.invoke("test.apply-yaml", { yaml: file.yaml });
+    assert.equal(applied.testId, testId);
+    assert.equal(applied.created, false);
+    const { plan } = await client.invoke("app-map.test.compile", { testId, appMapId: appId });
+    assert.deepEqual(
+      plan.recipes[plan.rootRecipeId]!.steps.map((step) => step.kind),
+      ["app", "tap", "screenshot", "expect", "screenshot"],
+    );
+    // An unsupported request must never silently return a workspace-bound file.
+    await assert.rejects(
+      client.invoke("test.yaml.get", { testId, app: appId, portable: true }),
+      /record/i,
+    );
+    await assert.rejects(
+      client.invoke("test.apply-yaml", { yaml: file.yaml.replace("Click", "Maybe click") }),
+      /Step 1/u,
+    );
+    assert.equal((await client.invoke("test.yaml.get", { testId, app: appId })).yaml, file.yaml);
+  } finally {
+    await server.close();
+  }
+});

@@ -19,6 +19,19 @@ test("Cancel import without trusting a folder", async ({ screen }) => {
   await expect(screen.getByRole("button", /^cursor\b/)).toBeHidden();
 });
 
+test("Run the local browser sign-in project from Relay Desktop", async ({ app, screen }) => {
+  await screen.getByRole("button", "Import code tests").tap();
+  await screen.getByRole("textbox", "Project folder").fill(resolve("../desktop-sign-in"));
+  await screen.getByRole("button", "Trust project and open").tap();
+  await screen.getByRole("button", "Run project").tap();
+  const result = screen.getByRole("region", "e2e execution");
+  await expect(result.getByText("Passed")).toBeVisible({ timeout: 45_000 });
+  await expect(result.getByRole("link", /Approve a browser sign-in/)).toBeVisible();
+  await expect(result.getByText("Evidence imported")).toBeVisible();
+  await expect(result.getByText(/1 capture produced · 1 pending review/)).toBeVisible();
+  await app.screenshot("Desktop sign-in result");
+});
+
 test("Inspect the source of a native macOS test", async ({ app, screen }) => {
   await screen.getByRole("button", "Import code tests").tap();
   await screen.getByRole("textbox", "Project folder").fill(resolve("../calculator"));
@@ -82,4 +95,26 @@ test("Launch a fresh Cursor project from a compact Relay window", async ({
   });
   await expect(screen.getByRole("link", /fresh Cursor profile/)).toBeVisible();
   await app.screenshot("Compact Cursor result");
+});
+
+test("Create and run a native Mac test from New test", async ({ screen, app }) => {
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const dir = await mkdtemp(resolve(tmpdir(), "relay-mac-app-"));
+  try {
+    await screen.getByText("New test").first().tap();
+    await screen.getByRole("button", "Desktop").tap();
+    await screen.getByRole("textbox", "App bundle ID or .app path").fill("com.apple.calculator");
+    await screen.getByRole("textbox", "Visible label").fill("7");
+    await screen.getByRole("textbox", "New project folder").fill(resolve(dir, "keypad"));
+    await app.screenshot("New macOS test");
+    await screen.getByRole("button", "Create test").tap();
+    await expect(screen.getByText("Shows 7 on launch")).toBeVisible();
+    await screen.getByRole("button", "Run project").tap();
+    await expect(screen.getByRole("region", "e2e execution").getByText("Passed")).toBeVisible({
+      timeout: 45000,
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

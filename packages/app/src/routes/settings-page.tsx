@@ -444,6 +444,14 @@ function IntegrationsSettings() {
           <SettingRow title="Relay workspace" description={serverName} />
         </SettingsGroup>
       ) : null}
+      {integrations.data && !integrations.data.some((item) => item.target) ? (
+        <SettingsGroup>
+          <SettingRow
+            title="Issue delivery"
+            description="To send reviewed drafts to GitHub, Linear, Jira or Slack, configure RELAY_ISSUE_DELIVERY_FILE on the Relay server. Drafts can always be copied."
+          />
+        </SettingsGroup>
+      ) : null}
       <AgentConnectSettings />
     </SettingsFrame>
   );

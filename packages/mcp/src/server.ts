@@ -69,7 +69,7 @@ export function relayMcpInstructionsForProfile(profile: RelayMcpProfile): string
     "Describe first: relay_create_test saves a Test from a plain-English sentence, relay_run_test runs it and waits for one verdict (passed or failed, with the failing step's expected vs. saw), and relay_get_verdict reads a verdict later.",
     "Start with relay_status for setup and available Tests or relay_health for liveness. Use relay_list_apps and relay_list_tests before writing a Test that may already exist, relay_get_test to read one, and relay_list_devices to pick a device or browser (pass its targetId when several are ready). Omit appMapId when exactly one App exists.",
     "For a requested saved Test, run it directly with relay_run_test. After a code change, relay_check_change runs the relevant ready Tests: a quick signal, not a merge decision. relay_inspect_failure explains a failed Run.",
-    "Plain-English steps need a model key; record a Test when a step must be exact and model-free.",
+    "For model-free browser tests use YAML with mode: local (see relay_get_guide describe) or record a Test. Freeform steps need a model key.",
     "Never retry a call whose result says the outcome is unknown; read its state first.",
   ];
   if (profile === "qa") return instructions.join(" ");

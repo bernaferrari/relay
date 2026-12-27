@@ -1,5 +1,7 @@
 import { access, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { parseLocalBrowserStep } from "@relay/protocol";
+import { stringify } from "yaml";
 import { UsageError } from "./errors.js";
 
 export type ProjectKind =
@@ -28,6 +30,7 @@ export type InitResult = {
     urlSource: "explicit" | "running" | "script" | "framework-default";
     configPath: string;
     testPath: string;
+    mode?: "local";
     written: string[];
     kept: string[];
   };
@@ -40,6 +43,7 @@ export type InitResult = {
 export type InitInput = {
   cwd: string;
   url?: string;
+  expect?: string;
   force?: boolean;
   env?: Record<string, string | undefined>;
 };
@@ -266,7 +270,16 @@ async function chooseUrl(
   return undefined;
 }
 
-export function yamlFor(url: string): string {
+export function yamlFor(url: string, expected?: string): string {
+  if (expected !== undefined) {
+    const check = `${JSON.stringify(expected)} is visible`;
+    if (!parseLocalBrowserStep(check))
+      throw new UsageError('Use --expect with a short piece of visible text, such as "Welcome".');
+    return stringify(
+      { name: "Home page loads", mode: "local", url, steps: [{ check }] },
+      { lineWidth: 0 },
+    );
+  }
   return `# Relay smoke test. Plain-English checks use Relay's model-backed runner.\nname: Home page loads\nurl: ${url}\nsteps:\n  - check: The home page renders without an error page\n`;
 }
 
@@ -318,16 +331,20 @@ export async function runInitCommand(
 ): Promise<InitResult> {
   const detection = await detectProject(input.cwd);
   const probe = dependencies.probeUrl ?? defaultProbeUrl;
-  const needsModelKey = ![
-    input.env?.ANTHROPIC_API_KEY,
-    input.env?.OPENAI_API_KEY,
-    input.env?.GEMINI_API_KEY,
-    input.env?.GOOGLE_GENERATIVE_AI_API_KEY,
-    input.env?.OPENROUTER_API_KEY,
-    input.env?.RELAY_MODEL_BASE_URL,
-  ].some((value) => value?.trim());
+  const needsModelKey =
+    input.expect === undefined &&
+    ![
+      input.env?.ANTHROPIC_API_KEY,
+      input.env?.OPENAI_API_KEY,
+      input.env?.GEMINI_API_KEY,
+      input.env?.GOOGLE_GENERATIVE_AI_API_KEY,
+      input.env?.OPENROUTER_API_KEY,
+      input.env?.RELAY_MODEL_BASE_URL,
+    ].some((value) => value?.trim());
   const mobile = ["expo", "react-native", "ios", "android"].includes(detection.kind) && !input.url;
   if (mobile) {
+    if (input.expect !== undefined)
+      throw new UsageError("The --expect check needs a website. Pass --url to test a web page.");
     return {
       kind: detection.kind,
       detection,
@@ -341,6 +358,8 @@ export async function runInitCommand(
 
   const chosen = await chooseUrl(detection, input.cwd, input.url, probe);
   if (!chosen) {
+    if (input.expect !== undefined)
+      throw new UsageError("Pass --url with --expect or start your local web server first.");
     return {
       kind: detection.kind,
       detection,
@@ -358,6 +377,12 @@ export async function runInitCommand(
   const configPath = join(relayDirectory, "config.json");
   const legacyConfigPath = join(input.cwd, "relay.json");
   const testPath = join(testsDirectory, "smoke.yaml");
+  const starter = yamlFor(chosen.url, input.expect);
+  const keepTest = !input.force && (await exists(testPath));
+  if (keepTest && input.expect !== undefined && (await readFile(testPath, "utf8")) !== starter)
+    throw new UsageError(
+      "Kept existing .relay/tests/smoke.yaml. To apply --expect, edit that file or use --force to replace the starter test and generated config.",
+    );
   await mkdir(testsDirectory, { recursive: true });
 
   const written: string[] = [];
@@ -372,8 +397,8 @@ export async function runInitCommand(
     kept.push((await exists(legacyConfigPath)) ? "relay.json" : ".relay/config.json");
   }
 
-  if (!(await exists(testPath)) || input.force) {
-    await writeFile(testPath, yamlFor(chosen.url), "utf8");
+  if (!keepTest) {
+    await writeFile(testPath, starter, { flag: input.force ? "w" : "wx" });
     written.push(".relay/tests/smoke.yaml");
   } else {
     kept.push(".relay/tests/smoke.yaml");
@@ -387,6 +412,7 @@ export async function runInitCommand(
       urlSource: chosen.source,
       configPath: kept.includes("relay.json") ? "relay.json" : ".relay/config.json",
       testPath: ".relay/tests/smoke.yaml",
+      ...(input.expect !== undefined ? { mode: "local" } : {}),
       written,
       kept,
     },
@@ -432,7 +458,9 @@ export function formatInitResult(result: InitResult): string {
   lines.push(`Initialized Relay for a ${label} project at ${result.scaffold.url}`);
   if (result.scaffold.written.length) lines.push(`Wrote ${result.scaffold.written.join(", ")}`);
   if (result.scaffold.kept.length) lines.push(`Kept existing ${result.scaffold.kept.join(", ")}`);
-  if (result.needsModelKey) {
+  if (result.scaffold.mode === "local") {
+    lines.push("The starter checks visible text in the browser without a model key.");
+  } else if (result.needsModelKey) {
     lines.push("The starter check is written in plain English and needs a model key to run.");
   }
   lines.push("Next:");

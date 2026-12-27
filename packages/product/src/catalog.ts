@@ -9,6 +9,7 @@ import type {
 } from "@relay/protocol";
 import { stepNeedsSetup } from "@relay/protocol";
 import {
+  hasFlakyExecution,
   parseOptionalRunTestStepEvidence,
   readableDeviceName,
   unrecordedProductName,
@@ -129,7 +130,10 @@ export type ProductRunIdentity = {
 };
 
 export type ProductRunSummary = {
+  comparisonKey?: string;
+  evidenceComplete?: boolean;
   failureSummary?: string;
+  flaky?: boolean;
   captureSummary?: RunSummary["captureSummary"];
   /** Known retained frames; zero means the Runs list should not request a thumbnail. */
   frameCount?: number;
@@ -169,6 +173,8 @@ export type ProductRunExecutionIdentity = {
   appMapRevision?: number;
   sourceRevision?: string;
   buildId?: string;
+  artifactDigest?: string;
+  appVersion?: string;
   targetProfileId?: string;
   platform?: string;
   deviceId?: string;
@@ -419,6 +425,11 @@ function projectRun(run: RunSummary, maps: readonly AppMap[]): ProductRunSummary
   };
   return {
     id: run.id,
+    ...(run.flaky === true || ("artifacts" in run && hasFlakyExecution(run.artifacts))
+      ? { flaky: true }
+      : {}),
+    ...(run.evidenceComplete !== undefined ? { evidenceComplete: run.evidenceComplete } : {}),
+    ...(run.comparisonKey ? { comparisonKey: run.comparisonKey } : {}),
     ...(run.failureSummary ? { failureSummary: run.failureSummary } : {}),
     captureSummary: run.captureSummary,
     frameCount: run.frameCount,
@@ -456,7 +467,7 @@ function executionIdentityFromRun(
 ): ProductRunExecutionIdentity | undefined {
   const candidate = run as RunSummary & {
     appMapRevision?: unknown;
-    targetProfileId?: unknown;
+    targetProfile?: { id?: unknown };
     dataSetId?: unknown;
     accountId?: unknown;
     artifacts?: unknown;
@@ -496,15 +507,18 @@ function executionIdentityFromRun(
       if (appMapRevision !== undefined && startupMode) break;
     }
   }
+  const targetProfileId = run.targetProfileId ?? candidate.targetProfile?.id;
   const executionIdentity: ProductRunExecutionIdentity = {
     ...(identity.appMapId ? { appMapId: identity.appMapId } : {}),
     ...(identity.testId ? { testId: identity.testId } : {}),
     ...(appMapRevision === undefined ? {} : { appMapRevision }),
     ...(run.sourceRevision?.sha ? { sourceRevision: run.sourceRevision.sha } : {}),
     ...(run.sourceRevision?.buildId ? { buildId: run.sourceRevision.buildId } : {}),
-    ...(typeof candidate.targetProfileId === "string" && candidate.targetProfileId
-      ? { targetProfileId: candidate.targetProfileId }
+    ...(run.sourceRevision?.artifactDigest
+      ? { artifactDigest: run.sourceRevision.artifactDigest }
       : {}),
+    ...(run.appVersion ? { appVersion: run.appVersion } : {}),
+    ...(typeof targetProfileId === "string" && targetProfileId ? { targetProfileId } : {}),
     ...(run.platform ? { platform: run.platform } : {}),
     ...(run.serial ? { deviceId: run.serial } : {}),
     ...(typeof candidate.dataSetId === "string" && candidate.dataSetId
@@ -769,18 +783,11 @@ export function productRunDetail(run: RunSummary, maps: readonly AppMap[] = []):
 export function createProductCatalog(client: RelayInvokeClient): ProductCatalog {
   const operations = createRelayOperationPort(client);
   async function runPage(appMapId?: string, cursor?: string, complete = false) {
-    return operations.invoke(
-      "run.list",
-      cursor
-        ? { cursor, ...(appMapId ? { appMapId } : {}) }
-        : appMapId
-          ? complete
-            ? { appMapId, limit: 200 }
-            : { appMapId }
-          : complete
-            ? { limit: 200 }
-            : {},
-    );
+    return operations.invoke("run.list", {
+      ...(appMapId ? { appMapId } : {}),
+      ...(cursor ? { cursor } : {}),
+      ...(complete ? { limit: 200 } : {}),
+    });
   }
   async function allRunSummaries(appMapId?: string): Promise<readonly RunSummary[]> {
     const runs: RunSummary[] = [];

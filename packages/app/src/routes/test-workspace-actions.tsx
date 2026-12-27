@@ -1,6 +1,7 @@
 /** @jsxImportSource react */
 import { ContextBackLink } from "../components/context-back-link";
 import { TestWorkspaceHeader } from "../components/test-workspace";
+import { ApiError } from "@relay/client";
 import { Button } from "@relay/ui-react/components/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@relay/ui-react/components/popover";
 import {
@@ -14,11 +15,84 @@ import { useState } from "react";
 import { ChevronDown, ChevronLeft, History, MoreHorizontal, Play } from "lucide-react";
 import type { MouseEvent, ReactNode, RefObject } from "react";
 
+function CopyTestFiles({
+  testId,
+  appMapId,
+  browserRecording,
+}: {
+  testId: string;
+  appMapId?: string;
+  browserRecording: boolean;
+}) {
+  const { testEditorService } = useRouteContext({ from: "__root__" });
+  const [feedback, setFeedback] = useState<{
+    state: "pending" | "copied" | "error";
+    message: string;
+  }>();
+  const pending = feedback?.state === "pending";
+  const { getYaml } = testEditorService;
+  if (!getYaml) return null;
+
+  async function copy(portable: boolean) {
+    if (pending || !getYaml) return;
+    setFeedback({ state: "pending", message: "Preparing test file…" });
+    let yaml: string;
+    try {
+      yaml = portable ? await getYaml(testId, appMapId, true) : await getYaml(testId, appMapId);
+    } catch (error) {
+      const unsupported = portable && error instanceof ApiError && error.status === 409;
+      setFeedback({
+        state: "error",
+        message: unsupported
+          ? "This recording needs its original workspace. Use Copy as test file (YAML) to keep those references."
+          : "Couldn’t export this test. Check your Relay server and try again.",
+      });
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(yaml);
+      setFeedback({
+        state: "copied",
+        message: portable
+          ? "Copied portable YAML. Importing it creates a separate test."
+          : "Copied test file.",
+      });
+    } catch {
+      setFeedback({
+        state: "error",
+        message: "Couldn’t copy the file. Allow clipboard access and try again.",
+      });
+    }
+  }
+
+  return (
+    <>
+      <DropdownMenuItem closeOnClick={false} disabled={pending} onClick={() => void copy(false)}>
+        Copy as test file (YAML)
+      </DropdownMenuItem>
+      {browserRecording ? (
+        <DropdownMenuItem closeOnClick={false} disabled={pending} onClick={() => void copy(true)}>
+          Copy portable YAML
+        </DropdownMenuItem>
+      ) : null}
+      {feedback ? (
+        <p
+          role={feedback.state === "error" ? "alert" : "status"}
+          className="px-1.5 py-1 text-xs leading-normal text-muted-foreground"
+        >
+          {feedback.message}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
 export function TestWorkspaceActions({
   testId,
   appMapId,
   testName,
   testPresent,
+  browserRecording,
   inPlan,
   activeRun,
   attachedRunId,
@@ -42,6 +116,7 @@ export function TestWorkspaceActions({
   appMapId?: string;
   testName?: string;
   testPresent: boolean;
+  browserRecording: boolean;
   inPlan: boolean;
   activeRun: boolean;
   attachedRunId?: string;
@@ -62,19 +137,7 @@ export function TestWorkspaceActions({
   /** The latest result, shown beside Run; it links to the full report. */
   meta?: ReactNode;
 }) {
-  const { testEditorService } = useRouteContext({ from: "__root__" });
-  const [copied, setCopied] = useState<"copied" | "failed">();
   const hasTargetName = configurationName !== "Run settings";
-  // A Test is also a small file people keep in their repo and agents edit.
-  async function copyFile() {
-    try {
-      const yaml = await testEditorService.getYaml!(testId, appMapId);
-      await navigator.clipboard.writeText(yaml);
-      setCopied("copied");
-    } catch {
-      setCopied("failed");
-    }
-  }
   return (
     <TestWorkspaceHeader
       title={testName ?? "Test"}
@@ -195,14 +258,13 @@ export function TestWorkspaceActions({
                     Review result
                   </DropdownMenuItem>
                 ) : null}
-                {testPresent && testEditorService.getYaml ? (
-                  <DropdownMenuItem onClick={() => void copyFile()}>
-                    {copied === "copied"
-                      ? "Copied test file"
-                      : copied === "failed"
-                        ? "Couldn’t copy test file"
-                        : "Copy as test file (YAML)"}
-                  </DropdownMenuItem>
+                {testPresent ? (
+                  <CopyTestFiles
+                    key={testId}
+                    testId={testId}
+                    appMapId={appMapId}
+                    browserRecording={browserRecording}
+                  />
                 ) : null}
                 {testPresent && onOpenDetails ? (
                   <DropdownMenuItem onClick={() => onOpenDetails()}>

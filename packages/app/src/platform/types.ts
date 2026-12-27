@@ -1,4 +1,4 @@
-import type { ServerConnection } from "@relay/protocol";
+import type { DesktopRecorder, ServerConnection } from "@relay/protocol";
 
 export type PlatformStorage = {
   get(key: string): string | null | Promise<string | null>;
@@ -19,6 +19,7 @@ export type Platform = {
   platform: "web" | "desktop";
   openExternal?(url: string): void | Promise<void>;
   openLaneTab?(input: { url: string; laneId: string }): Promise<{ partition: string }>;
+  desktopRecorder?: DesktopRecorder;
   openXcode?(): void | Promise<void>;
   notify?(title: string, body?: string): void | Promise<void>;
   copyImage?(base64: string, mime: string): void | Promise<void>;

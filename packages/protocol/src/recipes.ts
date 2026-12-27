@@ -363,6 +363,7 @@ export type RecipeStep = RecipeStepMetadata &
     | {
         kind: "tap";
         target: StepTarget;
+        browserExact?: true;
         /** Exact application package expected to own the foreground after
          * this tap. Omitted taps must remain inside the current application. */
         expectedApp?: string;
@@ -445,6 +446,7 @@ export type RecipeStep = RecipeStepMetadata &
     | {
         kind: "expect";
         target: StepTarget;
+        browserExact?: true;
         condition: "visible" | "gone";
         timeoutMs?: number;
       }

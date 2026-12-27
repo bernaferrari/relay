@@ -1,3 +1,4 @@
+import { oidcServerOptions } from "./oidc-verifier.js";
 import { runsRoot } from "@relay/core";
 import type { StartServerOptions, StartedServer } from "./server-types.js";
 import { proofPublicationRuntimeFromEnvironment } from "./proof/proof-publication-runtime.js";
@@ -13,11 +14,13 @@ export async function runServerCli(startServer: ServerStarter): Promise<void> {
   const port = portIdx >= 0 ? Number(argv[portIdx + 1]) : 8787;
   const host = hostIdx >= 0 ? (argv[hostIdx + 1] ?? "127.0.0.1") : "127.0.0.1";
   const token = tokenIdx >= 0 ? argv[tokenIdx + 1] : process.env.RELAY_AUTH_TOKEN;
+  const oidc = await oidcServerOptions(argv);
   const proofRouteRuntime = proofPublicationRuntimeFromEnvironment();
   const started = await startServer({
     port,
     host,
     token,
+    ...oidc,
     ...(proofRouteRuntime ? { proofRouteRuntime } : {}),
   });
   console.log(`@relay/server listening on http://${started.host}:${started.port}`);

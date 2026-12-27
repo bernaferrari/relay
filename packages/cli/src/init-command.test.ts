@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
+import { parseLocalBrowserStep } from "@relay/protocol";
+import { parse } from "yaml";
 import { ExitCode } from "./errors.js";
 import { readProjectConfig } from "./everyday-names.js";
 import { formatInitResult, runInitCommand } from "./init-command.js";
@@ -49,6 +51,82 @@ test("relay init detects Vite, prefers the running localhost server, and writes 
     assert.match(text, /relay ci \.relay\/tests/u);
     assert.match(text, /relay init --agent codex/u);
     assert.doesNotMatch(text, /Start the app/u, "a running server is not started again");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("relay init --expect preserves literal text and needs no model or running Relay service", async () => {
+  const dir = await fixture({});
+  const expected = 'Welcome: "Maria" #1 — it\'s \\home';
+  const url = "http://127.0.0.1:3998/home?next=welcome&section=1";
+  const stdout = new PassThrough();
+  let out = "";
+  stdout.on("data", (chunk) => (out += String(chunk)));
+  try {
+    const code = await runCli(["init", "--url", url, "--expect", expected, "--json"], {
+      streams: { stdout, stderr: new PassThrough() },
+      env: { RELAY_CALLER_CWD: dir },
+      registerSignalHandlers: false,
+      createClient: () => assert.fail("init should work offline"),
+    });
+    assert.equal(code, ExitCode.success, out);
+    const result = JSON.parse(out).result;
+    assert.equal(result.needsModelKey, false);
+    assert.equal(result.scaffold.mode, "local");
+    assert.doesNotMatch(result.nextSteps.join(" "), /API_KEY|configure a model/iu);
+    const saved = parse(await readFile(join(dir, ".relay/tests/smoke.yaml"), "utf8"));
+    assert.deepEqual(saved, {
+      name: "Home page loads",
+      mode: "local",
+      url,
+      steps: [{ check: `${JSON.stringify(expected)} is visible` }],
+    });
+    const step = parseLocalBrowserStep(saved.steps[0]!.check);
+    assert.ok(step?.kind === "expect");
+    assert.deepEqual(step.target, { text: expected });
+    const again = await runInitCommand({ cwd: dir, url, expect: expected });
+    assert.deepEqual(again.scaffold?.written, []);
+    assert.match(formatInitResult(again), /without a model key/u);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("init refuses unsupported local checks and keeps a different starter until --force", async () => {
+  const dir = await fixture({});
+  const input = { cwd: dir, url: "http://localhost:3000/" };
+  const deps = { probeUrl: async () => true };
+  try {
+    for (const expect of ["  ", "{{secret}}", "x\nsteps:", "x".repeat(2_000)]) {
+      await assert.rejects(runInitCommand({ ...input, expect }, deps), /--expect/u);
+    }
+    assert.equal(existsSync(join(dir, ".relay")), false);
+    await runInitCommand(input, deps);
+    const path = join(dir, ".relay/tests/smoke.yaml");
+    const original = await readFile(path, "utf8");
+    const local = { ...input, expect: "Welcome" };
+    const stderr = new PassThrough();
+    let error = "";
+    stderr.on("data", (chunk) => (error += String(chunk)));
+    const rejected = await runCli(
+      ["init", "--url", input.url, "--expect", local.expect, "--agent", "codex", "--verify"],
+      {
+        streams: { stdout: new PassThrough(), stderr },
+        env: { RELAY_CALLER_CWD: dir },
+        registerSignalHandlers: false,
+        createClient: () => assert.fail("a conflicting check must never run"),
+      },
+    );
+    assert.equal(rejected, ExitCode.usage);
+    assert.match(error, /Kept existing .*smoke.yaml.*--force/u);
+    assert.equal(existsSync(join(dir, ".codex/config.toml")), false);
+    assert.equal(await readFile(path, "utf8"), original);
+    const forced = await runInitCommand({ ...local, force: true }, deps);
+    assert.equal(forced.needsModelKey, false);
+    assert.deepEqual(parse(await readFile(path, "utf8")).steps, [
+      { check: '"Welcome" is visible' },
+    ]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

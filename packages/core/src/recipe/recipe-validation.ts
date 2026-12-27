@@ -70,11 +70,24 @@ export function validateRecipeSteps(steps: unknown): RecipeStep[] {
             "tap requires target with at least one of identifier/ref/label/text/point",
           );
         }
+        if (
+          raw.browserExact !== undefined &&
+          (raw.browserExact !== true ||
+            !target.label?.trim() ||
+            Object.keys(target).length !== 1 ||
+            raw.gesture ||
+            raw.tapCount ||
+            raw.fallbackTargets ||
+            raw.expectedApp ||
+            raw.navigationContract)
+        )
+          throw stepErr(index, "An exact browser click needs a single label and no fallbacks");
         const tapRuntimeOptions = parseTapRuntimeOptions(raw, index);
         const step: Extract<RecipeStep, { kind: "tap" }> = {
           kind: "tap",
           target,
           ...tapRuntimeOptions,
+          ...(raw.browserExact ? { browserExact: true } : {}),
           ...(note ? { note } : {}),
         };
         out.push(step);
@@ -254,7 +267,16 @@ export function validateRecipeSteps(steps: unknown): RecipeStep[] {
             throw stepErr(index, `expect.timeoutMs must be <= ${MAX_WAIT_MS} (15 min)`);
           timeoutMs = raw.timeoutMs;
         }
+        if (
+          raw.browserExact !== undefined &&
+          (raw.browserExact !== true ||
+            !target.text?.trim() ||
+            Object.keys(target).length !== 1 ||
+            raw.condition !== "visible")
+        )
+          throw stepErr(index, "An exact browser check needs one visible text target");
         const step: Extract<RecipeStep, { kind: "expect" }> = {
+          ...(raw.browserExact ? { browserExact: true } : {}),
           kind: "expect",
           target,
           condition: raw.condition,

@@ -1,6 +1,7 @@
 import { managedFixtureOutputSchemas } from "../managed-fixture.js";
 import { savedSignInOperationOutputSchemas } from "../sign-in/saved-sign-in.js";
 import { testInboxOperationOutputSchemas } from "../sign-in/test-inbox.js";
+import { issueDeliveryOutputSchemas } from "../issue-delivery.js";
 import { e2eOperationOutputSchemas } from "../e2e-project.js";
 import type * as z from "zod/v4";
 import { coreOperationOutputSchemas } from "../core-operation-output-schemas.js";
@@ -414,6 +415,7 @@ export const operationFamilyOutputSchemas = {
 /** Canonical output schema for every registered operation. */
 export const operationOutputSchemas = {
   ...coreOperationOutputSchemas,
+  ...issueDeliveryOutputSchemas,
   ...e2eOperationOutputSchemas,
   ...operationFamilyOutputSchemas,
 } as const satisfies Readonly<Record<string, z.ZodType>>;

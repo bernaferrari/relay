@@ -505,6 +505,80 @@ describe("Tests workspace", () => {
 });
 
 describe("Runs workspace", () => {
+  it("opens a test that has no evidence directly from Coverage", async () => {
+    await render(
+      "/runs?view=coverage",
+      catalog({ listRuns: async () => [{ ...passedRun, queuedAt: now - 50_000 }] }),
+    );
+    const panel = document.querySelector('section[aria-label="Test coverage"]')!;
+    expect(panel.textContent).toContain("1 of 2 passing");
+    expect(panel.textContent).toContain("1 not run");
+    expect(panel.querySelector('a[href^="/tests/test-checkout-internal?"]')?.textContent).toContain(
+      "Complete checkout",
+    );
+    expect(panel.querySelector('a[href^="/runs/run-passed-internal?"]')?.textContent).toContain(
+      "Passed",
+    );
+  });
+
+  it("keeps later passes discoverable and links both sides of a failure", async () => {
+    const same = {
+      ...passedRun,
+      evidenceComplete: true,
+      comparisonKey: "a".repeat(64),
+      executionIdentity: { deviceId: "ipad", platform: "ios" },
+    };
+    const { history } = await render(
+      "/runs?view=investigations",
+      catalog({
+        listRuns: async () => [
+          { ...same, id: "before", queuedAt: 1, finishedAt: 2 },
+          {
+            ...same,
+            id: "failure",
+            queuedAt: 4,
+            finishedAt: 6,
+            phase: "failed",
+            outcome: "product-failure",
+          },
+          { ...same, id: "after", queuedAt: 8, finishedAt: 9 },
+        ],
+      }),
+    );
+    expect(document.body.textContent).toContain("All had a later pass");
+    await click("Show 1 with a later pass");
+    expect(history.location.href).toContain("history=all");
+    const panel = document.querySelector('section[aria-label="Investigations"]')!;
+    expect(panel.querySelector('a[href^="/runs/before?"]')?.textContent).toContain("Previous pass");
+    expect(panel.querySelector('a[href^="/runs/after?"]')?.textContent).toContain("Passed later");
+    expect(panel.querySelector('a[href^="/runs/failure?"]')?.textContent).toContain("Failed");
+    await click("Hide 1 with a later pass");
+    expect(history.location.href).not.toContain("history=all");
+    expect(panel.querySelector('a[href^="/runs/"]')).toBeNull();
+  });
+
+  it("shows related failures with individual evidence links under Investigations", async () => {
+    const broken = {
+      ...passedRun,
+      phase: "blocked" as const,
+      outcome: "harness-failure" as const,
+      failureSummary: "Sign-in required.",
+    };
+    await render(
+      "/runs?view=investigations",
+      catalog({
+        listRuns: async () => [
+          broken,
+          { ...broken, id: "other", testId: "second", testName: "Checkout" },
+        ],
+      }),
+    );
+    const panel = document.querySelector('section[aria-label="Investigations"]')!;
+    expect(panel.textContent).toContain("2 runs · 1 finding");
+    expect(panel.textContent).toContain("Sign-in interrupted");
+    expect(panel.querySelectorAll('a[href^="/runs/"]')).toHaveLength(2);
+  });
+
   it("folds screenshot review into runs with a count and a focused review entry", async () => {
     inbox.count = 3;
     await render("/runs?app=app-shop-internal", catalog({ listRuns: async () => [passedRun] }));

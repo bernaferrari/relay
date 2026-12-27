@@ -50,6 +50,7 @@ import { runDiscovery } from "./discovery.js";
 import { runGuideCommand } from "./guide-command.js";
 import { runReportCommand } from "./report-commands.js";
 import { runImportCommand } from "./import-commands.js";
+import { runPlaywrightCommand } from "./playwright-command.js";
 import { ensureLocalRelayServer, type LocalServerResult } from "./local-server.js";
 import {
   doctorExitCode,
@@ -449,6 +450,10 @@ export async function runCli(
     const renamed = renamedCommandError(leadingWords);
     if (renamed) throw renamed;
     const [first, second] = leadingPositionals(argv);
+    if (first === "playwright") {
+      operationId = "local.playwright.run";
+      return await runPlaywrightCommand(argv, streams, dependencies.env ?? process.env);
+    }
     if (first === "system" && second === "db") {
       return await runDbCommand(argv, streams, dependencies.env ?? process.env);
     }

@@ -48,6 +48,7 @@ export const plainEnglishStepCacheSchema = z.union([
 /** Fields an unresolved Test step binding adds when it runs from its words. */
 export const plainEnglishBindingFields = {
   fromText: z.literal(true).optional(),
+  localBrowser: z.literal(true).optional(),
   cache: plainEnglishStepCacheSchema.optional(),
 };
 
@@ -74,7 +75,14 @@ export const everydayOperationOutputSchemas = {
       keptRecorded: z.number().int().nonnegative(),
     })
     .strict(),
-  "test.yaml.get": z.object({ yaml: z.string(), appId: z.string(), testId: z.string() }).strict(),
+  "test.yaml.get": z
+    .object({
+      yaml: z.string(),
+      appId: z.string(),
+      testId: z.string(),
+      portable: z.literal(true).optional(),
+    })
+    .strict(),
   "run.verdict.get": z
     .object({
       verdict: z

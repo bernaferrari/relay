@@ -6,6 +6,8 @@ import {
   draftTestSteps,
   listAppMaps,
   parseTestYaml,
+  portableTestYaml,
+  readTarget,
   readAppMap,
   runTestId,
   saveAppMapTest,
@@ -13,7 +15,13 @@ import {
   testToYaml,
   TestYamlError,
 } from "@relay/core";
-import type { AppMap, AppMapScenarioTest, OperationInput } from "@relay/protocol";
+import {
+  localBrowserBinding,
+  localBrowserSteps,
+  type AppMap,
+  type AppMapScenarioTest,
+  type OperationInput,
+} from "@relay/protocol";
 import { HttpError, json, matchPath, parseJsonBody } from "./http.js";
 import type { RequestContext } from "./security.js";
 import { loadScopedRun } from "./run/run-routes.js";
@@ -21,9 +29,9 @@ import { applyAppMapMutation } from "./app-map/app-map-route-mutations.js";
 
 const PLAIN_ENGLISH_REASON = "Runs from its description. Record it to make it faster and exact.";
 
-function preserveTestStructure<T>(operation: () => T): T {
+async function preserveTestStructure<T>(operation: () => T | Promise<T>): Promise<T> {
   try {
-    return operation();
+    return await operation();
   } catch (error) {
     if (error instanceof TestYamlError)
       throw new HttpError(409, error.message, { code: "unsupported-test-structure" });
@@ -113,8 +121,11 @@ export async function handleEverydayRoute(input: RouteInput): Promise<boolean> {
     const goal = String(body.goal ?? "").trim();
     if (!goal) throw new HttpError(400, "Describe what should work.");
     const url = typeof body.url === "string" && body.url.trim() ? body.url.trim() : undefined;
-    if (url && !/^https?:\/\//iu.test(url))
-      throw new HttpError(400, "The website must start with http:// or https://");
+    if (url) {
+      const website = URL.parse(url);
+      if (!website || !/^https?:\/\/\S+$/iu.test(url) || website.username || website.password)
+        throw new HttpError(400, "Provide an HTTP or HTTPS website without credentials.");
+    }
     const { app, createdApp } = await resolveApp(scope, {
       ...(body.app ? { app: body.app } : {}),
       ...(url ? { url } : {}),
@@ -126,6 +137,7 @@ export async function handleEverydayRoute(input: RouteInput): Promise<boolean> {
     });
     if (!drafted.steps.length)
       throw new HttpError(400, "Describe at least one thing to do or check.");
+    const local = url && drafted.source === "lines" && localBrowserSteps(goal);
     const testId = `test-${randomUUID()}`;
     const name = body.name?.trim() || drafted.name;
     await applyAppMapMutation(scope, app.id, app.revision, `create-${testId}`, (map, context) =>
@@ -144,7 +156,9 @@ export async function handleEverydayRoute(input: RouteInput): Promise<boolean> {
             id: `${testId}-step-${index + 1}`,
             kind: step.kind,
             intent: step.intent,
-            binding: { status: "unresolved", reason: PLAIN_ENGLISH_REASON, fromText: true },
+            binding: local
+              ? localBrowserBinding()
+              : { status: "unresolved", reason: PLAIN_ENGLISH_REASON, fromText: true },
           })),
           createdAt: context.at,
           updatedAt: context.at,
@@ -190,7 +204,7 @@ export async function handleEverydayRoute(input: RouteInput): Promise<boolean> {
       );
     const testId =
       existing?.id ?? parsed.id ?? `test-${slug(parsed.name)}-${randomUUID().slice(0, 6)}`;
-    const steps = preserveTestStructure(() =>
+    const steps = await preserveTestStructure(() =>
       stepsFromYaml(testId, parsed.steps, existing?.steps ?? []),
     );
     const keptRecorded = steps.filter((step) => step.binding.status === "resolved").length;
@@ -238,8 +252,9 @@ export async function handleEverydayRoute(input: RouteInput): Promise<boolean> {
   const yamlGet = matchPath(pathname, "/tests/:testId/yaml");
   if (method === "GET" && yamlGet) {
     const wanted = decodeURIComponent(yamlGet.testId!).trim().toLowerCase();
-    const appQuery =
-      new URL(request.url ?? "/", "http://relay").searchParams.get("app") ?? undefined;
+    const params = new URL(request.url ?? "/", "http://relay").searchParams;
+    const appQuery = params.get("app") ?? undefined;
+    const portable = params.get("portable") === "true" || params.get("portable") === "1";
     const maps = await listAppMaps(scope.projectId);
     const scoped = appQuery
       ? [findApp(maps, { app: appQuery })].filter((map): map is AppMap => Boolean(map))
@@ -258,11 +273,15 @@ export async function handleEverydayRoute(input: RouteInput): Promise<boolean> {
         `“${yamlGet.testId}” matches tests in ${matches.length} apps. Pass app.`,
       );
     const { map, test } = matches[0]!;
-    json(response, 200, {
-      yaml: preserveTestStructure(() => testToYaml(test, map.name, test.id)),
-      appId: map.id,
-      testId: test.id,
-    });
+    const file = await preserveTestStructure(() =>
+      portable
+        ? portableTestYaml(map, test, async (targetId) => {
+            const target = await readTarget(targetId);
+            return target?.kind === "browser" ? target.browser?.startUrl : undefined;
+          })
+        : { yaml: testToYaml(test, map.name, test.id), testId: test.id },
+    );
+    json(response, 200, { ...file, appId: map.id, ...(portable ? { portable: true } : {}) });
     return true;
   }
 

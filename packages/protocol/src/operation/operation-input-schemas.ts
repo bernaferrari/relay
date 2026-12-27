@@ -1,4 +1,5 @@
 import { managedFixtureInputSchemas } from "../managed-fixture.js";
+import { issueDeliveryInputSchemas } from "../issue-delivery.js";
 import { e2eOperationInputSchemas } from "../e2e-project.js";
 import * as z from "zod/v4";
 import {
@@ -63,6 +64,7 @@ export const operationInputSchemas = {
   ...reviewedDocumentOriginOperationSchemas,
   ...workspaceOperationSchemas,
   ...managedFixtureInputSchemas,
+  ...issueDeliveryInputSchemas,
   ...e2eOperationInputSchemas,
   ...laneOperationInputSchemas,
   ...appMapAuthoringOperationSchemas,

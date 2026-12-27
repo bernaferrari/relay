@@ -5,7 +5,8 @@ import type {
   AppMapTestBindingCandidate,
   AppMapTestStepPlacement,
 } from "@relay/protocol";
-import { stepRunsFromText } from "@relay/protocol";
+import { localBrowserBinding, localBrowserStepForIntent, stepRunsFromText } from "@relay/protocol";
+import { PLAIN_ENGLISH_STEP_REASON } from "../data/test-editor-product-service";
 import { BindingRepair } from "./test-editor-binding";
 import { unrecordedProductName } from "@relay/protocol";
 import { Alert, AlertDescription, AlertTitle } from "@relay/ui-react/components/alert";
@@ -51,6 +52,7 @@ export type StepDraft = {
 
 export function SelectedStepEditor({
   entry,
+  startUrl,
   draft,
   onDraftChange,
   busy,
@@ -65,6 +67,7 @@ export function SelectedStepEditor({
   appMapId,
 }: {
   entry: StepEntry;
+  startUrl?: string;
   draft?: StepDraft;
   onDraftChange?(draft: StepDraft): void;
   busy: boolean;
@@ -112,6 +115,18 @@ export function SelectedStepEditor({
     !sameValidationDraft(expected, validationDraft(entry.step));
   const expectedReady =
     entry.step.kind !== "validation" || !expected || isValidationDraftReady(expected);
+  const { step } = entry;
+  const browserText =
+    startUrl &&
+    !expected &&
+    stepRunsFromText(step) &&
+    (step.kind === "instruction" || step.kind === "validation");
+  const wasLocal = step.binding.status === "unresolved" && step.binding.localBrowser;
+  const local =
+    browserText &&
+    (wasLocal || cleanIntent !== step.intent) &&
+    localBrowserStepForIntent(step.kind, cleanIntent);
+  const switchToModel = browserText && wasLocal && !local && cleanIntent !== step.intent;
 
   return (
     <form
@@ -119,6 +134,18 @@ export function SelectedStepEditor({
       onSubmit={(event) => {
         event.preventDefault();
         if (busy || !changed || !cleanIntent || !expectedReady) return;
+        const nextBinding =
+          step.kind === "validation" && expected
+            ? validationBindingFromDraft(expected)
+            : local && !wasLocal
+              ? localBrowserBinding()
+              : switchToModel
+                ? {
+                    status: "unresolved" as const,
+                    fromText: true as const,
+                    reason: PLAIN_ENGLISH_STEP_REASON,
+                  }
+                : undefined;
         onSave({
           label: `Updated ${cleanIntent}`,
           forward: [
@@ -129,9 +156,7 @@ export function SelectedStepEditor({
                 intent: cleanIntent,
                 note: note.trim() || null,
                 capture,
-                ...(entry.step.kind === "validation" && expected
-                  ? { binding: validationBindingFromDraft(expected) }
-                  : {}),
+                ...(nextBinding ? { binding: nextBinding } : {}),
               },
             },
           ],
@@ -143,7 +168,7 @@ export function SelectedStepEditor({
                 intent: entry.step.intent,
                 note: entry.step.note ?? null,
                 capture: entry.step.capture === true,
-                ...(entry.step.kind === "validation"
+                ...(entry.step.kind === "validation" || nextBinding
                   ? { binding: structuredClone(entry.step.binding) }
                   : {}),
               },
@@ -211,6 +236,17 @@ export function SelectedStepEditor({
           maxLength={2_000}
         />
       </label>
+      {browserText ? (
+        <p role="status" className="text-xs leading-normal text-muted-foreground">
+          {local
+            ? "This step runs locally without a model."
+            : switchToModel
+              ? "This edit needs a model key. Keep the exact wording and double quotes to run locally."
+              : step.kind === "validation"
+                ? 'For a local check, try Check "Booking confirmed" is visible.'
+                : 'For a local action, try Click "Reserve seats".'}
+        </p>
+      ) : null}
       {entry.step.binding.status === "resolved" && entry.step.binding.kind === "connections" ? (
         <p className="text-xs text-muted-foreground">
           Relay checks that each recorded action reaches the expected screen before it continues.
@@ -289,7 +325,7 @@ export function SelectedStepEditor({
             updateDraft({ capture: value === true });
           }}
         />
-        Save a screenshot
+        {local ? "Mark screenshot for review" : "Save a screenshot"}
       </label>
       {noteOpen || note ? (
         <label className="grid gap-1.5 text-xs font-semibold" htmlFor="selected-step-note">
@@ -314,7 +350,7 @@ export function SelectedStepEditor({
           type="submit"
           disabled={!changed || !cleanIntent || !expectedReady || busy}
         >
-          {busy ? "Saving…" : "Save"}
+          {busy ? "Saving…" : switchToModel ? "Save as AI step" : "Save"}
         </Button>
         {!noteOpen && !note ? (
           <Button size="sm" type="button" variant="ghost" onClick={() => setNoteOpen(true)}>

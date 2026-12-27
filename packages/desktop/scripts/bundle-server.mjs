@@ -1,3 +1,4 @@
+import { bundleDesktopRuntime } from "./bundle-desktop-runtime.mjs";
 import * as esbuild from "esbuild";
 import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
@@ -91,5 +92,6 @@ export async function bundleServer() {
     resolve(desktopRoot, "node_modules/playwright-core/browsers.json"),
     resolve(outDir, "../browsers.json"),
   );
+  await bundleDesktopRuntime(outDir);
   console.log("[desktop] bundled local server");
 }

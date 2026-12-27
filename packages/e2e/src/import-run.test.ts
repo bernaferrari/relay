@@ -392,3 +392,38 @@ for (const version of ["0.20.0", "0.25.0"])
       );
     }
   });
+test("reports active named steps for a browser handoff and clears progress after it ends", async () => {
+  const { run, output } = await fixture();
+  const progressPath = join(output, "progress.json");
+  const reporter = relayReporter({ directory: output, progressPath });
+  const runId = run.report.run.id;
+  reporter.onEvent!({ type: "run-started", runId, seq: 0 } as RunEvent);
+  const step = (seq: number, phase: "start" | "end") =>
+    reporter.onEvent!({
+      type: "step",
+      seq,
+      runId,
+      progress: {
+        api: "test.step",
+        phase,
+        label: "Finish sign-in in the browser",
+        identity: { attemptId: "one", stepId: "step" },
+      },
+    } as RunEvent);
+  step(1, "start");
+  const deadline = Date.now() + 5000;
+  while (
+    Date.now() < deadline &&
+    !(await access(progressPath).then(
+      () => true,
+      () => false,
+    ))
+  )
+    await new Promise((done) => setTimeout(done, 10));
+  assert.deepEqual(JSON.parse(await readFile(progressPath, "utf8")), [
+    "Finish sign-in in the browser",
+  ]);
+  step(2, "end");
+  await reporter.onRunFinished!(run, signal());
+  assert.deepEqual(JSON.parse(await readFile(progressPath, "utf8")), []);
+});

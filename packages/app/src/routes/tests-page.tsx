@@ -190,6 +190,7 @@ export function TestsPage() {
       replace: true,
       search: (previous) => ({
         ...previous,
+        ...("e2eProject" in next ? { e2eProject: next.e2eProject } : {}),
         ...(next.view === undefined
           ? {}
           : {

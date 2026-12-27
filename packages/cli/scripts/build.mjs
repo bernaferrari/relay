@@ -45,7 +45,7 @@ await mkdir(dist, { recursive: true });
 
 await build({
   absWorkingDir: packageRoot,
-  entryPoints: { relay: "src/index.ts" },
+  entryPoints: { relay: "src/index.ts", "playwright-reporter": "src/playwright-reporter.ts" },
   outdir: "dist",
   bundle: true,
   platform: "node",

@@ -53,9 +53,8 @@ import {
   type AppMapTestCompileOptions,
 } from "./app-map-test-compile-support.js";
 import { compileAppMapTestPlan } from "./app-map-test-plan.js";
-import { cacheableSavedSteps } from "./act-cache-steps.js";
+import { compileTextStep } from "./compile-text-step.js";
 import { testInstructionDisplayTitle } from "../recorded/recorded-control-label.js";
-import { inboxStepForIntent, signInAuthForIntent } from "../sign-in/auth-step-intents.js";
 
 export { appMapTestReturnRepairEndpoints } from "./app-map-test-return-repair.js";
 export { proposeAppMapTestExecutionSchedule } from "./app-map-test-schedule.js";
@@ -363,9 +362,7 @@ export function compileAppMapScenarioTest(
         continue;
       }
       if (step.binding.status === "unresolved") {
-        // Plain-English actions and checks the author opted in to run through
-        // the model-driven `act` step and the visual judge. Every other
-        // unresolved step still fails closed until it is recorded or bound.
+        // Only explicit text bindings can execute without a recorded path.
         if (
           (step.kind !== "instruction" && step.kind !== "validation") ||
           !stepRunsFromText(step)
@@ -381,26 +378,19 @@ export function compileAppMapScenarioTest(
             recipeSteps.push({ kind: "app", action: "open", app: test.originApplication });
           }
         }
-        const savedSteps = cacheableSavedSteps(
-          step.binding.cache,
-          options.runtimeTargetProfile,
-          step.kind === "validation" ? "check" : "action",
-        );
-        const cached = savedSteps ? { cached: structuredClone(savedSteps) } : {};
-        const auth = step.kind === "instruction" ? signInAuthForIntent(step.intent) : undefined;
-        const inbox = step.kind === "instruction" ? inboxStepForIntent(step.intent) : undefined;
         recipeSteps.push(
-          step.kind === "instruction"
-            ? inbox
-              ? { kind: "inbox", action: inbox.action }
-              : { kind: "act", intent: step.intent, ...(auth ? { auth } : {}), ...cached }
-            : { kind: "evaluate-visual", criteria: [step.intent], ...cached },
+          compileTextStep(
+            test,
+            step,
+            options.runtimeTargetProfile,
+            selectedRouteTargetProfile?.platform,
+          ),
         );
-        if (step.capture) {
+        if (step.capture || step.binding.localBrowser) {
           recipeSteps.push({
             kind: "screenshot",
             caption: `step:${step.id}:${step.intent}`,
-            review: { mode: "later" as const, lookFor: step.intent },
+            ...(step.capture ? { review: { mode: "later" as const, lookFor: step.intent } } : {}),
           });
         }
         for (let index = start; index < recipeSteps.length; index += 1) {

@@ -26,6 +26,8 @@ export type StartServerOptions = {
   browserOrigins?: readonly string[];
   /** Trusted bridge for externally verified bearer credentials. */
   externalIdentityVerifier?: ExternalIdentityVerifier;
+  /** Require bearer authentication even on loopback when deployed behind a local proxy. */
+  requireAuthentication?: boolean;
   authoringRuntime?: AuthoringRuntime;
   /** Explicit process-local drivers for provider-session targets. The default
    * registry remains local-only, so remote sessions are opt-in by host. */

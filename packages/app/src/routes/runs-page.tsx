@@ -17,6 +17,9 @@ import {
   useLocation,
 } from "@tanstack/react-router";
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { RunCoverage, RunInvestigations } from "./run-insights";
+import { buildsForRuns, buildKey } from "../data/run-insights";
+import { SelectField } from "../components/filter-select";
 import { LibrarySearch, LibraryToolbar } from "../components/library-toolbar";
 import { EmptyState } from "../components/product-patterns";
 import { RunHistoryList, type RunHistoryRowInteraction } from "../components/run-history-list";
@@ -36,14 +39,14 @@ import { productLinkClassName } from "../lib/class-names";
 
 const routeApi = getRouteApi("/runs");
 
-type RunView = "all" | "failed" | "needs-review";
+type RunView = "all" | "failed" | "needs-review" | "investigations" | "coverage";
 
-// Running work is always pinned on top, and each Test's latest result lives
-// on the Tests page, so three views are enough here.
 const runViews: readonly { id: RunView; label: string }[] = [
   { id: "all", label: "All" },
   { id: "failed", label: "Failed" },
   { id: "needs-review", label: "Needs review" },
+  { id: "investigations", label: "Investigations" },
+  { id: "coverage", label: "Coverage" },
 ];
 
 export function RunsPage() {
@@ -52,6 +55,8 @@ export function RunsPage() {
     app?: unknown;
     test?: unknown;
     view?: unknown;
+    build?: unknown;
+    history?: unknown;
     q?: unknown;
   };
   const navigate = useNavigate({ from: "/runs" });
@@ -60,6 +65,8 @@ export function RunsPage() {
   const view = runView(search.view);
   const app = typeof search.app === "string" ? search.app : "";
   const testId = typeof search.test === "string" ? search.test : "";
+  const insights = view === "coverage" || view === "investigations";
+  const build = insights && typeof search.build === "string" ? search.build : "";
   const reviewCount = useReviewCount(app || undefined);
   useEffect(() => {
     setQuery(typeof search.q === "string" ? search.q : "");
@@ -78,7 +85,18 @@ export function RunsPage() {
     refetchInterval: (queryState) =>
       queryState.state.data?.some((run) => isActiveRunPhase(run.phase)) ? 3_000 : false,
   });
+  const scopedRuns = useMemo(
+    () =>
+      insights
+        ? (runs.data ?? []).filter(
+            (run) => (!app || run.appMapId === app) && (!testId || run.testId === testId),
+          )
+        : [],
+    [runs.data, app, testId, insights],
+  );
+  const builds = useMemo(() => buildsForRuns(scopedRuns), [scopedRuns]);
   const visibleRuns = useMemo(() => {
+    if (insights) return [];
     const searched = (runs.data ?? []).filter(
       (run) =>
         (!app || run.appMapId === app) &&
@@ -116,7 +134,7 @@ export function RunsPage() {
       const row = rows.get(key);
       return row ? [row] : [];
     });
-  }, [app, deferredQuery, runs.data, testId, view]);
+  }, [app, deferredQuery, runs.data, testId, view, insights]);
   const history = useMemo(() => runHistoryByRun(runs.data ?? [], runStateOf, runTime), [runs.data]);
   const returnFocus = useCollectionReturnFocus("relay:focus:/runs", visibleRuns, [
     "/runs/",
@@ -124,7 +142,12 @@ export function RunsPage() {
   ]);
   function setView(next: RunView) {
     void navigate({
-      search: (previous) => ({ ...previous, view: next === "all" ? undefined : next }),
+      search: (previous) => ({
+        ...previous,
+        build: next === "investigations" || next === "coverage" ? build || undefined : undefined,
+        history: undefined,
+        view: next === "all" ? undefined : next,
+      }),
     });
   }
 
@@ -152,6 +175,8 @@ export function RunsPage() {
         app: undefined,
         test: undefined,
         view: undefined,
+        build: undefined,
+        history: undefined,
         q: undefined,
       }),
     });
@@ -162,9 +187,13 @@ export function RunsPage() {
       <PageHeader
         title="Runs"
         description={
-          filters.length || view !== "all" || query.trim()
-            ? "Showing filtered runs, newest first."
-            : "Everything that ran, newest first."
+          view === "investigations"
+            ? "Compare failed and blocked runs with passing runs from the same test and setup."
+            : view === "coverage"
+              ? "See which tests passed and where a result is still missing."
+              : filters.length || view !== "all" || query.trim()
+                ? "Showing filtered runs, newest first."
+                : "Everything that ran, newest first."
         }
         actions={
           reviewCount ? (
@@ -192,17 +221,20 @@ export function RunsPage() {
         label="Filter runs"
         tabs={
           <Tabs
-            // Three short tabs never scroll; clipping would hide the active underline.
             className="min-w-0 max-w-full"
             value={view}
             onValueChange={(next) => setView(next as RunView)}
           >
-            <TabsList variant="line" className="h-11 justify-start gap-3" aria-label="Run view">
+            <TabsList
+              variant="line"
+              className="max-w-full flex-wrap justify-start gap-x-2 gap-y-2 group-data-horizontal/tabs:h-auto"
+              aria-label="Run view"
+            >
               {runViews.map((item) => (
                 <TabsTrigger
                   key={item.id}
                   value={item.id}
-                  className="min-h-10 px-2 transition-colors"
+                  className="min-h-10 flex-none px-2 transition-colors"
                 >
                   {item.label}
                 </TabsTrigger>
@@ -221,6 +253,28 @@ export function RunsPage() {
         }
         filters={
           <>
+            {insights && (builds.length > 0 || build) ? (
+              <SelectField
+                label="Build or commit"
+                value={build || "all"}
+                className="w-full min-w-0 sm:w-56 [&_label]:sr-only"
+                options={[
+                  { value: "all", label: "All builds" },
+                  ...builds,
+                  ...(build && !builds.some((option) => option.value === build)
+                    ? [{ value: build, label: "Unavailable build" }]
+                    : []),
+                ]}
+                onValueChange={(value) =>
+                  void navigate({
+                    search: (previous) => ({
+                      ...previous,
+                      build: value === "all" ? undefined : value,
+                    }),
+                  })
+                }
+              />
+            ) : null}
             {filters.map(({ key, label }) => (
               <Button
                 key={key}
@@ -268,6 +322,27 @@ export function RunsPage() {
         />
       ) : null}
 
+      {runs.data && view === "coverage" ? (
+        <RunCoverage
+          runs={scopedRuns}
+          query={deferredQuery}
+          app={app}
+          testId={testId}
+          build={build}
+        />
+      ) : null}
+      {runs.data && view === "investigations" ? (
+        <RunInvestigations
+          includeHistory={search.history === "all"}
+          onHistoryChange={(show) =>
+            void navigate({
+              search: (previous) => ({ ...previous, history: show ? "all" : undefined }),
+            })
+          }
+          runs={build ? scopedRuns.filter((run) => buildKey(run) === build) : scopedRuns}
+          query={deferredQuery}
+        />
+      ) : null}
       {runs.data !== undefined && visibleRuns.length ? (
         <div className="mt-3 grid gap-6" aria-live="polite">
           {runsByDay(visibleRuns).map(({ label, runs: dayRuns, live }) => (
@@ -299,7 +374,7 @@ export function RunsPage() {
         </div>
       ) : null}
 
-      {runs.data !== undefined && !visibleRuns.length ? (
+      {runs.data !== undefined && !insights && !visibleRuns.length ? (
         deferredQuery || filters.length || view !== "all" ? (
           <EmptyState
             title={
@@ -364,6 +439,9 @@ function RunRow({
         <strong className="truncate text-sm font-semibold text-foreground">{title}</strong>
         <span className="flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap text-xs text-muted-foreground">
           <StatusPill state={state} />
+          {run.flaky && state === "passed" ? (
+            <span className="text-warning-foreground">Flaky</span>
+          ) : null}
           {genericBrowser || chromeBrowser ? (
             <span className="inline-flex shrink-0 items-center" title={device}>
               {chromeBrowser ? (
@@ -494,7 +572,7 @@ function dayLabel(value: number): string {
 }
 
 function runView(value: unknown): RunView {
-  return value === "failed" || value === "needs-review" ? value : "all";
+  return runViews.find((item) => item.id === value)?.id ?? "all";
 }
 
 function runViewDescription(view: RunView, historyComplete: boolean) {

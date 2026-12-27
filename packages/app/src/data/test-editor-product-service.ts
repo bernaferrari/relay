@@ -6,7 +6,11 @@ import type {
   AppMapScenarioTestEdit,
   Proposal,
 } from "@relay/protocol";
-import { testHasRememberableReply } from "@relay/protocol";
+import {
+  localBrowserBinding,
+  localBrowserStepForIntent,
+  testHasRememberableReply,
+} from "@relay/protocol";
 import {
   PLAN_PLATFORMS,
   recordedPlanPlatformsFromAppMap,
@@ -18,6 +22,7 @@ import { scenarioTestOriginMissingEvidence } from "@relay/product/test-origin-re
 import { testInstructionDisplayTitles } from "@relay/workflows/recorded-step-presentation";
 import type { Platform } from "../platform/types";
 import { productClientForPlatform } from "./product-client";
+import { websiteGoal } from "./website-goal";
 import {
   replaceActionText,
   testTextActions,
@@ -63,7 +68,11 @@ export type ProductTestEditorDocument = {
   repairs: readonly ProductTestRepair[];
 };
 
-export type ProductDraftedStep = { kind: "instruction" | "validation"; intent: string };
+export type ProductDraftedStep = {
+  kind: "instruction" | "validation";
+  intent: string;
+  localBrowser?: true;
+};
 
 /** Shown on steps that run from their words instead of a recording. */
 export const PLAIN_ENGLISH_STEP_REASON =
@@ -88,7 +97,7 @@ export type TestEditorProductService = {
     yaml: string,
   ): Promise<{ appId: string; testId: string; name: string; created: boolean }>;
   /** A Test as its YAML file. */
-  getYaml?(testId: string, appId?: string): Promise<string>;
+  getYaml?(testId: string, appId?: string, portable?: boolean): Promise<string>;
   /** Turn "what should work?" into plain-English Action and Check steps. */
   draftSteps?(input: {
     appMapId: string;
@@ -166,21 +175,42 @@ export function createTestEditorProductService(platform: Platform): TestEditorPr
     async applyYaml(yaml) {
       return (await client()).invoke("test.apply-yaml", { yaml });
     },
-    async getYaml(testId, appId) {
+    async getYaml(testId, appId, portable) {
       const result = await (
         await client()
       ).invoke("test.yaml.get", {
         testId,
         ...(appId ? { app: appId } : {}),
+        ...(portable ? { portable: true as const } : {}),
       });
+      if (portable && !result.portable)
+        throw new Error("This Relay server cannot export portable tests.");
       return result.yaml;
     },
     async draftSteps({ appMapId, goal, startUrl }) {
-      return (await client()).invoke("app-map.test.draft", {
+      const drafted = await (
+        await client()
+      ).invoke("app-map.test.draft", {
         appMapId,
         goal,
         ...(startUrl ? { startUrl } : {}),
       });
+      const analysis = startUrl && websiteGoal(goal);
+      if (!analysis || analysis.kind !== "local") return drafted;
+      if (
+        drafted.source !== "lines" ||
+        drafted.steps.length !== analysis.steps.length ||
+        drafted.steps.some(
+          ({ kind, intent }, index) =>
+            intent !== analysis.steps[index] || !localBrowserStepForIntent(kind, intent),
+        )
+      ) {
+        throw new Error("Relay could not keep these steps local. Check your Relay server version.");
+      }
+      return {
+        ...drafted,
+        steps: drafted.steps.map((step) => ({ ...step, localBrowser: true as const })),
+      };
     },
     async createDraft({
       appMapId,
@@ -193,6 +223,8 @@ export function createTestEditorProductService(platform: Platform): TestEditorPr
     }) {
       const relay = await client();
       const { appMap: current } = await relay.invoke("app-map.get", { appMapId });
+      const authored: readonly ProductDraftedStep[] =
+        steps ?? instructions.map((intent) => ({ kind: "instruction", intent }));
       const { appMap } = await relay.invoke("app-map.test.save", {
         appMapId,
         testId,
@@ -204,13 +236,13 @@ export function createTestEditorProductService(platform: Platform): TestEditorPr
           intentSchemaVersion: 1,
           ...(startUrl ? { startUrl } : {}),
           ...(originApplication ? { originApplication } : {}),
-          steps: (
-            steps ?? instructions.map((intent) => ({ kind: "instruction" as const, intent }))
-          ).map((step, index) => ({
+          steps: authored.map((step, index) => ({
             id: `${testId}-step-${index + 1}`,
             kind: step.kind,
             intent: step.intent.trim(),
-            binding: { status: "unresolved", reason: PLAIN_ENGLISH_STEP_REASON, fromText: true },
+            binding: step.localBrowser
+              ? localBrowserBinding()
+              : { status: "unresolved", reason: PLAIN_ENGLISH_STEP_REASON, fromText: true },
           })),
         } as unknown as AppMapScenarioTest,
       });

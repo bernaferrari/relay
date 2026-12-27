@@ -18,6 +18,7 @@ import { importCommandDescriptors } from "./import-commands.js";
 /** The advanced surface: `relay <noun> <verb>`, one spelling per operation. */
 const nouns = [
   ["e2e", "Trusted upstream projects: discover, run, inspect, and recover evidence"],
+  ["playwright", "Run existing Playwright suites and retain local Relay Runs"],
   ["test", "Saved Tests, their Variables, Data sets, and case stacks"],
   ["run", "Runs and execution jobs: watch, retry, review, share, repair"],
   ["plan", "Saved Plans (Variables × Tests), their campaigns, matrices, and schedules"],
@@ -35,6 +36,12 @@ const nouns = [
 
 /** Commands parsed outside the operation registry, listed with their noun. */
 const extraUsages: Readonly<Record<string, readonly (readonly [string, string])[]>> = {
+  playwright: [
+    [
+      "playwright run [directory] [--json] [-- Playwright options]",
+      "Run a trusted local Playwright project with its installed runner",
+    ],
+  ],
   test: [
     [
       "test capture-plan <map-id> <test-id> --input-file <plan.json>",
@@ -188,12 +195,13 @@ function renderRootHelp(): string {
   return `Relay — check that what your app must do still works, on websites, Android, and iOS
 
 Everyday:
-  relay init [--agent <host>] [--verify] [--url <url>]                         Write .relay config and a starter smoke test
+  relay init [--agent <host>] [--verify] [--url <url>] [--expect "text"]  Write a starter test. --expect checks visible text without a model.
   relay new "<what should work>" --url <website>   Write and save a Test from a sentence
   relay apply <test.yaml | folder>                 Save test files (name, url, steps)
   relay import maestro <flow.yaml>                 Convert Maestro tests into Relay files
   relay import playwright <spec.ts>                Best-effort Playwright conversion
-  relay show "<test>"                              Print a Test as its file
+  relay playwright run [directory]                 Run an existing Playwright suite directly
+  relay show "<test>" [--portable]                 Print a Test as YAML
   relay run <test> [--app <name>] [--device ios]   Run one Test and show each step's result
   relay ci [<app>] --output result.json            Run every ready Test (for CI)
   relay apps                                       Your apps
@@ -311,6 +319,24 @@ function renderDetails(descriptor: CommandPathDescriptor): string {
 }
 
 function renderFamilyHelp(family: string): string {
+  if (family === "playwright")
+    return `Relay Playwright
+
+  relay playwright run [directory] [--project <relay-project>] [--name <suite>] [--commit <sha>] [--build-id <id>] [--output <json-file>] [--junit <xml-file>] [--export <directory>] [--reproduce-failures] [--json | --ndjson] [--quiet] [-- Playwright options]
+
+Runs trusted local code and writes Runs to Relay's local store. Set RELAY_RUNS_DIR
+to use the same directory as a local server. Use --name for a stable identity
+across checkout paths. Playwright must already be installed.
+Options after -- go directly to the project's Playwright runner.
+--reproduce-failures requests one native retry and keeps the first failure
+in the CI verdict. This can repeat actions and suite hooks.
+
+  relay playwright run ./shop -- --project=chromium --grep checkout --retries=2
+  relay playwright run --json -- --shard=1/2
+
+Exit 0 means Playwright accepted the suite, 1 an unexpected result, 3 blocked
+or no executed tests, and 7 interrupted.
+`;
   if (family === "edit-recording")
     return `Relay recording edits
 

@@ -260,6 +260,20 @@ async function pressViaLiveIosListener(
   return true;
 }
 
+/** A local browser command must stop on ambiguous labels. Never retry a
+ * failed selector at a snapshot point, even if one happens to be available. */
+export async function pressExactBrowserLabel(device: Device, label: string): Promise<void> {
+  if (currentTargetContext().kind !== "browser" || !label.trim())
+    throw new Error("An exact click needs a browser and a label.");
+  await controlledMutation("press", () =>
+    nativeDevice(device).interactions.press({
+      ...base(),
+      selector: `label="${label.replaceAll('"', '\\"')}"`,
+    }),
+  );
+  noteDaemonSelectorActuation({ operation: "press", resolutionMethod: "label" });
+}
+
 export async function pressLabel(
   device: Device,
   label: string,

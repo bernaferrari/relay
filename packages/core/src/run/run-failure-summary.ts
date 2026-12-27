@@ -9,6 +9,12 @@ export function runFailureSummary(run: {
   failureCategory?: unknown;
 }): string | undefined {
   if (run.outcome !== "product-failure" && run.outcome !== "harness-failure") return;
+  if (
+    run.outcome === "harness-failure" &&
+    typeof run.error === "string" &&
+    /^Sign-in required(?:\.|$)/u.test(run.error)
+  )
+    return "Sign-in required.";
   const reason = typeof run.error === "string" ? plainRunReason(run.error) : undefined;
   if (reason && reason.length <= 256) {
     if (/^Expected “[^”]+”, but saw “[^”]+”\.$/u.test(reason)) return reason;

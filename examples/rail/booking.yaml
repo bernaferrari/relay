@@ -1,0 +1,7 @@
+name: Reserve train seats
+id: rail-reservation
+mode: local
+url: http://127.0.0.1:4173/
+steps:
+  - Click "Reserve seats"
+  - check: '"Booking confirmed" is visible'

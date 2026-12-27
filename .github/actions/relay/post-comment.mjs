@@ -2,6 +2,7 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { verdictFromReport } from "./run-relay.mjs";
 
 export const commentMarker = "<!-- relay-ci-results -->";
 
@@ -61,22 +62,14 @@ function numberValue(value) {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
-function outcome(report) {
-  const totals = report?.totals || {};
-  if (!report || report.kind !== "relay-ci") {
-    return { icon: "⚠️", label: "could not run", key: "error" };
-  }
-  if (numberValue(totals.failed) > 0) return { icon: "❌", label: "failed", key: "failed" };
-  if (numberValue(totals.blocked) > 0) return { icon: "⚠️", label: "blocked", key: "blocked" };
-  if (numberValue(totals.cancelled) > 0) {
-    return { icon: "⏹️", label: "cancelled", key: "cancelled" };
-  }
-  if (numberValue(totals.pendingReview) > 0) {
-    return { icon: "⚠️", label: "needs review", key: "review-required" };
-  }
-  if (numberValue(totals.passed) > 0) return { icon: "✅", label: "passed", key: "passed" };
-  return { icon: "⚠️", label: "blocked", key: "blocked" };
-}
+const outcomesByVerdict = {
+  error: { icon: "⚠️", label: "could not run" },
+  failed: { icon: "❌", label: "failed" },
+  blocked: { icon: "⚠️", label: "blocked" },
+  cancelled: { icon: "⏹️", label: "cancelled" },
+  "review-required": { icon: "⚠️", label: "needs review" },
+  passed: { icon: "✅", label: "passed" },
+};
 
 function totalsLine(report) {
   const totals = report?.totals || {};
@@ -219,19 +212,40 @@ function boundedComment(body) {
  * results first, and details hidden behind disclosure blocks.
  */
 export function renderComment(input) {
-  const report = input.report;
-  const result = outcome(report);
+  const verdict = verdictFromReport(input.report, Number(input.exitCode ?? 0));
+  const report = verdict === "error" ? undefined : input.report;
+  const result = outcomesByVerdict[verdict];
   const marker = input.commentMarker || commentMarker;
   const lines = [marker, `## Relay: ${result.icon} ${result.label}`, ""];
 
   if (report?.kind === "relay-ci") {
     const appName = report.app?.name ? ` for **${markdownText(report.app.name, 80)}**` : "";
     lines.push(`${totalsLine(report)}${appName}`);
+    const investigations = Array.isArray(report.investigations) ? report.investigations : [];
+    if (investigations.length) {
+      const outcomes = investigations.flatMap((group) =>
+        Array.isArray(group?.cases)
+          ? group.cases.flatMap((item) => (item?.repeat ? [item.repeat.outcome] : []))
+          : [],
+      );
+      const details = [
+        [investigations.length, investigations.length === 1 ? "finding" : "findings"],
+        [outcomes.filter((outcome) => outcome === "matched").length, "matched on repeat"],
+        [outcomes.filter((outcome) => outcome === "passed").length, "passed on repeat"],
+        [outcomes.filter((outcome) => outcome === "changed").length, "changed on repeat"],
+        [outcomes.filter((outcome) => outcome === "inconclusive").length, "inconclusive"],
+      ];
+      lines.push(
+        "",
+        details
+          .filter(([count]) => count)
+          .map(([count, label]) => count + " " + label)
+          .join(" · "),
+      );
+    }
   } else {
     const exitText = input.exitCode ? ` (exit ${markdownText(input.exitCode, 20)})` : "";
-    lines.push(
-      `Relay did not write a readable \`results.json\`${exitText}. The job log has the failure.`,
-    );
+    lines.push(`Relay could not verify \`results.json\`${exitText}. The job log has the failure.`);
   }
 
   const links = [];
