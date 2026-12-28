@@ -17,6 +17,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { createFleet } from "./fleet.js";
 import { fingerprint } from "./fleet-plan.js";
 import { inspectPart, part, readPlan } from "./fleet-report.js";
+import { UnconfirmedWorkerExit, watchProcessGroup } from "./host-execution-group.js";
+import { ChildProcess } from "node:child_process";
 import { executeHostShard, type HostShardInput } from "./host-execution.js";
 
 async function fixture(t: TestContext) {
@@ -313,4 +315,40 @@ test("a discovery helper cannot remain active or cross the desktop launch bounda
   assert.equal(launches(), 0);
   assert.equal(existsSync(log), false);
   assert.equal(existsSync(join(login, ".relay/desktop-worker.lock")), false);
+});
+
+test("transient group permission errors require positive confirmation of exit", async (t) => {
+  if (process.platform === "win32") return t.skip("Requires POSIX process groups");
+  const child = Object.assign(new ChildProcess(), { pid: 12345 });
+  const signals: (NodeJS.Signals | number | undefined)[] = [];
+  t.mock.method(process, "kill", (pid: number, signal: NodeJS.Signals | number | undefined) => {
+    assert.equal(pid, -12345);
+    signals.push(signal);
+    if (signals.length === 1) return true;
+    throw Object.assign(Error("group probe"), { code: signals.length === 2 ? "EPERM" : "ESRCH" });
+  });
+  const group = watchProcessGroup(child)!;
+  group.cancel();
+  assert.equal(await group.settled(), undefined);
+  assert.deepEqual(signals, ["SIGINT", 0, 0]);
+});
+
+test("unconfirmed process cleanup leaves durable desktop and slot locks for inspection", async (t) => {
+  const { input, root, login } = await fixture(t);
+  const lock = join(login, ".relay", "desktop-worker.lock");
+  await assert.rejects(
+    executeHostShard({
+      ...input,
+      beforeLaunch: async () => {
+        throw new UnconfirmedWorkerExit();
+      },
+    }),
+    UnconfirmedWorkerExit,
+  );
+  assert.ok(existsSync(join(lock, "worker.json")));
+  assert.ok(existsSync(join(input.directory, "slot-1", "worker.json")));
+  await assert.rejects(
+    executeHostShard({ ...input, directory: join(root, "second") }),
+    /Occupied worker lock/,
+  );
 });

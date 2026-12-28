@@ -72,3 +72,47 @@ test("doctor never inflates capacity from malformed or ambiguous status", async 
     );
   await assert.rejects(checkFleet(status(workers), suite, 129), /128/);
 });
+
+test("doctor separates idle capacity from pin-aware predictions for each live job", async () => {
+  const job = {
+    id: "current",
+    target: suite.target,
+    createdAt: 1200,
+    deadline: 1244 + 300_000,
+    digest: "a".repeat(64),
+    status: "running",
+    machines: 2,
+    tests: 2,
+    learnedTests: 1,
+    reserveMs: 30_000,
+    shards: [
+      {
+        index: 1,
+        tests: 1,
+        state: "running",
+        worker: workers[0]!.id,
+        estimateMs: 180_000,
+        startedAt: 1210,
+        updatedAt: 1244,
+      },
+      { index: 2, tests: 1, state: "queued", estimateMs: 180_000, updatedAt: 1244 },
+    ],
+  };
+  const pool = workers.map((w, i) =>
+    i === 0 ? { ...w, jobId: job.id, index: 1 } : { ...w, matchingJobs: ["other"] },
+  );
+  const report = await checkFleet(
+    status(pool, { jobs: [job, { ...job, id: "elsewhere", target: "other" }] }),
+    suite,
+    5,
+  );
+  assert.equal(report.slots, 4);
+  assert.equal(report.queuedTests, 1);
+  assert.equal(report.activeRuns.length, 1);
+  const prediction = report.activeRuns[0]!;
+  assert.equal(prediction.jobId, job.id);
+  assert.equal(prediction.slots, 1);
+  assert.equal(prediction.remainingMs, 359966);
+  assert.equal(prediction.state, "late");
+  assert.equal(prediction.additionalSlots, 1);
+});

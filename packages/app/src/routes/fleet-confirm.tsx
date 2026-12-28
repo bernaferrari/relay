@@ -74,7 +74,7 @@ function confirmation(request: FleetIntent) {
     case "enable":
       return {
         title: "Enable " + request.worker + "?",
-        body: "This worker can take assignments again. Restart its process if it has stopped.",
+        body: "This worker can take assignments again. If you use an agent, it will start the worker automatically.",
         submit: "Enable worker",
         done: "Worker enabled.",
       };

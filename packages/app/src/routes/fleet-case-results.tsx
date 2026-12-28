@@ -5,13 +5,16 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { Button } from "@relay/ui-react/components/button";
 import { Input } from "@relay/ui-react/components/input";
 import type { FleetService } from "../data/fleet-service";
+import { InspectTest } from "./fleet-inspection";
 import { plural } from "./fleet-summary";
 
 export function BatchResults({
   read,
+  inspect,
   job,
   batch,
 }: {
+  inspect?: FleetService["inspect"];
   read: NonNullable<FleetService["cases"]>;
   job: FleetJob;
   batch: FleetShard;
@@ -124,6 +127,17 @@ export function BatchResults({
                   >
                     {t.caseHash}
                   </code>
+                  {inspect && (
+                    <InspectTest
+                      focus={{
+                        jobId: job.id,
+                        digest: job.digest,
+                        index: batch.index,
+                        caseHash: t.caseHash,
+                      }}
+                      read={inspect}
+                    />
+                  )}
                 </li>
               ))}
               {!matching.length && <li className="p-3 text-sm">No matching tests.</li>}

@@ -12,6 +12,8 @@ import {
 import { HttpError } from "../http-error.js";
 
 type HostRequest =
+  | { action: "inspect"; focus: import("@relay/protocol/fleet").FleetFocus }
+  | import("@relay/protocol/fleet").FleetChange
   | FleetCommand
   | { action: "status" | "events"; jobId?: string }
   | { action: "cases"; jobId: string; index: number; digest: string };
@@ -168,9 +170,12 @@ function request(snapshot: FleetSnapshot, command: FleetCommand): HostRequest {
 export async function fleetCommand(
   command: FleetCommand,
   endpoint?: FleetEndpoint,
+  requireSession?: () => void,
 ): Promise<{ ok: true; jobId?: string }> {
   const c = await connection(endpoint);
   if (c?.mode !== "operator") throw denied();
+  // A hosted user may have signed out during the coordinator status request.
+  requireSession?.();
   const result = await c.send(request(c.snapshot, command));
   if (command.action === "rerun") {
     const response = fleetOutputSchemas["e2e.fleet.command"].safeParse(result);

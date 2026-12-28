@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
+import { fingerprint } from "../src/fleet-plan.js";
 import { createMacTestProject } from "../../server/src/e2e/create-mac-test.ts";
 
 async function fixture(dir: string) {
@@ -53,7 +54,7 @@ exec ${quote(electron)} ${quote(entry)} "$@"
     title: "Start picker",
     role: "text",
     label: "Ready",
-    steps: [{ kind: "click", target: { by: "button", label: "Start" } }],
+    steps: [{ kind: "click", target: { by: "button", label: "Beginn" } }],
   });
   const config = join(project, "e2e.config.ts");
   await writeFile(
@@ -70,7 +71,7 @@ test(
   "verify a selector change against a fresh disposable desktop app",
   {
     skip: process.platform !== "darwin",
-    timeout: 150000,
+    timeout: 420000,
   },
   async () => {
     const dir = await mkdtemp(join(tmpdir(), "relay-repair-"));
@@ -81,7 +82,7 @@ test(
           process.execPath,
           ["--import", "tsx", join(import.meta.dirname, script + ".ts"), ...args],
           {
-            timeout: 65000,
+            timeout: 180000,
             env: { ...process.env, HOME: dir, E2E_TELEMETRY_DISABLED: "1" },
           },
         );
@@ -110,6 +111,7 @@ test(
       const [issue] = JSON.parse(await readFile(findings, "utf8")).groups;
       assert.equal(issue.kind, "selector");
       const id = issue.cases[0].id;
+      const manual = join(dir, "manual.json");
       const proposal = join(dir, "proposal.json");
       const options = ["--run", failed, "--project", project];
       await cli(
@@ -121,15 +123,45 @@ test(
         "--replacement",
         "Begin",
         "--out",
-        proposal,
+        manual,
       );
+      const controls = join(dir, "controls.json");
+      await writeFile(
+        controls,
+        JSON.stringify([
+          { role: "button", name: "Begin" },
+          { role: "button", name: "Cancel" },
+        ]),
+      );
+      const { digest } = JSON.parse(await readFile(join(failed, "plan.json"), "utf8"));
+      const suggest = (hash: string, planDigest: string = digest) =>
+        cli(
+          "repair",
+          "suggest",
+          ...options,
+          "--case-hash",
+          hash,
+          "--plan-digest",
+          planDigest,
+          "--candidates",
+          controls,
+          "--out",
+          proposal,
+        );
+      await assert.rejects(suggest(id), { code: 3 });
+      await assert.rejects(suggest(fingerprint(id), fingerprint("unrelated plan")), { code: 3 });
+      const suggestion = await suggest(fingerprint(id));
+      assert.equal(suggestion.status, "suggested");
+      assert.equal(suggestion.caseHash, fingerprint(id));
+      assert.doesNotMatch(JSON.stringify(suggestion), /Begin|Cancel/);
+      assert.equal(await readFile(manual, "utf8"), await readFile(proposal, "utf8"));
       const candidate = join(dir, "candidate");
       await cli("repair", "stage", ...options, "--proposal", proposal, "--out", candidate);
       const file = "tests/launch.e2e.ts";
       const body = await readFile(join(project, file), "utf8");
       const revised = await readFile(join(candidate, file), "utf8");
-      assert.match(body, /"Start",/);
-      assert.equal(revised, body.replace('"Start",', '"Begin",'));
+      assert.match(body, /"Beginn",/);
+      assert.equal(revised, body.replace('"Beginn",', '"Begin",'));
       await cycle(passed, candidate);
       const verify = () =>
         cli(

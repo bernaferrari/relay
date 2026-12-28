@@ -1,3 +1,4 @@
+import { workerAgentSchema } from "./fleet-inspection.js";
 import * as z from "zod/v4";
 
 // This is the complete public projection of a coordinator. Plans, reports,
@@ -20,6 +21,8 @@ const shard = z
     tests: z.int().min(1).max(10000),
     state: z.enum(["queued", "reserved", "running", "passed", "failed", "blocked", "cancelled"]),
     passedTests: count.optional(),
+    estimateMs: count.optional(),
+    startedAt: time.optional(),
     worker: label.optional(),
     updatedAt: time,
     reason: message.optional(),
@@ -35,6 +38,9 @@ const job = z.strictObject({
   createdAt: time,
   schedule: z.strictObject({ name: label, start: time }).optional(),
   selectionDigest: hash.optional(),
+  machines: z.int().min(1).max(128).optional(),
+  reserveMs: count.max(86400000).optional(),
+  learnedTests: count.max(10000).optional(),
   prunedAt: time.optional(),
   rerunOf: label.optional(),
   rerunJobId: label.optional(),
@@ -52,6 +58,8 @@ const worker = z.strictObject({
   online: z.boolean(),
   draining: z.boolean(),
   mismatch: z.boolean().optional(),
+  agent: workerAgentSchema.optional(),
+  matchingJobs: z.array(label).max(64).optional(),
   controlRevision: count.optional(),
   jobId: label.optional(),
   index: index.optional(),

@@ -8,12 +8,7 @@ import { fleetWebClient, signOutOfFleet, type FleetSession } from "@relay/client
 import { FleetWorkspace } from "../routes/fleet-workspace";
 import { parseFleetSelection } from "../routes/fleet-summary";
 import { Brand, Theme } from "./brand";
-const roleCopy = {
-  viewer: "View results and investigations.",
-  reviewer: "View results, assign investigations and confirm recovery.",
-  operator: "Review failures, rerun tests and cancel active runs.",
-  admin: "Manage workers, release holds, review failures and rerun tests.",
-};
+import { WorkspaceSwitch, AccessSummary, AuditLog } from "./access-panel";
 const roleName = {
   viewer: "Viewer",
   reviewer: "Reviewer",
@@ -48,14 +43,24 @@ function WorkspaceHeader({
   return (
     <header className="relative z-10 border-b bg-card">
       <div className="mx-auto flex min-h-16 max-w-6xl items-center justify-between gap-2 px-[clamp(20px,3vw,40px)]">
-        <div className="flex min-w-0 items-center gap-3">
-          <Brand />
-          <span className="text-muted-foreground" aria-hidden="true">
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-3">
+          <span className="hidden sm:inline-flex">
+            <Brand />
+          </span>
+          <img
+            src="/relay-icon.png"
+            width={32}
+            height={32}
+            alt="Relay"
+            className="shrink-0 sm:hidden"
+          />
+          <span className="hidden text-muted-foreground sm:inline" aria-hidden="true">
             /
           </span>
-          <span className="truncate text-sm font-medium">{session.workspace}</span>
+          <WorkspaceSwitch session={session} />
         </div>
         <div className="flex shrink-0 items-center gap-1">
+          <AuditLog session={session} />
           <Theme />
           <Popover>
             <PopoverTrigger
@@ -74,11 +79,11 @@ function WorkspaceHeader({
                 <UserRound aria-hidden="true" />
               </span>
               <span className="hidden text-sm sm:block">{roleName[user.role]}</span>
-              <ChevronDown aria-hidden="true" />
+              <ChevronDown aria-hidden="true" className="hidden sm:block" />
             </PopoverTrigger>
             <PopoverContent
               align="end"
-              className="grid w-72 max-w-[calc(100vw-2.5rem)] gap-3 p-4 text-sm"
+              className="grid max-h-[80dvh] w-72 max-w-[calc(100vw-2.5rem)] gap-3 overflow-y-auto p-4 text-sm"
               aria-label="Fleet account"
             >
               <div>
@@ -87,9 +92,7 @@ function WorkspaceHeader({
                   {roleName[user.role]} · {provider?.label ?? "Local access"}
                 </p>
               </div>
-              <p className="border-t pt-3 text-sm leading-5 text-muted-foreground">
-                {roleCopy[user.role]}
-              </p>
+              <AccessSummary session={session} />
               {!session.local && (
                 <Button
                   variant="outline"

@@ -1,4 +1,20 @@
+import {
+  revision,
+  validWorker,
+  enrollmentDigest,
+  manageWorker,
+  agentPing,
+  checkWorker,
+  pairWorker,
+  agentStatus,
+  canEnable,
+  type Slot,
+  type Event,
+} from "./host-workers.js";
+export { enrollmentDigest } from "./host-workers.js";
+import { indexResults, inspectCase } from "./host-inspection.js";
 import type { Report } from "e2e";
+import { recordTiming, timingProfile } from "./host-timing.js";
 import type { HostConfig } from "./host-config.js";
 import {
   recordShard,
@@ -8,7 +24,7 @@ import {
   invalidateIncidents,
 } from "./host-incidents.js";
 import { isDeepStrictEqual } from "node:util";
-import { randomUUID, randomInt } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { fingerprint, identifySelection, sha, type FleetPlan } from "./fleet-plan.js";
 import { inspect, type Receipt } from "./fleet-report.js";
 import { publicCases, verifiedPassCount } from "./host-cases.js";
@@ -31,78 +47,11 @@ import {
   workerLeaseMs,
 } from "./host-model.js";
 
-type Slot = {
-  id: string;
-  session?: string;
-  seenAt?: number;
-  draining?: boolean;
-  controlRevision?: number;
-  pins?: WorkerPins;
-  active?: {
-    jobId: string;
-    index: number;
-    resources: string[];
-    quarantined?: boolean;
-    recoveryId?: string;
-  };
-};
-type Event = {
-  at: number;
-  action:
-    | "submitted"
-    | "rerun"
-    | "reserved"
-    | "launched"
-    | "returned"
-    | "held"
-    | "passed"
-    | "failed"
-    | "cancelled"
-    | "expired"
-    | "restored"
-    | "acknowledge"
-    | "enable"
-    | "drain"
-    | "assign"
-    | "resolve"
-    | "invalidated"
-    | "reconfigured";
-  jobId?: string;
-  index?: number;
-  worker?: string;
-  incident?: string;
-  owner?: string;
-};
-
-// Include the same role mapping on every replica, independent of array order,
-// server address or storage path. The journal holds only the digest.
-export function enrollmentDigest(members: Enrollment[], settings?: HostConfig) {
-  const tokens = new Map(settings?.workers.map((w) => [w.id, w.token]));
-  return fingerprint([
-    settings?.operator,
-    settings?.viewer,
-    members
-      .map(({ id, targets, resources }) => ({
-        id,
-        targets: [...targets].sort(),
-        resources: [...(resources ?? [])].sort(),
-        token: tokens.get(id),
-      }))
-      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
-  ]);
-}
-// A restored backup or a replaced worker must also invalidate a pending
-// management dialog. A counter alone could roll back to an old value.
-const revision = () => randomInt(1, 2 ** 48 - 1);
 const key = (id: string) => "job:" + id;
 const reportKey = (id: string, index: number) => "report:" + id + ":" + index;
 const json = JSON.stringify;
 const parse = <T>(value: string | undefined): T | undefined =>
   value === undefined ? undefined : (JSON.parse(value) as T);
-function validWorker(slot: Slot, now: number) {
-  return Boolean(slot.session && slot.seenAt !== undefined && slot.seenAt + workerLeaseMs > now);
-}
-
 // Each operation owns a serializable transaction. Only live jobs and small
 // worker records need to be read on a poll. Reports stay out of the hot path.
 class Queue {
@@ -228,6 +177,9 @@ class Queue {
       const slot = (await this.read<Slot>(id))!;
       this.workers.set(slot.id, slot);
       if (restored) {
+        delete slot.invite;
+        if (slot.link) slot.link = "revoked";
+        delete slot.agent;
         delete slot.session;
         slot.draining = true;
         await this.saveSlot(slot);
@@ -278,6 +230,7 @@ class Queue {
   }
   requeue(shard: Assignment) {
     shard.state = "queued";
+    delete shard.startedAt;
     delete shard.session;
     delete shard.lease;
     delete shard.slot;
@@ -343,6 +296,8 @@ class Queue {
       deadline: plan.deadline,
       target: plan.target,
       machines: plan.machines,
+      learnedTests: plan.timing?.learnedTests,
+      reserveMs: plan.timing?.reserveMs,
       artifactDigest: plan.artifactDigest,
       projectDigest: plan.projectDigest,
       tests: plan.shards.reduce((n, s) => n + s.ids.length, 0),
@@ -417,19 +372,22 @@ class Queue {
             (job) => job.target === pins.target && job.shards.some((s) => s.state === "queued"),
           )
         : [];
+      const matchingJobs = pins
+        ? work
+            .filter(
+              (job) =>
+                job.artifactDigest === pins.artifactDigest &&
+                job.projectDigest === pins.projectDigest,
+            )
+            .map((job) => job.id)
+        : undefined;
       workers.push({
         id: slot.id,
+        matchingJobs,
         targets: pins && validWorker(slot, this.now) ? [pins.target] : (member?.targets ?? []),
-        mismatch:
-          pins &&
-          !slot.active &&
-          work.length > 0 &&
-          work.every(
-            (job) =>
-              job.artifactDigest !== pins.artifactDigest ||
-              job.projectDigest !== pins.projectDigest,
-          ),
+        mismatch: pins && !slot.active && work.length > 0 && matchingJobs?.length === 0,
         online: validWorker(slot, this.now),
+        agent: agentStatus(slot, this.now),
         draining: Boolean(slot.draining || !member),
         controlRevision: slot.controlRevision ?? 0,
         seenAt: slot.seenAt ?? null,
@@ -533,6 +491,7 @@ class Queue {
         worker: slot.id,
         updatedAt: this.now,
         state: "reserved",
+        startedAt: this.now,
         lease,
         session,
         slot: number,
@@ -619,6 +578,7 @@ class Queue {
       await this.tx.put(reportKey(job.id, shard.index), report.toString("base64"));
       shard.state = verdict.status;
       shard.passedTests = verifiedPassCount(verdict);
+      await indexResults(this.tx, job.id, verdict);
       const unsafe =
         verdict.infrastructure ||
         selected.some((row) =>
@@ -631,6 +591,7 @@ class Queue {
         unsafe ? "Review setup, cleanup and runner errors before releasing the worker." : undefined,
         unsafe,
       );
+      await recordTiming(this.tx, job, plan);
     }
     await this.save(job);
     if (prior) {
@@ -719,6 +680,11 @@ class Queue {
         "Worker is not authorized for this action.",
         403,
       );
+      if (action.action === "agent") {
+        const response = agentPing(slot, action, this.now);
+        await this.saveSlot(slot);
+        return response;
+      }
       if (action.action === "poll") return this.poll(slot, action.session, action.pins);
       if (action.action === "leave") {
         ensureHost(
@@ -747,6 +713,14 @@ class Queue {
         await this.event({ action: decision, jobId, incident: id, owner });
         return item;
       }
+      case "configure":
+      case "invite": {
+        const slot = this.workers.get(action.worker);
+        ensureHost(slot, "Unknown worker.", 404);
+        const result = manageWorker(slot, action, this.now);
+        await this.saveSlot(slot);
+        return result;
+      }
       case "events": {
         if (action.jobId !== undefined) await this.getJob(action.jobId);
         return {
@@ -754,8 +728,20 @@ class Queue {
             (await this.read<Event[]>(action.jobId ? "events:" + action.jobId : "events")) ?? [],
         };
       }
+      case "timing":
+        return timingProfile(this.tx, action, this.epoch);
       case "status":
         return this.snapshot(action.jobId);
+      case "inspect": {
+        const job = await this.getJob(action.focus.jobId);
+        return inspectCase(
+          this.tx,
+          job,
+          await this.plan(job),
+          action.focus,
+          await this.evidence(job, action.focus.index),
+        );
+      }
       case "cases": {
         const job = await this.getJob(action.jobId);
         ensureHost(job.digest === action.digest, "Run changed.", 409);
@@ -820,6 +806,7 @@ class Queue {
           );
           if (action.action === "enable")
             ensureHost(!slot.active?.quarantined, "Acknowledge this worker hold first.", 409);
+          if (action.action === "enable") canEnable(slot, this.now);
           slot.draining = action.action === "drain";
           await this.event({ action: action.action, worker: slot.id });
         }
@@ -879,10 +866,25 @@ export function hostCoordinator(
     worker: string | undefined,
     action: HostAction,
     payload?: { receipt: Receipt; report: Buffer },
+    credentialHash?: string,
   ) =>
     storage.transaction(async (tx) => {
       const queue = new Queue(tx, await tx.now(), workers);
       await queue.load(digest);
+      if (action.action === "pair") {
+        const slot = queue.workers.get(action.worker);
+        ensureHost(
+          slot &&
+            credentialHash &&
+            ![...queue.workers.values()].some((v) => v.link === action.proof),
+          "Invalid invitation.",
+          401,
+        );
+        pairWorker(slot, credentialHash, action.proof, await tx.now());
+        await queue.saveSlot(slot);
+        return { ok: true };
+      }
+      if (worker && credentialHash) worker = checkWorker(queue.workers, worker, credentialHash);
       return queue.dispatch(worker, action, payload);
     });
 }

@@ -2,7 +2,8 @@ import { lstat, readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import type { Report } from "e2e";
 import { fingerprint, treeDigest } from "./fleet-plan.js";
-import { readFleetParts } from "./fleet-report.js";
+import { readCandidates, selectCandidate, label, type Control } from "./repair-candidates.js";
+import { readFleetParts, readEvidence, readPlan } from "./fleet-report.js";
 
 type Result = Report["run"]["results"][number];
 
@@ -57,19 +58,8 @@ async function evidence(run: string, id: string, verification: boolean) {
   return { plan, checked, result, attempt };
 }
 
-function label(value: string) {
-  if (
-    typeof value !== "string" ||
-    !value ||
-    value !== value.trim() ||
-    value.length > 256 ||
-    /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Bidi_Control}]/u.test(value)
-  )
-    throw new Error("Choose a single plain control label or test ID");
-  return JSON.stringify(value);
-}
-
-function change(before: Awaited<ReturnType<typeof evidence>>, replacement: string) {
+type Replacement = string | ((source: Control) => string);
+function change(before: Awaited<ReturnType<typeof evidence>>, select: Replacement) {
   const { result, attempt } = before;
   const step = attempt.steps.at(-1);
   const detail = step?.error?.details;
@@ -98,9 +88,15 @@ function change(before: Awaited<ReturnType<typeof evidence>>, replacement: strin
   // Reconstruct exactly the generator's tap statement from the failed
   // locator. No regular-expression replacement over arbitrary source.
   const old = detail.testId ?? detail.name;
-  if (!old || replacement === old || (detail.testId && detail.role))
+  if (!old || (detail.testId && detail.role))
     throw new Error("Choose a different verified role label or test ID");
   const role = detail.testId ? null : label(detail.role ?? "");
+  label(old);
+  const replacement =
+    typeof select === "function"
+      ? select(detail.testId ? { testId: old } : { role: detail.role!, name: old })
+      : select;
+  if (replacement === old) throw new Error("Choose a different verified role label or test ID");
   const render = (raw: string) => {
     const value = label(raw);
     const query = role
@@ -119,12 +115,13 @@ function change(before: Awaited<ReturnType<typeof evidence>>, replacement: strin
     before: original.source,
     after: revised.source,
     expected: revised.name,
+    replacement,
   };
 }
 
-type Input = { run: string; project: string; id: string; replacement: string };
+type Input = { run: string; project: string; id: string };
 
-async function reconstruct(input: Input, verification: boolean) {
+async function reconstruct(input: Input & { replacement: Replacement }, verification: boolean) {
   const source = await evidence(input.run, input.id, false);
   const edit = change(source, input.replacement);
   const root = await realpath(input.project);
@@ -165,7 +162,7 @@ async function reconstruct(input: Input, verification: boolean) {
     failedRunId: fingerprint(source.checked.runId),
     failedAttempt: fingerprint(source.attempt.id),
     projectDigest,
-    replacement: input.replacement,
+    replacement: edit.replacement,
     file: edit.file,
     line: edit.line,
     before: edit.before,
@@ -175,15 +172,41 @@ async function reconstruct(input: Input, verification: boolean) {
   return { source, proposal, edit, checks, bytes: Buffer.from(lines.join("\n")) };
 }
 
-export async function proposeRepair(input: Input) {
+export async function proposeRepair(input: Input & { replacement: string }) {
   return (await reconstruct(input, false)).proposal;
+}
+
+// Resolve a public Fleet hash only within this verified plan. Selection and
+// review both use the same reconstruction, source and assertion checks as
+// manual proposals. Never embed candidate lists in the resulting change.
+export async function suggestRepair(input: {
+  run: string;
+  project: string;
+  caseHash: string;
+  candidates: string;
+  planDigest?: string;
+}) {
+  if (!/^[a-f0-9]{64}$/.test(input.caseHash)) throw new Error("Use the full Fleet case hash");
+  const plan = await readPlan(input.run);
+  const digest = fingerprint(plan);
+  if (input.planDigest !== undefined && input.planDigest !== digest)
+    throw new Error("This export does not match the selected Fleet run");
+  const matches = plan.shards
+    .flatMap((s) => s.ids)
+    .filter((id) => fingerprint(id) === input.caseHash);
+  if (matches.length !== 1) throw new Error("Expected one matching case in this plan");
+  const candidates = await readCandidates(input.candidates);
+  const { proposal } = await reconstruct(
+    { ...input, id: matches[0], replacement: (source) => selectCandidate(source, candidates) },
+    false,
+  );
+  if (proposal.planDigest !== digest) throw new Error("The plan changed during review");
+  return proposal;
 }
 
 type Review = { run: string; project: string; proposal: string };
 async function reviewedRepair(input: Review, verification: boolean) {
-  const info = await lstat(input.proposal);
-  if (!info.isFile() || info.size > 16384) throw new Error("Choose a regular proposal file");
-  const proposal = JSON.parse(await readFile(input.proposal, "utf8"));
+  const proposal = JSON.parse((await readEvidence(input.proposal)).toString("utf8"));
   const rebuilt = await reconstruct(
     { ...input, id: proposal.caseId, replacement: proposal.replacement },
     verification,

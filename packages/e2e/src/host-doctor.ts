@@ -1,4 +1,9 @@
-import { fleetCapacity, fleetSnapshotSchema, workerAvailability } from "@relay/protocol";
+import {
+  projectRun,
+  fleetCapacity,
+  fleetSnapshotSchema,
+  workerAvailability,
+} from "@relay/protocol";
 import type { Suite } from "@relay/protocol/desktop-suite";
 import { ensureHost } from "./host-model.js";
 import type { HostCall } from "./host-http.js";
@@ -49,6 +54,14 @@ export async function checkFleet(call: HostCall, suite: Suite, machines: number)
     shared: model.shared,
     unavailable,
     queuedTests: queued,
+    activeRuns: jobs
+      .filter((job) => job.target === suite.target)
+      .flatMap((job) => {
+        const prediction = projectRun(job, workers, now);
+        return prediction
+          ? [{ jobId: job.id, deadline: new Date(job.deadline).toISOString(), ...prediction }]
+          : [];
+      }),
     batches: model.current?.shards,
     estimateSeconds: model.current?.needed,
     spareSeconds: model.current?.spare,

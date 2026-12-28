@@ -868,3 +868,6 @@ export * from "./e2e-project.js";
 export * from "./fleet-availability.js";
 
 export * from "./managed-fixture.js";
+
+export * from "./fleet-inspection.js";
+export * from "./fleet-forecast.js";

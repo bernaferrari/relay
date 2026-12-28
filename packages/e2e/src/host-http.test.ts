@@ -10,7 +10,10 @@ import { HostError, type HostSnapshot, type HostClaim } from "./host-model.js";
 import { reconfigureHost } from "./host-queue.js";
 import { openHostStorage } from "./host-storage.js";
 import { exportHost } from "./host-client.js";
-import { sha, fingerprint, runnerVersion, type FleetPlan } from "./fleet-plan.js";
+import { sha, fingerprint, planShards, runnerVersion, type FleetPlan } from "./fleet-plan.js";
+import { enroll } from "./host-agent.js";
+import { inspectionSchema, inviteSchema } from "@relay/protocol/fleet";
+import { readTimings } from "./host-timing.js";
 
 const pins = { target: "macOS", projectDigest: sha("suite"), artifactDigest: sha("app") };
 const denied = (e: unknown) => e instanceof HostError && e.status === 403;
@@ -437,4 +440,156 @@ test("workers on the wrong build are distinguishable from ready capacity without
   await worker({ action: "poll", session, pins });
   const ready = await viewer<HostSnapshot>({ action: "status" });
   assert.ok(!ready.workers.find((w) => w.id === "mac-1")?.mismatch);
+});
+
+test("scheduled timing reorders the next immutable plan only from verified, still-valid work", async (t) => {
+  const { worker, operator, viewer, submit, jobId } = await server(t);
+  const session = randomUUID();
+  const execution = randomUUID();
+  const start = submit.plan.createdAt;
+  const name = "nightly";
+  const input = { name, target: pins.target, projectDigest: pins.projectDigest };
+  await operator({ ...submit, schedule: { name, start } });
+  await assert.rejects(readTimings(viewer, input), denied);
+  await assert.rejects(readTimings(worker, input), denied);
+  for (const index of [1, 2]) {
+    assert.equal((await readTimings(operator, input)).byHash.size, 0);
+    const { claim } = await worker<{ claim: HostClaim }>({ action: "poll", pins, session });
+    assert.equal(claim.index, index);
+    const snapshot = await viewer<HostSnapshot>({ action: "status" });
+    assert.ok(snapshot.jobs[0]!.shards[index - 1]!.startedAt);
+    assert.equal(snapshot.jobs[0]!.shards[index - 1]!.estimateMs, index === 1 ? 10 : 5);
+    assert.equal(snapshot.jobs[0]!.machines, 2);
+    await worker({ action: "begin", index, jobId, lease: claim.lease, session });
+    const done = completed(claim, session, index === 1 ? execution : randomUUID());
+    const report = JSON.parse(Buffer.from(done.report, "base64").toString());
+    report.run.results[0].attempts[0].durationMs = index === 1 ? 100 : 490;
+    done.report = Buffer.from(JSON.stringify(report)).toString("base64");
+    done.receipt.sha256 = fingerprint(report);
+    await worker(done);
+    await worker(done);
+  }
+  const profile = await readTimings(operator, input);
+  assert.equal(profile.byHash.size, 2);
+  assert.equal(profile.byHash.get(fingerprint("first")), 100);
+  assert.equal(profile.byHash.get(fingerprint("second")), 490);
+  assert.ok(profile.overheadMs >= 400);
+  for (const other of [{ projectDigest: sha("different") }, { name: "other" }, { target: "other" }])
+    assert.equal((await readTimings(operator, { ...input, ...other })).byHash.size, 0);
+  const cases = ["first", "second"].map((id) => ({
+    id,
+    kind: "test" as const,
+    disposition: "run" as const,
+    agent: "default",
+    serialId: undefined,
+    target: pins.target,
+  }));
+  const selection = await planShards(async (index) => (index ? [cases[index - 1]!] : cases), {
+    target: pins.target,
+    machines: 2,
+    batch: 1,
+    estimateMs: 60000,
+    profile,
+  });
+  const plan = { ...submit.plan, ...selection, createdAt: start + 1 };
+  await operator({ ...submit, plan, digest: fingerprint(plan), jobId: "next" });
+  const { claim } = await worker<{ claim: HostClaim }>({ action: "poll", pins, session });
+  assert.equal(claim.index, 2);
+  assert.equal(claim.plan.shards[1]?.estimateMs, 490 + profile.overheadMs);
+  await worker({ action: "begin", jobId: "next", index: claim.index, lease: claim.lease, session });
+  await worker(completed(claim, session, execution));
+  assert.equal(
+    (await readTimings(operator, input)).byHash.size,
+    0,
+    "A duplicate execution invalidates the source",
+  );
+});
+
+test("one-use enrollment rotates a paused slot and waits for the Mac to confirm an approved release", async (t) => {
+  const { operator, worker, viewer, config, url, root } = await server(t);
+  const id = config.workers[0]!.id;
+  const read = async () =>
+    (await operator<HostSnapshot>({ action: "status" })).workers.find((w) => w.id === id)!;
+  const change = async () => ({ worker: id, revision: (await read()).controlRevision ?? 0 });
+  const create = async () =>
+    inviteSchema.parse(await operator({ action: "invite", ...(await change()) }));
+  const poll = { action: "poll" as const, pins, session: randomUUID() };
+  const unauthorized = (e: unknown) => e instanceof HostError && e.status === 401;
+  await assert.rejects(create(), refused);
+  await operator({ action: "drain", worker: id });
+  await assert.rejects(viewer({ action: "invite", ...(await change()) }), denied);
+  const stale = await create();
+  const ticket = await create();
+  const saved = join(root, "worker.json");
+  assert.ok(!JSON.stringify(await read()).includes(ticket.code));
+  await assert.rejects(enroll(url, id, stale.code, join(root, "stale.json")), unauthorized);
+  await assert.rejects(
+    enroll(url, config.workers[1]!.id, ticket.code, join(root, "different.json")),
+    unauthorized,
+  );
+  await enroll(url, id, ticket.code, saved);
+  await assert.rejects(enroll(url, id, ticket.code, join(root, "replay.json")), unauthorized);
+  await assert.rejects(worker(poll), unauthorized);
+  await assert.rejects(operator({ action: "enable", worker: id }), refused);
+  assert.equal((await stat(saved)).mode & 0o777, 0o600);
+  const fresh = hostClient(await readCredentials(saved));
+  assert.equal((await read()).agent?.paired, true);
+  const beat = {
+    action: "agent" as const,
+    session: randomUUID(),
+    profiles: ["v1", "v2"],
+    current: "v1",
+  };
+  await assert.rejects(fresh({ ...beat, current: "" }));
+  const result = await fresh<{ desired: string; paused: boolean }>(beat);
+  assert.equal(result.paused, true);
+  assert.equal(result.desired, "v1");
+  await assert.rejects(fresh({ ...beat, session: randomUUID() }), refused);
+  const configure = { action: "configure" as const, ...(await change()), profile: "v2" };
+  await assert.rejects(operator({ ...configure, profile: "bad" }), refused);
+  await operator(configure);
+  await assert.rejects(operator(configure), refused);
+  assert.equal((await fresh<{ desired: string }>(beat)).desired, "v2");
+  await assert.rejects(operator({ action: "enable", worker: id }), refused);
+  await fresh({ ...beat, current: "v2", issue: "preflight" });
+  await assert.rejects(operator({ action: "enable", worker: id }), refused);
+  await fresh({ ...beat, current: "v2" });
+  await operator({ action: "enable", worker: id });
+  assert.deepEqual(await fresh(poll), { state: "idle" });
+  await operator({ action: "drain", worker: id });
+  await assert.rejects(create(), refused);
+  await assert.rejects(operator({ ...configure, ...(await change()) }), refused);
+});
+
+test("inspection binds a verified batch to a single case, drops raw details and compares earlier outcomes", async (t) => {
+  const { operator, viewer, worker, submit } = await server(t);
+  const session = randomUUID();
+  for (const [offset, jobId] of ["previous", "current"].entries()) {
+    const plan = { ...submit.plan, createdAt: submit.plan.createdAt + offset };
+    const digest = fingerprint(plan);
+    await operator({ ...submit, jobId, plan, digest });
+    for (let n = 0; n < 2; n++) {
+      const { claim } = await worker<{ claim: HostClaim }>({ action: "poll", session, pins });
+      const done = completed(claim, session);
+      await worker({ action: "begin", jobId, index: claim.index, lease: claim.lease, session });
+      await worker(done);
+    }
+    const focus = { index: 1, jobId, digest, caseHash: fingerprint("first") };
+    const inspect = { action: "inspect" as const, focus };
+    await assert.rejects(viewer(inspect), denied);
+    await assert.rejects(operator({ ...inspect, focus: { ...focus, index: 2 } }));
+    await assert.rejects(
+      operator({ ...inspect, focus: { ...focus, digest: sha("different") } }),
+      refused,
+    );
+    const result = inspectionSchema.parse(await operator(inspect));
+    assert.equal(result.attempts[0]?.steps[0]?.operation, "Check");
+    assert.equal(result.history.length, offset);
+    assert.doesNotMatch(JSON.stringify(result), /example\.e2e|toBeVisible|titlePath/);
+    if (offset) {
+      assert.equal(result.history[0]?.jobId, "previous");
+      assert.equal(result.history[0]?.sameBuild, true);
+      assert.equal(result.history[0]?.passed, true);
+    }
+  }
 });

@@ -25,6 +25,8 @@ In **Tests**, open an imported project and choose **Plan suite**. Pick the targe
 
 [Open Fleet in a browser](packages/e2e/HOST-WEB.md) to follow live runs, investigate failures and rerun tests. Try `pnpm fleet:web:demo` locally or connect a team through Google Workspace, Okta or another OpenID Connect provider.
 
+[Pair Macs and investigate failures](packages/e2e/deploy/mac-agents/README.md) from the web dashboard. Use the [operations guide](packages/e2e/deploy/operations/README.md) to rehearse recovery, set CI gates and schedule reports.
+
 Open **Devices → Fleet** to estimate capacity or [try a live two-worker rehearsal](packages/e2e/HOST.md#manage-the-fleet-in-relay). For Macs on separate disks, [run a self-hosted coordinator](packages/e2e/HOST.md) locally or on a [private Google Cloud VM](packages/e2e/HOST-GOOGLE-CLOUD.md). The coordinator schedules reviewed E2E suites, reserves shared test devices and keeps interrupted launches on hold. Try `pnpm e2e:host:rehearse --tests 800 --machines 5 --out ./coordinator-demo` to check the queue, workers and release report locally. The demo uses offline tests and five processes on one computer.
 
 Start with `pnpm e2e:monitor` for an interactive capacity estimate. No project or worker is required. On one computer, `pnpm e2e:rehearse --out ./first-rehearsal` exercises 800 offline cases with five separate worker homes. Open `first-rehearsal/monitor.html` for the summary and `first-rehearsal/results.html` for individual cases. These timings measure the scheduler and fixture only.

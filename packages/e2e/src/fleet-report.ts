@@ -65,6 +65,19 @@ export function verifyPlan(plan: FleetPlan, digest: string) {
       ids.add(id);
     }
   if (ids.size > 10000) throw new Error("Too many fleet tests");
+  if (plan.timing !== undefined) {
+    const timing = plan.timing;
+    if (
+      !timing ||
+      !Number.isSafeInteger(timing.learnedTests) ||
+      timing.learnedTests < 0 ||
+      timing.learnedTests > ids.size ||
+      !Number.isSafeInteger(timing.reserveMs) ||
+      timing.reserveMs < 0 ||
+      timing.reserveMs > 86400000
+    )
+      throw new Error("Invalid fleet scheduling estimates.");
+  }
   if (
     plan.version === 2 &&
     (plan.transport !== "artifacts" ||

@@ -107,9 +107,13 @@ async function fixture(root: string, slot: number, tests: number, fault: boolean
     import {readFile} from "node:fs/promises";
     import {join} from "node:path";
     for(let i=1;i<=${tests};i++) test("Offline host check "+i,async()=>{
-      const build=await readFile(join(process.env.RELAY_FLEET_ARTIFACT,"Contents/Info.plist"),"utf8");
-      expect(build).toBe("offline fixture");
-      expect(i !== ${fault ? 1 : 0}).toBe(true);
+      await test.step("Check the assigned build",async()=>{
+        const build=await readFile(join(process.env.RELAY_FLEET_ARTIFACT,"Contents/Info.plist"),"utf8");
+        expect(build).toBe("offline fixture");
+      });
+      await test.step("Verify the result",async()=>{
+        expect(i !== ${fault ? 1 : 0}).toBe(true);
+      });
     });
   `,
   );
@@ -274,6 +278,12 @@ async function monitor(
       for (;;) {
         const status = await viewer<HostSnapshot>({ action: "status" }, signal);
         const worker = status.workers.find((w) => w.id === name);
+        if (worker?.agent?.paired) {
+          // The operator handed this slot to a supervisor. Never try to
+          // restart the demo process with the retired bootstrap credential.
+          if (!signal.aborted) await once(signal, "abort");
+          return;
+        }
         if (!worker || worker.quarantined || worker.jobId)
           throw Error("A trial worker needs inspection before restarting.");
         if (!worker.draining) break;

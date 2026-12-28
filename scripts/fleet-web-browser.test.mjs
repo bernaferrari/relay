@@ -6,7 +6,11 @@ import { request } from "node:http";
 import { createServer } from "node:https";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { agentConfig, enroll, supervise } from "../packages/e2e/src/host-agent.ts";
+import { readCredentials } from "../packages/e2e/src/host-config.ts";
+import { hostClient } from "../packages/e2e/src/host-http.ts";
+import { rehearsalTarget } from "../packages/e2e/src/fleet-plan.ts";
 import test from "node:test";
 import AxeBuilder from "@axe-core/playwright";
 import { resolveBrowserExecutable } from "../packages/core/src/browser/browser-executable.ts";
@@ -170,9 +174,10 @@ test("Web sign-in, tracked rerun, live viewer, investigation and offline control
   if (process.env.FLEET_WEB_PROOF)
     cleanup.defer(async () => {
       for (const [i, p] of [page, viewer].entries())
-        await p
-          .screenshot({ path: join(process.env.FLEET_WEB_PROOF, "last" + i + ".png") })
-          .catch(() => {});
+        if (!(await p.getByText(/Pairing code ·/).count()))
+          await p
+            .screenshot({ path: join(process.env.FLEET_WEB_PROOF, "last" + i + ".png") })
+            .catch(() => {});
     });
   const button = (name, p = page) => p.getByRole("button", { name, exact: true });
   const details = (p) => p.getByRole("region", { name: "Selection details" });
@@ -212,6 +217,8 @@ test("Web sign-in, tracked rerun, live viewer, investigation and offline control
     .waitFor();
   await details(viewer).locator("code").first().scrollIntoViewIfNeeded();
   await check(viewer, "results");
+  assert.equal(await button("Inspect test", viewer).count(), 0);
+  assert.equal(await button("Audit log", viewer).count(), 0);
   await button("Rerun tests").click();
   await confirm("Rerun tests");
   await page.waitForURL((url) => url.searchParams.get("item")?.startsWith("rerun-"));
@@ -229,6 +236,22 @@ test("Web sign-in, tracked rerun, live viewer, investigation and offline control
   await details(page).getByText("19 passed", { exact: true }).waitFor();
   await details(page).getByText("1 needs review", { exact: true }).waitFor();
   await check(page, "rerun");
+  await page
+    .getByRole("button", { name: /View results for batch/ })
+    .first()
+    .click();
+  await button("Inspect test").first().click();
+  await dialog.getByRole("heading", { name: "Test evidence" }).waitFor();
+  await dialog.getByText("Recent history").waitFor();
+  await button("Compare").first().click();
+  await dialog.getByText("Execution timeline", { exact: true }).nth(1).waitFor();
+  assert.equal(await dialog.getByText("No steps were recorded for this attempt.").count(), 0);
+  await check(page, "evidence");
+  await page.setViewportSize({ width: 375, height: 812 });
+  await check(page, "mobile-evidence");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await page.setViewportSize({ width: 1200, height: 850 });
   await nav("Investigations");
   await button("Assign owner").click();
   await dialog.getByRole("textbox", { name: /Owner/ }).fill("desktop-team");
@@ -241,8 +264,67 @@ test("Web sign-in, tracked rerun, live viewer, investigation and offline control
   await confirm("Pause worker");
   await details(viewer).getByText("Paused", { exact: true }).waitFor();
   assert.equal(await button("Enable worker", viewer).count(), 0);
+  await button("Pair Mac").click();
+  await button("Create pairing code").waitFor();
+  await check(page, "pair");
+  await confirm("Cancel");
   await button("Enable worker").click();
   await confirm("Enable worker");
+  // Pair the paused second Mac. Only the agent prepares a release. The old
+  // rehearsal worker has already drained and must never restart with its old key.
+  await page.getByText("mac-2", { exact: true }).first().click();
+  await button("Pause worker").click();
+  await confirm("Pause worker");
+  await button("Pair Mac").click();
+  await button("Create pairing code").click();
+  const token = dialog.locator("code").filter({ hasText: /^[a-zA-Z0-9_-]{43}$/ });
+  const code = await token.innerText();
+  await confirm("Done");
+  assert.equal(await token.count(), 0);
+  const credential = join(tmp, "paired.json");
+  const coordinator = (await readCredentials(trial.operator)).url;
+  await enroll(coordinator, "mac-2", code, credential);
+  const profiles = ["stable", "candidate"].map((id, i) => {
+    const host = join(dirname(dirname(trial.operator)), "host-" + (i + 1));
+    return {
+      id,
+      checkout: root,
+      project: join(host, "suite"),
+      artifact: join(host, "Offline.app"),
+      target: rehearsalTarget,
+      directory: join(host, "receipts"),
+      isolation: "workspace",
+    };
+  });
+  const agent = agentConfig({ trust: "trusted-project", initial: "stable", credential, profiles });
+  const abort = new AbortController();
+  const watching = supervise(
+    agent,
+    hostClient(await readCredentials(credential)),
+    abort.signal,
+    undefined,
+    500,
+  );
+  cleanup.defer(async () => {
+    abort.abort();
+    await watching;
+  });
+  await button("candidate").click();
+  await confirm("Switch release");
+  await details(page).getByText("candidate", { exact: true }).and(page.locator("strong")).waitFor();
+  await check(page, "releases");
+  await button("Enable worker").click();
+  await confirm("Enable worker");
+  await details(page).getByText("Ready", { exact: true }).waitFor({ timeout: 60000 });
+  await button("Pause worker").click();
+  await confirm("Pause worker");
+  await button("Pair another Mac").waitFor({ timeout: 60000 });
+  await button("Audit log").click();
+  await dialog.getByLabel("Search audit log").fill("rerun");
+  await dialog.getByText(/rerun/i).first().waitFor();
+  await check(page, "audit");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
   await button("Use dark theme").click();
   await page.setViewportSize({ width: 375, height: 812 });
   await check(page, "mobile-workers");
@@ -253,6 +335,8 @@ test("Web sign-in, tracked rerun, live viewer, investigation and offline control
   await check(page, "mobile-sign-in");
   await page.getByRole("link", { name: "Continue with Okta" }).click();
   await button("Account · Operator").waitFor();
+  assert.equal(await button("Audit log").count(), 0);
+  assert.equal(await button("Pair Mac").count(), 0);
   await nav("Runs");
   await page.getByTitle(rerun, { exact: true }).first().click();
   await button("Rerun tests").waitFor();
@@ -261,6 +345,8 @@ test("Web sign-in, tracked rerun, live viewer, investigation and offline control
   await page.getByText("mac-1", { exact: true }).first().click();
   await details(page).getByText("Ready", { exact: true }).waitFor();
   assert.equal(await button("Pause worker").count(), 0);
+  abort.abort();
+  await watching;
   await trial.shutdown();
   await page.getByText("Fleet status unavailable").waitFor();
   await nav("Runs");

@@ -1,5 +1,8 @@
 import type {
   FleetCommand,
+  FleetInspection,
+  FleetFocus,
+  FleetChange,
   FleetEvent,
   FleetStatus,
   FleetCaseResults,
@@ -10,6 +13,9 @@ import { productClientForPlatform } from "./product-client";
 
 export type FleetService = {
   webRole?: FleetRole;
+  permissions?: string[];
+  inspect?(focus: FleetFocus): Promise<FleetInspection>;
+  manage?(change: FleetChange): Promise<{ code: string; expiresAt: number } | undefined>;
   cases?(jobId: string, index: number, digest: string): Promise<FleetCaseResults>;
   subscribe?(receive: (data: FleetStatus) => void, offline: () => void): () => void;
   status(): Promise<FleetStatus>;

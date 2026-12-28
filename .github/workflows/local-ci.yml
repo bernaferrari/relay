@@ -81,6 +81,9 @@ jobs:
       - name: Qualify pinned upstream e2e
         run: pnpm run test:e2e
 
+      - name: Exercise local Fleet gates and the isolated browser deployment
+        run: pnpm run test:fleet:integration
+
       - name: Check changed-source coverage
         env:
           RELAY_COVERAGE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}

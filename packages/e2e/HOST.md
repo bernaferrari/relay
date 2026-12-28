@@ -4,6 +4,8 @@ The coordinator accepts reviewed E2E plans and assigns batches of tests to worke
 
 For a browser dashboard, follow [Host Fleet on the web](HOST-WEB.md). It works on one machine and supports team access through multiple OpenID Connect providers.
 
+See the [operations guide](deploy/operations/README.md) to rehearse worker failures and gate releases from private CI.
+
 ## Try it on one computer
 
 Use Node 24 or newer, the pnpm version in the root package and a checkout with `pnpm install --frozen-lockfile` completed. Run these commands from the repository root. Choose new output directories for each run.
@@ -53,6 +55,12 @@ pnpm e2e:host doctor --config "$HOME/relay-host/viewer.json" --suite ./suite.jso
 This read-only estimate uses the same model as **Capacity**. Exit 0 means the configured minimum test count is estimated to fit the window with an available group. Exit 3 means it does not fit, including no workers. Exit 2 means the check failed. Look at `fitsWithOneOffline`, `unavailable`, `shared` and `queuedTests` before scheduling. The model keeps the planned number of batches when a worker disappears. It chooses a feasible group by preferring Macs with fewer resource conflicts. Another grouping may fit more workers. It assumes equal test duration, no serial dependencies and no competing work. It reserves nothing. The coordinator verifies the build and project at dispatch. Use the verified report for release decisions.
 
 At the default settings, 800 tests at 60 seconds each on five independent Macs make 40 batches of 20. Setup takes 20 seconds per batch and the reserve is 10 minutes. Estimated time is 2 h 52 min 40 s, leaving 7 min 20 s. Losing a Mac after planning pushes the estimate to 3 h 33 min 20 s. Changing the batch size can change how many workers you need.
+
+### Follow a run already in progress
+
+In **Runs**, select a live run to see its estimated finish in UTC, the number of tests with measured durations and how much time remains after the reserve. The same estimates appear under `activeRuns` in the doctor output. The preflight exit code still describes a new run at the configured suite minimum.
+
+The forecast uses the submitted batches, elapsed time since each reservation, project and build compatibility, worker availability and shared resources. It evaluates each run separately. A busy Mac on another run counts as unavailable. An idle Mac may become busy before dispatch. A draining Mac can finish its current batch. A batch that outlasts its estimate keeps the run at risk until a receipt arrives. A waiting run has no finish estimate. A positive `additionalSlots` gives the number of independent, compatible workers needed to preserve the reserve. A null value means the planned concurrency or the size of a batch prevents that recovery. Consider a longer window or smaller batches next time.
 
 ## Run a desktop test through the coordinator
 
@@ -125,6 +133,10 @@ pnpm e2e:host schedule --name desktop --suite ./suite.json --config "$host/opera
 
 Run the planner under supervision. It reads the suite at startup and recomputes the current UTC window on wake. Restart it after reviewing suite changes. For a CI timer use `tick` with the same arguments during the first two minutes of each window. A window has one deterministic run ID, such as `desktop-2026-12-27T03-00Z`. An already submitted matching window stays intact. Missed windows are never backfilled. Start a new plan for an intentional rerun. A manual submission uses the default shared-format plan from `e2e:fleet plan`. Keep portable plans on the [artifact collection path](FLEET.md#private-ci-without-a-shared-filesystem).
 
+Both `schedule` and `tick` learn from up to five recent completed scheduled runs with passing batches. The planner uses the 75th percentile of each case’s verified duration, plus the greater of measured and configured overhead per batch. New cases use `estimateSeconds`. The schedule name, target, project digest, runner and coordinator recovery epoch must match. Build changes can reuse measurements. Failed, incomplete, late, invalidated and rehearsal batches do not contribute. An explicit `--previous` report overrides rolling history and includes its measured overhead in each test.
+
+Relay freezes estimates and the reserve in the plan, preserves E2E’s serial groups and selection, and dispatches the longest estimated batches first. Later measurements affect future windows only. Keep the planner and coordinator on the same release.
+
 With five independent workers and 800 cases, a three-hour window allows 67.5 seconds per test before overhead. A 60-second average leaves 20 minutes per worker for setup, collection and uneven batches. Four workers have only 54 seconds per test. Measure real execution and plan for outages. Use `--previous` with a verified export for timing estimates.
 
 ```sh
@@ -153,7 +165,7 @@ Use `--decision resolve` after checking the recovery evidence. A passing rerun n
 ## Stop, recover and maintain the fleet
 
 - `drain --worker mac-1` lets the current assignment finish and prevents new work. After `enable --worker mac-1`, restart the worker. Use `--config "$host/operator.json"` for these operations and for `cancel --job "$run"`.
-- Workers renew a 45-second lease every 10 seconds. During a brief transport outage a worker can retry a poll, renewal or identical result within its safety limits. It never repeats the launch request. A local watchdog uses wall and monotonic time to stop the process group before the lease expires. After the runner exits, the worker checks for remaining helpers in the group before releasing the desktop. Detached processes and remote side effects still require inspection. A reservation lost before authorization returns to the queue. An interrupted launch, ambiguous result or failed cleanup holds the worker and its resources. Check the app, any remaining processes, backend side effects and local evidence before acknowledging. If a crash left a local lock at `~/.relay/desktop-worker.lock`, inspect `worker.json` and confirm the process and its children have stopped before moving the stale lock aside. An acknowledgement keeps the worker drained and leaves the original verdict unchanged.
+- Workers renew a 45-second lease every 10 seconds. During a brief transport outage a worker can retry a poll, renewal or identical result within its safety limits. It never repeats the launch request. A local watchdog uses wall and monotonic time to stop the process group before the lease expires. After the runner exits, the worker checks for remaining helpers in the group before releasing the desktop. Detached processes and remote side effects still require inspection. A reservation lost before authorization returns to the queue. An interrupted launch, ambiguous result or failed cleanup holds the worker and its resources. Check the app, any remaining processes, backend side effects and local evidence before acknowledging. If a crash or an unconfirmed process exit left a local lock at `~/.relay/desktop-worker.lock`, inspect `worker.json` and confirm the process and its children have stopped before moving the stale lock aside. An acknowledgement keeps the worker drained and leaves the original verdict unchanged.
 - Use the following command only after verification. For a restored hold, also pass `--recovery-id` with the current value from status. Then explicitly enable the worker and restart it.
 
 ```sh

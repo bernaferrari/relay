@@ -12,6 +12,7 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { atomicJson } from "./import-run.js";
+import { UnconfirmedWorkerExit } from "./host-execution-group.js";
 import { runE2EProject } from "./run-project.js";
 import { maxReport } from "./host-model.js";
 import {
@@ -55,6 +56,11 @@ type PlanInputs = Inputs & {
   minutes: number;
   estimateSeconds: number;
   previous?: string;
+  scheduleTiming?: {
+    reserveMs: number;
+    overheadMs: number;
+    load: (projectDigest: string) => Promise<{ byHash: Map<string, number>; overheadMs: number }>;
+  };
 };
 type WorkerInputs = Inputs & {
   delivery?: { plan: string; digest: string };
@@ -139,6 +145,13 @@ export async function createFleet(options: PlanInputs) {
     options.target,
     await realpath(options.artifact),
   );
+  const timing = options.scheduleTiming;
+  // An explicit private report overrides rolling estimates and already
+  // apportions measured overhead to each test.
+  const history = options.previous
+    ? await timingHistory(options.previous, options.target)
+    : undefined;
+  const profile = timing && !history ? await timing.load(identity.projectDigest) : undefined;
   const selection = await planShards(
     (index, total) => {
       checkTime();
@@ -151,7 +164,11 @@ export async function createFleet(options: PlanInputs) {
       batch,
       machines,
       estimateMs: estimateSeconds * 1000,
-      history: options.previous ? await timingHistory(options.previous, options.target) : undefined,
+      history,
+      profile:
+        profile && timing
+          ? { byHash: profile.byHash, overheadMs: Math.max(profile.overheadMs, timing.overheadMs) }
+          : undefined,
     },
   );
   const plan: FleetPlan = {
@@ -166,6 +183,14 @@ export async function createFleet(options: PlanInputs) {
     runner: runnerVersion,
     ...identity,
     ...selection,
+    ...(timing && {
+      timing: {
+        reserveMs: timing.reserveMs,
+        learnedTests: selection.shards
+          .flatMap((s) => s.ids)
+          .filter((id) => history?.has(id) || profile?.byHash.has(fingerprint(id))).length,
+      },
+    }),
     machines,
     createdAt,
     deadline,
@@ -217,13 +242,21 @@ async function reserve<T>(directory: string, fn: () => Promise<T>, heartbeat = f
             });
       }, 5000)
     : undefined;
+  let release = true;
   try {
     return await fn();
+  } catch (error) {
+    // An unreachable coordinator cannot protect this login from a second
+    // local process. Leave both claims visible until a human checks the Mac.
+    release = !(error instanceof UnconfirmedWorkerExit);
+    throw error;
   } finally {
     clearInterval(timer);
     await writing;
-    await unlink(record);
-    await rmdir(directory);
+    if (release) {
+      await unlink(record);
+      await rmdir(directory);
+    }
   }
 }
 

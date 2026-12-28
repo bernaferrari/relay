@@ -1,0 +1,39 @@
+name: Relay Fleet health
+
+on:
+  schedule:
+    - cron: "17 */3 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+# This runner needs only viewer access. Keep it separate from the release
+# environment so monitoring can run unattended without operator credentials.
+jobs:
+  audit:
+    name: Check closed windows
+    if: github.event_name == 'workflow_dispatch' || vars.RELAY_FLEET_AUDIT == 'enabled'
+    environment: relay-fleet-audit
+    runs-on:
+      group: relay-fleet-audit
+    timeout-minutes: 15
+    steps:
+      - name: Inspect the last eight closed windows
+        shell: bash
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          WEB: ${{ vars.RELAY_FLEET_WEB }}
+          SUITE_NAME: ${{ vars.RELAY_FLEET_SUITE }}
+          NOTIFY: ${{ vars.RELAY_FLEET_NOTIFY }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]] || exit 2
+          umask 077
+          cd /opt/relay
+          lab="$HOME/.relay-ci"
+          options=(--github)
+          if [[ -n "$WEB" ]]; then options+=(--web "$WEB"); fi
+          if [[ "$NOTIFY" == enabled ]]; then options+=(--notify "$lab/notifications.json"); fi
+          node --import tsx packages/e2e/scripts/host-ci.ts audit \
+            --config "$lab/viewer.json" --name "$SUITE_NAME" --suite "$lab/suite.json" \
+            --windows 8 "${options[@]}"

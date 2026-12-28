@@ -14,7 +14,7 @@ Each finding gives a next step, a shard number, a case ID and a source line or o
 
 ## Verify a reviewed change to a missing tap target
 
-Run this procedure only on a trusted, disposable test setup. The three repair commands inspect files locally. They do not launch applications, repeat actions, approve changes or modify the original project.
+Run this procedure only on a trusted, disposable test setup. The repair commands inspect files locally. They do not launch applications, repeat actions, approve changes or modify the original project.
 
 1. Confirm that the control was renamed and the action still makes sense. Choose the corrected role label or test ID. Supply the full case ID from a selector finding. Keep output paths outside both the project and run.
 
@@ -22,6 +22,16 @@ Run this procedure only on a trusted, disposable test setup. The three repair co
 pnpm e2e:repair propose --run "$RUN" --project "$PROJECT" \
   --case "$CASE_ID" --replacement "Begin" --out "./proposal.json"
 ```
+
+For a suggestion, use **Inspect test** on a failed selector in Fleet Web. Copy the command for the selected case and plan. Set `RUN` to the verified export, `PROJECT` to the original checkout and `CONTROLS` to a private UTF-8 JSON array of 1–256 controls (64 KiB maximum). Supply only role and name or only test ID, for example `[{"role":"button","name":"Continue"},{"testId":"next"}]`. Keep account data and other personal details out of the list.
+
+```sh
+pnpm e2e:repair suggest --run "$RUN" --project "$PROJECT" \
+  --case-hash "$CASE_HASH" --plan-digest "$PLAN_DIGEST" \
+  --candidates "$CONTROLS" --out ./proposal.json
+```
+
+This creates the same proposal format as `propose`. Use one of the two commands. A suggestion needs one close match and preserves the locator type, role and digits. If the answer is ambiguous, review the current controls manually.
 
 2. Review the exact before and after lines in the private proposal file. The label will also be visible in shell history. Never use credentials. Stage the change in a new folder. Relay copies the project with a single line changed and links the original installed dependencies. It excludes previous results, Git metadata and cache directories. Only ordinary project files and directories are supported. The original recording JSON and optional CUA export stay unchanged.
 

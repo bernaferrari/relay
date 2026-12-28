@@ -13,7 +13,18 @@ export class FleetIdentityDenied extends Error {
 const google = "https://accounts.google.com";
 const selectors = ["group", "domain", "email", "subject"] as const;
 type Selector = (typeof selectors)[number];
-type Rule = { role: FleetWebRole; selector: Selector; value: string };
+const review = ["events", "investigate", "assign", "resolve"];
+const operate = [...review, "rerun", "cancel"];
+const grants: Record<FleetWebRole, string[]> = {
+  viewer: [],
+  reviewer: review,
+  operator: operate,
+  admin: [...operate, "drain", "enable", "acknowledge", "audit", "revoke", "media", "configure"],
+};
+export function permissionsFor(role: FleetWebRole) {
+  return [...grants[role]];
+}
+type Rule = { role: FleetWebRole; selector: Selector; value: string; permissions: string[] };
 
 function valid(test: unknown): asserts test {
   if (!test) throw new Error("Invalid Fleet identity provider configuration.");
@@ -67,7 +78,7 @@ function mailbox(raw: unknown) {
 }
 
 function rule(input: unknown): Rule {
-  const data = record(input, ["role", ...selectors]);
+  const data = record(input, ["role", "permissions", ...selectors]);
   const selected = selectors.filter((s) => Object.hasOwn(data, s));
   const selector = selected[0];
   const role = roles.find((r) => r === data.role);
@@ -83,7 +94,15 @@ function rule(input: unknown): Rule {
   } else if (selector === "subject") {
     valid(/^[\x21-\x7e]{1,255}$/.test(value));
   }
-  return { role, selector, value };
+  const allowed = permissionsFor(role);
+  const permissions = data.permissions === undefined ? allowed : data.permissions;
+  valid(
+    Array.isArray(permissions) &&
+      permissions.length <= allowed.length &&
+      new Set(permissions).size === permissions.length &&
+      permissions.every((name) => allowed.includes(name)),
+  );
+  return { role, selector, value, permissions: [...permissions] };
 }
 
 function provider(input: unknown) {
@@ -167,6 +186,7 @@ export function principal(p: FleetProvider, claims: JWTPayload) {
       ? new Set(raw)
       : new Set<string>();
   let highest = -1;
+  const permissions = new Set<string>();
   // Provider rules are independent grants. No claim can supply a role directly.
   for (const entry of p.rules) {
     const matched =
@@ -179,7 +199,10 @@ export function principal(p: FleetProvider, claims: JWTPayload) {
               (p.issuer !== google ||
                 (typeof claims.hd === "string" && claims.hd.toLowerCase() === entry.value))
             : entry.value === address?.email;
-    if (matched) highest = Math.max(highest, roles.indexOf(entry.role));
+    if (matched) {
+      highest = Math.max(highest, roles.indexOf(entry.role));
+      for (const name of entry.permissions) permissions.add(name);
+    }
   }
   const role = roles[highest];
   if (!role) throw new FleetIdentityDenied();
@@ -188,5 +211,10 @@ export function principal(p: FleetProvider, claims: JWTPayload) {
     createHash("sha256")
       .update(JSON.stringify([p.issuer, claims.sub]))
       .digest("hex");
-  return { id, name: address?.email ?? "Account " + id.slice(5, 15), role };
+  return {
+    id,
+    name: address?.email ?? "Account " + id.slice(5, 15),
+    role,
+    permissions: [...permissions],
+  };
 }

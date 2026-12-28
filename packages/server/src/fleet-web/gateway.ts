@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFile, lstat } from "node:fs/promises";
-import { join, isAbsolute, extname } from "node:path";
+import { join, isAbsolute, extname, resolve } from "node:path";
 import {
   fleetInputSchemas,
   fleetAllowed,
@@ -10,7 +10,10 @@ import {
 } from "@relay/protocol/fleet";
 import { fleetCases, fleetStatus, fleetCommand, fleetEvents } from "../e2e/fleet-service.js";
 import { HttpError } from "../http-error.js";
-import { accessControl, type WebConfig, type Audit } from "./access.js";
+import { accessControl, type WebConfig, type Audit, type WorkspaceLink } from "./access.js";
+import { workspaceTools, validateWorkspaceTools } from "./workspace-tools.js";
+
+export type FleetWebConfig = WebConfig | { workspaces: WebConfig[] };
 
 type Options = {
   config: WebConfig;
@@ -37,7 +40,17 @@ function validate({ config: c, host, port }: Options) {
     !c ||
     Object.keys(c).some(
       (k) =>
-        !["workspace", "origin", "providers", "access", "credential", "sessionMinutes"].includes(k),
+        ![
+          "workspace",
+          "origin",
+          "providers",
+          "access",
+          "credential",
+          "sessionMinutes",
+          "stateDirectory",
+          "auditDays",
+          "mediaRoot",
+        ].includes(k),
     ) ||
     typeof c.workspace !== "string" ||
     !c.workspace.trim() ||
@@ -48,9 +61,14 @@ function validate({ config: c, host, port }: Options) {
     !isAbsolute(c.credential) ||
     (c.sessionMinutes !== undefined &&
       (!Number.isInteger(c.sessionMinutes) || c.sessionMinutes < 5 || c.sessionMinutes > 480)) ||
+    (c.auditDays !== undefined &&
+      (!Number.isInteger(c.auditDays) || c.auditDays < 1 || c.auditDays > 365)) ||
+    (c.stateDirectory !== undefined &&
+      (!c.origin || typeof c.stateDirectory !== "string" || !isAbsolute(c.stateDirectory))) ||
     (port !== undefined && (!Number.isInteger(port) || port < 0 || port > 65535))
   )
     throw Error("Invalid Fleet web configuration.");
+  validateWorkspaceTools(c);
   if (c.origin !== undefined) {
     const url = URL.parse(c.origin);
     if (!url || url.protocol !== "https:" || url.origin !== c.origin || !c.providers)
@@ -87,7 +105,7 @@ function headers(res: ServerResponse) {
   res.setHeader("Cache-Control", "private, no-store");
   res.setHeader(
     "Content-Security-Policy",
-    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'",
+    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; media-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'",
   );
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("X-Frame-Options", "DENY");
@@ -140,6 +158,9 @@ function snapshots(config: WebConfig, auth: ReturnType<typeof accessControl>) {
     publishing = current;
     try {
       await publish(current);
+    } catch {
+      // A failed session lookup must never leave a stale observer subscribed.
+      for (const res of clients.keys()) res.destroy();
     } finally {
       if (current === publishing) publishing = undefined;
     }
@@ -205,15 +226,21 @@ function snapshots(config: WebConfig, auth: ReturnType<typeof accessControl>) {
   };
 }
 
-function routes(options: Options, origin: string) {
+function routes(options: Options, origin: string, workspaces?: WorkspaceLink[]) {
   const { config, assets, transport, now } = options;
-  const audit: Audit =
+  const sink: Audit =
     options.audit ??
     ((entry) =>
       console.info(
-        JSON.stringify({ at: new Date().toISOString(), service: "fleet-web", ...entry }),
+        JSON.stringify({
+          at: new Date().toISOString(),
+          service: "fleet-web",
+          workspace: config.workspace,
+          ...entry,
+        }),
       ));
-  const auth = accessControl(config, origin, audit, transport, now);
+  const auth = accessControl(config, origin, sink, transport, now, workspaces);
+  const { audit } = auth;
   const live = snapshots(config, auth);
   const expectedHost = new URL(origin).host;
   async function dispatch(req: IncomingMessage, res: ServerResponse) {
@@ -252,8 +279,22 @@ function routes(options: Options, origin: string) {
       live.refresh();
       return json(res, 200, { ok: true });
     }
-    const { user } = auth.requireSession(req);
-    if (get && path === "/api/status") return json(res, 200, await live.status(user.role));
+    const requireSession = () => auth.requireSession(req);
+    const { user } = requireSession();
+    // A coordinator response can arrive after logout or session revocation.
+    function sendResult(value: unknown) {
+      requireSession();
+      return json(res, 200, value);
+    }
+    if (get && path === "/api/audit") return json(res, 200, auth.history(user, params));
+    if (post && path === "/api/revoke") {
+      if (url.search) throw invalid();
+      const target = await body(req);
+      const result = auth.revoke(requireSession().user, target);
+      live.refresh();
+      return json(res, 200, result);
+    }
+    if (get && path === "/api/status") return sendResult(await live.status(user.role));
     if (get && path === "/api/live") return live.stream(req, res);
     if (get && path === "/api/cases") {
       const id = params.get("jobId") ?? "",
@@ -267,18 +308,21 @@ function routes(options: Options, origin: string) {
         index > 128
       )
         throw invalid();
-      return json(res, 200, await fleetCases(config, id, index, hash));
+      return sendResult(await fleetCases(config, id, index, hash));
     }
     if (get && path === "/api/events") {
-      if (user.role === "viewer") throw new HttpError(403, "Review access is required.");
+      if (!user.permissions.includes("events"))
+        throw new HttpError(403, "Run activity access is required.");
       const query = fleetInputSchemas["e2e.fleet.events"].safeParse(Object.fromEntries(params));
       if (!query.success) throw invalid();
-      return json(res, 200, await fleetEvents(query.data.jobId, config));
+      return sendResult(await fleetEvents(query.data.jobId, config));
     }
     if (post && path === "/api/command") {
       if (url.search) throw invalid();
       const parsed = fleetInputSchemas["e2e.fleet.command"].safeParse(await body(req));
       if (!parsed.success) throw invalid();
+      // A browser can be signed out while an incoming request is streaming.
+      requireSession();
       const { command } = parsed.data;
       const action = command.action === "review" ? command.decision : command.action;
       const fields = {
@@ -288,20 +332,37 @@ function routes(options: Options, origin: string) {
         resource: "worker" in command ? command.worker : command.jobId,
       };
       try {
-        if (config.access !== "operator" || !fleetAllowed(user.role, command.action))
+        if (
+          config.access !== "operator" ||
+          !fleetAllowed(user.role, command.action) ||
+          !user.permissions.includes(action)
+        )
           throw new HttpError(403, "Insufficient Fleet permissions.");
-        const result = await fleetCommand(command, config);
+        const result = await fleetCommand(command, config, requireSession);
         audit({ ...fields, outcome: "allowed", jobId: result.jobId });
         live.refresh();
         return json(res, 200, result);
       } catch (e) {
         audit({
           ...fields,
-          outcome: e instanceof HttpError && e.status === 403 ? "denied" : "failed",
+          outcome: e instanceof HttpError && [401, 403].includes(e.status) ? "denied" : "failed",
         });
         throw e;
       }
     }
+    if (
+      await workspaceTools({
+        req,
+        res,
+        config,
+        url,
+        user,
+        audit,
+        refresh: () => live.refresh(),
+        requireSession,
+      })
+    )
+      return;
     throw missing();
   }
   return {
@@ -321,41 +382,94 @@ function routes(options: Options, origin: string) {
     },
   };
 }
-export async function startFleetWeb(options: Options) {
-  validate(options);
+
+function workspaceConfigs({
+  config,
+  ...common
+}: Omit<Options, "config"> & { config: FleetWebConfig }) {
+  const multi = "workspaces" in config;
+  if (
+    multi &&
+    (Object.keys(config).length !== 1 ||
+      !Array.isArray(config.workspaces) ||
+      config.workspaces.length < 1 ||
+      config.workspaces.length > 32)
+  )
+    throw Error("Configure 1 to 32 hosted workspaces.");
+  const list = multi ? config.workspaces : [config];
+  const seen = new Set<string>();
+  function unique(key: string) {
+    if (seen.has(key))
+      throw Error("Each Fleet workspace needs its own name, hostname, storage and credentials.");
+    seen.add(key);
+  }
+  for (const workspace of list) {
+    validate({ ...common, config: workspace });
+    if (multi) {
+      if (!workspace.origin)
+        throw Error("Each workspace needs sign-in and a dedicated HTTPS origin.");
+      // Cookies are scoped by hostname. Two different ports would share them.
+      unique("host:" + new URL(workspace.origin).hostname);
+      unique("label:" + workspace.workspace.trim().toLowerCase());
+      unique("credential:" + resolve(workspace.credential));
+      if (workspace.stateDirectory) unique("dir:" + resolve(workspace.stateDirectory));
+      if (workspace.mediaRoot) unique("dir:" + resolve(workspace.mediaRoot));
+    }
+  }
+  return list;
+}
+
+export async function startFleetWeb(options: Omit<Options, "config"> & { config: FleetWebConfig }) {
+  const configs = workspaceConfigs(options);
   if (!(await lstat(join(options.assets, "fleet.html"))).isFile())
     throw Error("Build the Fleet website first.");
-  let handlers: ReturnType<typeof routes> | undefined;
+  const handlers = new Map<string, ReturnType<typeof routes>>();
   const server = createServer(
     { headersTimeout: 10000, requestTimeout: 15000, maxHeaderSize: 16384 },
     (req, res) => {
-      if (!handlers) {
-        res.writeHead(503);
-        res.end();
-        return;
+      const handler = handlers.get(req.headers.host ?? "");
+      if (!handler) {
+        headers(res);
+        return json(res, 421, { error: "Wrong Fleet host." });
       }
-      handlers.handle(req, res);
+      handler.handle(req, res);
     },
   );
   server.listen(options.port ?? 8791, options.host ?? "127.0.0.1");
   await once(server, "listening");
+  let closing: Promise<void> | undefined;
+  async function stop() {
+    const done = once(server, "close");
+    server.close();
+    for (const handler of handlers.values()) handler.close();
+    handlers.clear();
+    server.closeAllConnections();
+    await done;
+  }
   try {
     const address = server.address();
     if (!address || typeof address === "string") throw Error("Fleet could not listen.");
-    const origin = options.config.origin ?? "http://127.0.0.1:" + address.port;
-    handlers = routes(options, origin);
+    const links = configs.map((c) => ({
+      workspace: c.workspace,
+      origin: c.origin ?? "http://127.0.0.1:" + address.port,
+    }));
+    configs.forEach((config, i) => {
+      const { origin } = links[i]!;
+      handlers.set(
+        new URL(origin).host,
+        routes({ ...options, config }, origin, links.length > 1 ? links : undefined),
+      );
+    });
     return {
-      origin,
+      origin: links[0]!.origin,
+      origins: links.map((link) => link.origin),
       port: address.port,
-      async close() {
-        handlers?.close();
-        server.close();
-        server.closeAllConnections();
-        await once(server, "close");
+      close() {
+        return (closing ??= stop());
       },
     };
-  } catch (e) {
-    server.close();
-    throw e;
+  } catch (error) {
+    await stop();
+    throw error;
   }
 }

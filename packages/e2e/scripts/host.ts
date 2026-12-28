@@ -12,6 +12,7 @@ import { exportHost, workHost } from "../src/host-client.js";
 import { readPlan } from "../src/fleet-report.js";
 import { createFleet } from "../src/fleet.js";
 import { fingerprint } from "../src/fleet-plan.js";
+import { readTimings } from "../src/host-timing.js";
 import { readSuite, utcStart, validTick } from "../src/suite.js";
 import {
   auditWindows,
@@ -147,6 +148,12 @@ async function scheduled(call: HostCall, options: ReturnType<typeof parse>, cont
         minimumTests: suite.minimumTests,
         batch: suite.batch,
         estimateSeconds: suite.estimateSeconds,
+        scheduleTiming: {
+          reserveMs: suite.reserveMinutes * 60000,
+          overheadMs: suite.overheadSeconds * 1000,
+          load: (projectDigest) =>
+            readTimings(call, { name, target: suite.target, projectDigest }, signal),
+        },
         selectionDigest: suite.selectionDigest,
         previous: values.previous ? resolve(required("previous")) : undefined,
         trust: "trusted-project",

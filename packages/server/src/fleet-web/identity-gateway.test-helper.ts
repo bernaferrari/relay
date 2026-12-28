@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { request, type IncomingHttpHeaders } from "node:http";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { createServer, request, type IncomingHttpHeaders } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import type { JWTPayload } from "jose";
 import type { AuditEntry } from "./access.js";
-import { startFleetWeb } from "./gateway.js";
+import { startFleetWeb, type FleetWebConfig } from "./gateway.js";
 import { identityFixture } from "./identity-fixture.test-helper.js";
 
 export const origin = "https://qa.example.test";
@@ -28,6 +30,7 @@ export function cookie(reply: Reply, kind: "signin" | "session") {
 export async function gateway(
   t: TestContext,
   options: {
+    config?: FleetWebConfig;
     access?: "viewer" | "operator";
     credential?: string;
     workspace?: string;
@@ -41,7 +44,7 @@ export async function gateway(
   let now = Date.now();
   const audit: AuditEntry[] = [];
   const server = await startFleetWeb({
-    config: {
+    config: options.config ?? {
       origin: publicOrigin,
       workspace: options.workspace ?? "QA",
       providers: [mock.google, mock.okta],
@@ -122,7 +125,9 @@ export async function gateway(
     return JSON.parse(res.body);
   }
   return {
+    port: server.port,
     send,
+    close: server.close,
     begin,
     session,
     signIn,
@@ -131,4 +136,46 @@ export async function gateway(
       now += ms;
     },
   };
+}
+
+// A real loopback client/server pair verifies the gateway only forwards its own bearer token.
+export async function coordinatorFor(t: TestContext, responses: Record<string, unknown>) {
+  const dir = await mkdtemp(join(tmpdir(), "fleet-permissions-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const token = randomBytes(32).toString("base64url");
+  const calls: Record<string, unknown>[] = [];
+  const coordinator = createServer((req, res) => {
+    let data = "";
+    req.setEncoding("utf8");
+    req.on("data", (chunk) => (data += chunk));
+    req.on("end", () => {
+      const message = JSON.parse(data);
+      calls.push(message);
+      if (
+        req.method !== "POST" ||
+        req.url !== "/v1/" + message.action ||
+        req.headers.authorization !== "Bearer " + token ||
+        req.headers.cookie
+      ) {
+        res.writeHead(403).end("{}");
+        return;
+      }
+      res
+        .writeHead(200, { "Content-Type": "application/json" })
+        .end(JSON.stringify(responses[message.action]));
+    });
+  });
+  coordinator.listen(0, "127.0.0.1");
+  await once(coordinator, "listening");
+  t.after(async () => {
+    coordinator.close();
+    coordinator.closeAllConnections();
+    await once(coordinator, "close");
+  });
+  const address = coordinator.address();
+  assert.ok(address && typeof address !== "string");
+  const url = "http://127.0.0.1:" + address.port;
+  const credential = join(dir, "fleet.json");
+  await writeFile(credential, JSON.stringify({ url, token }), { mode: 0o600 });
+  return { dir, token, url, credential, calls };
 }

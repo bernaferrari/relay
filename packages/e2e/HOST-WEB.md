@@ -1,11 +1,12 @@
 # Host Fleet on the web
 
-Use Fleet Web to watch live results and manage a self-hosted lab from a browser. A dedicated gateway serves the UI and enforces permissions. It talks to one coordinator. The Macs still run desktop tests and own the test devices. The gateway needs a viewer or operator file from the [coordinator setup](HOST.md), never a worker credential, `server.json` or a database login.
+Use Fleet Web to watch live results and manage a self-hosted lab from a browser. A dedicated gateway serves the UI and enforces permissions. Each workspace connects to one coordinator. The Macs still run desktop tests and own the test devices. The gateway needs a viewer or operator file from the [coordinator setup](HOST.md) for each workspace. Keep worker credentials, `server.json` and database logins off the gateway.
 
 | Where you are                        | Start here                                                                                                    |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
 | No infrastructure                    | [Try Fleet on one Mac](#try-fleet-on-one-mac)                                                                 |
 | An existing coordinator              | [Open it locally](#connect-a-local-browser) or [set up team sign-in](#set-up-team-sign-in)                    |
+| Several labs                         | [Host separate workspaces](#host-separate-workspaces)                                                         |
 | A VM, bare metal or a container host | [Build a portable release](#build-a-portable-release) and [publish it behind HTTPS](#publish-it-behind-https) |
 | Google Cloud                         | [Use a private Compute Engine deployment](#google-cloud)                                                      |
 
@@ -90,18 +91,66 @@ Deliver the gateway config and the selected coordinator credential as regular fi
 
 ### Grant the minimum access
 
-The highest matching role from the provider used to sign in wins. Each rule grants access independently with exactly one selector. For example, separate `domain` and `group` rules grant access to either match. To require both, create a restricted group in your provider and grant access only to that group. An account matching no rule is denied. Group names and subject IDs are exact. The configured groups claim must be an array of strings in the ID token. Email rules require a verified address.
+Each rule grants access independently with exactly one selector. For example, separate `domain` and `group` rules grant access to either match. To require both, create a restricted group in your provider and grant access only to that group. An account matching no rule is denied. Group names and subject IDs are exact. The configured groups claim must be an array of strings in the ID token. Email rules require a verified address.
 
-| Role       | Additional capabilities                                                  |
-| ---------- | ------------------------------------------------------------------------ |
-| `viewer`   | Inspect live runs, results, workers, investigations and capacity         |
-| `reviewer` | Inspect run activity, assign owners and resolve recovered investigations |
-| `operator` | Rerun a reviewed plan and cancel active runs                             |
-| `admin`    | Pause and enable workers and acknowledge inspected holds                 |
+| Role       | Additional capabilities                                                                                                         | Permission names                                                          |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `viewer`   | Inspect live runs, results, workers, investigation summaries and capacity                                                       | Everyone with access                                                      |
+| `reviewer` | Read run activity, inspect failures, assign owners and resolve investigations                                                   | `events`, `investigate`, `assign`, `resolve`                              |
+| `operator` | Rerun reviewed plans and cancel active runs                                                                                     | `rerun`, `cancel`                                                         |
+| `admin`    | Pause and enable workers, acknowledge holds, configure workers, view published evidence, read the audit log and revoke sessions | `drain`, `enable`, `acknowledge`, `configure`, `media`, `audit`, `revoke` |
 
-For a read-only deployment set `access` to `viewer` and use the corresponding `viewer.json`. That caps every account at viewer. For changes, use `operator` and `operator.json` with explicit role rules. The gateway keeps the coordinator credential server-side. A single workspace is a display label for one fleet. Use separate gateways, origins and coordinator credentials for separate access boundaries.
+By default each role includes the preceding rows. Add `permissions` to a rule to grant a subset of that role. An empty list grants only basic viewing. Relay rejects unknown, repeated or higher-level permissions. These examples let one team rerun tests without cancelling them and another read the audit log without changing the fleet.
 
-Use one gateway process per origin. Sign-in transactions and sessions live in memory. Restarting signs everyone out. A session lasts up to `sessionMinutes` (5–480, default 480). Roles are determined at sign-in. Restart the gateway after rotating secrets or changing rules, or to invalidate current sessions immediately. Signing out of Fleet clears its session. Corporate identity sessions are managed by the provider.
+```json
+[
+  { "role": "operator", "group": "rerun-team", "permissions": ["events", "rerun"] },
+  { "role": "admin", "group": "compliance", "permissions": ["audit"] }
+]
+```
+
+Permissions add up across all matching rules for the chosen provider. The account menu shows the highest matching role and the effective permissions. Pair `audit` with `revoke` for session management in the UI. Viewing evidence requires both `investigate` and `media`, plus a configured `mediaRoot`. For a read-only deployment set `access` to `viewer` and use the corresponding `viewer.json`. That caps every account at viewer. For additional permissions, use `operator` and `operator.json` with explicit role rules. The gateway keeps the coordinator credential server-side.
+
+### Keep sessions and audit history across restarts
+
+The default gateway keeps sign-ins, sessions and searchable audit history in memory. Restarting clears them. For a persistent hosted workspace, add these fields alongside `sessionMinutes` in the configuration.
+
+```json
+{
+  "stateDirectory": "/var/lib/relay-web/quality",
+  "auditDays": 30
+}
+```
+
+Use one private directory per workspace on a durable **local** disk. Use one gateway process for these origins. SQLite [write-ahead logging](https://sqlite.org/wal.html) requires shared memory on the same host. Do not place this directory on a network share. The gateway creates missing directories if the parent is writable. Existing directories must belong to the service account with mode 0700. Protect `fleet-web.sqlite`, its side files and backups like credentials. The database stores account display names and grants, hashes of session cookies and temporary sign-in data. Sign-in transactions are single-use and expire after five minutes.
+
+Fleet sessions last up to `sessionMinutes` (5–480, default 480). Restart after editing rules, client secrets or other gateway settings. A change to the workspace configuration invalidates its sessions and pending sign-ins while keeping its audit log. Use a fresh directory when changing the origin. A provider-side group change alone takes effect on the next sign-in. Signing out of Fleet clears that browser's workspace session. The identity provider manages its own sign-in separately.
+
+Open **Audit log** to search by action, provider ID, account ID, resource or run. Filter by outcome, expand an event to see the full account ID, then use **Filter by account** to review related events. Account IDs are opaque hashes of the issuer and subject. With session management access, select **Revoke sessions** on another account's event and confirm. This signs the account out of the workspace on every device. To prevent another sign-in, remove access at the provider or in the gateway rules as well.
+
+The gateway keeps at most 50,000 audit entries per workspace for `auditDays` (1–365, default 30). It also writes structured events to standard output. Protect those logs and configure their retention separately. For integration, an authorized same-origin session can read `GET /api/audit?q=rerun&outcome=allowed&limit=50`. Use the response's optional `next` value as `before` on the next request with the same filters. Results are newest first, with a maximum of 100 per request.
+
+### Host separate workspaces
+
+One gateway listener can serve 1–32 hosted workspaces. Make a full configuration like the example above for each lab. Use a unique label, HTTPS hostname, coordinator credential file and token for each one. Different ports on the same hostname share cookies and are rejected. Keep state directories and evidence directories separate. Register the exact callback for each origin with its providers.
+
+Combine the configurations into a private file with one top-level `workspaces` array. For example, run this as the service account in a private staging directory containing the two input files. The shell refuses to overwrite an existing output file.
+
+```sh
+(
+  set -C
+  umask 077
+  jq -s '{workspaces: .}' west.json east.json > web.json
+)
+```
+
+Start with `--config` as usual. Configure each hostname on the HTTPS proxy to forward to the same gateway with the original Host header. Unknown hosts are rejected. In the signed-in header, open the workspace name to switch labs. Each destination checks its own sign-in and permissions. Members see the labels and hostnames of all workspaces in this configuration. Use separate gateway deployments if those details are private or if labs need independent service accounts and filesystems.
+
+## Manage workers and inspect evidence
+
+Use [the Mac agent guide](deploy/mac-agents/README.md) to pair a paused worker, confirm release changes and publish reviewed media. On one computer, add `--media-root /absolute/private/path` to `--operator`. In a hosted workspace use `"mediaRoot": "/absolute/private/path"` in that workspace’s configuration. The default keeps screenshots, recordings and logs on the worker. Each workspace needs its own storage and retention policy.
+
+Use [the operations guide](deploy/operations/README.md) to run the local fault rehearsal and set up CI checks and scheduled health reports.
 
 ## Build a portable release
 
@@ -140,7 +189,7 @@ Use a valid certificate for the gateway name and private routing or VPN for auth
 
 ### Linux service
 
-Place the portable release under `/opt/relay-web` with root-owned files readable by the dedicated non-login `relay-web` user and group. Install Node at `/usr/bin/node`. Give that user the two private files described above. Review and install the [service unit](deploy/fleet-web/relay-fleet-web.service) under `/etc/systemd/system`. Then verify the unit and start the service from an administrator session.
+Place the portable release under `/opt/relay-web` with root-owned files readable by the dedicated non-login `relay-web` user and group. Install Node at `/usr/bin/node`. Give that user access to the private configuration and credentials. Review and install the [service unit](deploy/fleet-web/relay-fleet-web.service) under `/etc/systemd/system`. Its [StateDirectory](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#RuntimeDirectory=) provides a private writable `/var/lib/relay-web` for optional workspace state. Then verify the unit and start the service from an administrator session.
 
 ```sh
 systemd-analyze verify /etc/systemd/system/relay-fleet-web.service
@@ -151,7 +200,7 @@ systemctl status relay-fleet-web.service
 
 ### Container
 
-Build the [image](deploy/fleet-web/Dockerfile) from the release directory. The container requires SSO and listens on its private network interface. Mount only the private gateway directory. Use a non-root UID/GID matching the owner of the mounted files inside the container. The example assumes a Linux host with direct UID mapping. Use the private HTTPS address of a coordinator reachable from the container. Its own loopback belongs to the container.
+Build the [image](deploy/fleet-web/Dockerfile) from the release directory. The container requires SSO and listens on its private network interface. Mount the private configuration directory read-only. Use a non-root UID/GID matching the owner of the mounted files inside the container. The example assumes a Linux host with direct UID mapping. Use the private HTTPS address of a coordinator reachable from the container. Its own loopback belongs to the container.
 
 ```sh
 docker build --tag relay-fleet-web:local .
@@ -161,6 +210,8 @@ docker run --name relay-fleet-web --read-only --cap-drop ALL \
   --mount type=bind,src=/etc/relay-web,dst=/etc/relay-web,readonly \
   --publish 127.0.0.1:8791:8791 relay-fleet-web:local
 ```
+
+For persistent sessions, create `/var/lib/relay-web` on the host with mode 0700 owned by the service user. Add `--mount type=bind,src=/var/lib/relay-web,dst=/var/lib/relay-web` to `docker run` before the image name. Keep the configuration mount read-only.
 
 Pin a reviewed base image digest with `--build-arg NODE_IMAGE=...` for repeatable builds. Use [read-only bind mounts](https://docs.docker.com/engine/storage/bind-mounts/) and a private container network. Follow [Docker's port publishing guidance](https://docs.docker.com/engine/network/port-publishing/) and use Engine 28 or newer for loopback publishing. Restrict the host firewall to the HTTPS proxy.
 

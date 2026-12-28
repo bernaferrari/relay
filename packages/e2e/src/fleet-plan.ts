@@ -27,6 +27,7 @@ export type FleetPlan = FleetPartition &
     projectDigest: string;
     artifactDigest: string;
     inventoryDigest: string;
+    timing?: { reserveMs: number; learnedTests: number };
     createdAt: number;
     deadline: number;
   };
@@ -137,6 +138,7 @@ export async function planShards(
     selectionDigest?: string;
     estimateMs: number;
     history?: Map<string, number>;
+    profile?: { byHash: Map<string, number>; overheadMs: number };
   },
 ) {
   const pairs = await inventory();
@@ -170,10 +172,13 @@ export async function planShards(
   const shards: Shard[] = [];
   for (let index = 1; index <= total; index++) {
     const shardIds = selected(await inventory(index, total), options.target);
-    let estimateMs = 0;
+    let estimateMs = options.profile?.overheadMs ?? 0;
     for (const id of shardIds) {
       if (!pending.delete(id)) throw new Error("Overlapping or unknown shard tests");
-      estimateMs += options.history?.get(id) ?? options.estimateMs;
+      estimateMs +=
+        options.history?.get(id) ??
+        options.profile?.byHash.get(fingerprint(id)) ??
+        options.estimateMs;
     }
     shards.push({ index, ids: shardIds, estimateMs });
   }
@@ -201,17 +206,19 @@ export function distribute(plan: FleetPartition) {
 
 export function forecast(plan: FleetPlan) {
   const { loads, caseCounts, tests } = distribute(plan);
-  const windowMs = plan.deadline - plan.createdAt;
+  const reserveMs = plan.timing?.reserveMs ?? 0;
+  const windowMs = plan.deadline - plan.createdAt - reserveMs;
   const longestMs = Math.max(...loads);
   return {
     tests,
     machines: plan.machines,
     shards: plan.shards.length,
-    estimatedMinutes: Math.ceil(longestMs / 60000),
+    estimatedMinutes: Math.ceil((longestMs + reserveMs) / 60000),
     headroomSeconds: Math.floor((windowMs - longestMs) / 1000),
     // A worker cannot divide a shard between Macs. Use the busiest assigned
     // session even when the number of slots exceeds the number of tests.
-    secondsPerTestAtCapacity: Math.floor(windowMs / Math.max(...caseCounts) / 100) / 10,
+    secondsPerTestAtCapacity:
+      Math.floor(Math.max(0, windowMs) / Math.max(...caseCounts) / 100) / 10,
     fits: longestMs <= windowMs,
   };
 }

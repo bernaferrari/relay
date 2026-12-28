@@ -1,11 +1,13 @@
 import { useState, type ReactNode, type CSSProperties } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { RunActivity } from "./fleet-run-activity";
+import { FleetAgent, pendingRelease } from "./fleet-agent";
+import { InspectTest } from "./fleet-inspection";
+import { FleetForecast } from "./fleet-forecast";
 import { Button } from "@relay/ui-react/components/button";
 import {
   ArrowUpRight,
   ChevronRight,
   Check,
-  History,
   Pause,
   Play,
   ShieldCheck,
@@ -13,13 +15,7 @@ import {
   OctagonX,
   RotateCcw,
 } from "lucide-react";
-import type {
-  FleetIncident,
-  FleetJob,
-  FleetWorker,
-  FleetSnapshot,
-  FleetEvent,
-} from "@relay/protocol/fleet";
+import type { FleetIncident, FleetJob, FleetWorker, FleetSnapshot } from "@relay/protocol/fleet";
 import { fleetAllowed, type FleetRole } from "@relay/protocol/fleet";
 import { BatchResults } from "./fleet-case-results";
 import type { FleetService } from "../data/fleet-service";
@@ -141,94 +137,14 @@ export function RunBar({ job }: { job: FleetJob }) {
     </div>
   );
 }
-const eventTitle: Record<FleetEvent["action"], string> = {
-  rerun: "Rerun requested",
-  submitted: "Run submitted",
-  reserved: "Batch reserved",
-  launched: "Launch approved",
-  returned: "Returned to queue",
-  held: "Worker on hold",
-  passed: "Batch passed",
-  failed: "Batch failed",
-  cancelled: "Run cancelled",
-  expired: "Deadline reached",
-  restored: "Backup restored",
-  acknowledge: "Hold released",
-  enable: "Worker enabled",
-  drain: "Worker paused",
-  assign: "Owner changed",
-  resolve: "Investigation resolved",
-  invalidated: "Evidence invalidated",
-  reconfigured: "Fleet updated",
-};
-
-function RunActivity({ service, job }: { service: FleetService; job: FleetJob }) {
-  const [open, setOpen] = useState(false);
-  const [limit, setLimit] = useState(8);
-  const log = useQuery({
-    queryKey: ["fleet", "events", job.id, job.status, job.rerunJobId],
-    queryFn: () => service.events(job.id),
-    enabled: open,
-    retry: false,
-    refetchInterval: open && activeJob(job) ? 8000 : false,
-    staleTime: 0,
-    gcTime: 0,
-  });
-  const events = log.data?.events ?? [];
-  return (
-    <details className="group/log min-w-0 border-t" onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-sm text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-        <History className="size-4 text-muted-foreground" aria-hidden="true" />
-        Run activity
-        <ChevronRight className="ml-auto size-4 group-open/log:rotate-90" aria-hidden="true" />
-      </summary>
-      {open && (
-        <div className="grid gap-2">
-          {log.isError ? (
-            <p role="alert" className="text-sm">
-              Couldn’t refresh activity.{" "}
-              <Button variant="link" onClick={() => void log.refetch()}>
-                Retry
-              </Button>
-            </p>
-          ) : log.isPending ? (
-            <p role="status" className="text-sm">
-              Loading activity…
-            </p>
-          ) : !events.length ? (
-            <p className="text-sm text-muted-foreground">No recorded activity.</p>
-          ) : null}
-          <ol className="grid gap-3 text-xs">
-            {events.slice(0, limit).map((event, index) => (
-              <li key={index} className="flex items-baseline gap-2">
-                <time
-                  title={stamp(event.at)}
-                  className="shrink-0 text-muted-foreground tabular-nums"
-                >
-                  {new Date(event.at).toISOString().slice(11, 19)} UTC
-                </time>
-                <span className="min-w-0 wrap-anywhere">
-                  {[
-                    eventTitle[event.action],
-                    event.index ? "Batch " + event.index : undefined,
-                    event.worker,
-                    event.owner,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </span>
-              </li>
-            ))}
-          </ol>
-          {limit < events.length && (
-            <Button variant="outline" className="min-h-11" onClick={() => setLimit((n) => n + 20)}>
-              Earlier activity
-            </Button>
-          )}
-        </div>
-      )}
-    </details>
-  );
+function allowed(
+  c: FleetControls,
+  action: "rerun" | "cancel" | "acknowledge" | "drain" | "enable" | "resolve" | "assign" | "events",
+) {
+  if (c.service?.permissions !== undefined) return c.service.permissions.includes(action);
+  return action === "events"
+    ? c.role !== "viewer"
+    : fleetAllowed(c.role, action === "assign" || action === "resolve" ? "review" : action);
 }
 
 export function RunDetails({ job, controls }: { job: FleetJob; controls: FleetControls }) {
@@ -242,7 +158,9 @@ export function RunDetails({ job, controls }: { job: FleetJob; controls: FleetCo
   );
   const badOnly = !all && problem.length > 0;
   const rows = badOnly ? problem : job.shards;
-  const eligible = data.workers.filter((w) => w.targets.includes(job.target));
+  const eligible = data.workers.filter(
+    (w) => w.targets.includes(job.target) && (!w.matchingJobs || w.matchingJobs.includes(job.id)),
+  );
   const waiting =
     queued > 0 &&
     !eligible.some(
@@ -277,14 +195,15 @@ export function RunDetails({ job, controls }: { job: FleetJob; controls: FleetCo
           ))}
         </div>
       </div>
+      <FleetForecast job={job} workers={data.workers} now={data.now} />
       {(job.rerunOf ||
         job.rerunJobId ||
-        (ask && !activeJob(job) && fleetAllowed(controls.role, "rerun"))) && (
+        (ask && !activeJob(job) && allowed(controls, "rerun"))) && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           {job.rerunOf && <Jump onClick={() => go("runs", job.rerunOf)}>Previous run</Jump>}
           {job.rerunJobId ? (
             <Jump onClick={() => go("runs", job.rerunJobId)}>View rerun</Jump>
-          ) : ask && fleetAllowed(controls.role, "rerun") && canRerun(job, data) ? (
+          ) : ask && allowed(controls, "rerun") && canRerun(job, data) ? (
             <Button
               className="min-h-11"
               variant={job.status === "passed" ? "outline" : "default"}
@@ -376,7 +295,12 @@ export function RunDetails({ job, controls }: { job: FleetJob; controls: FleetCo
               {controls.cases &&
                 job.prunedAt === undefined &&
                 (s.state === "passed" || s.state === "failed") && (
-                  <BatchResults read={controls.cases} job={job} batch={s} />
+                  <BatchResults
+                    inspect={service?.inspect}
+                    read={controls.cases}
+                    job={job}
+                    batch={s}
+                  />
                 )}
               {s.reason && <p className="text-xs leading-5 wrap-anywhere">{s.reason}</p>}
               {data.workers.some(
@@ -400,8 +324,8 @@ export function RunDetails({ job, controls }: { job: FleetJob; controls: FleetCo
           </Button>
         )}
       </section>
-      {service && <RunActivity service={service} job={job} />}
-      {activeJob(job) && ask && fleetAllowed(controls.role, "cancel") && (
+      {service && allowed(controls, "events") && <RunActivity service={service} job={job} />}
+      {activeJob(job) && ask && allowed(controls, "cancel") && (
         <div>
           <Button
             variant="outline"
@@ -433,7 +357,10 @@ export function WorkerDetails({
       <Title title={worker.id} state={state} sub={worker.targets.join(" · ") || "Retired worker"} />
       <Details
         items={[
-          ["Connection", worker.online ? "Online" : "Offline"],
+          [
+            "Worker connection",
+            worker.online ? "Online" : worker.agent && worker.draining ? "Stopped" : "Offline",
+          ],
           ["Last check-in", timeAgo(data.now, worker.seenAt)],
           ["Assignment", worker.index ? "Batch " + worker.index : "None"],
         ]}
@@ -477,61 +404,67 @@ export function WorkerDetails({
           <p className="text-sm text-muted-foreground">No shared devices or accounts assigned.</p>
         )}
       </div>
-      {ask && fleetAllowed(controls.role, "drain") && (
-        <div className="border-t pt-4">
-          {worker.quarantined ? (
-            job && shard ? (
-              <Button
-                className="min-h-11"
-                onClick={() =>
-                  ask({
-                    action: "acknowledge",
-                    jobId: job.id,
-                    index: shard.index,
-                    expectedUpdatedAt: shard.updatedAt,
-                    worker: worker.id,
-                    recoveryId: worker.recoveryId,
-                    confirmStopped: true,
-                  })
-                }
-              >
-                <ShieldCheck aria-hidden="true" />
-                Review hold
-              </Button>
+      <FleetAgent key={worker.id} worker={worker} service={controls.service} now={data.now} />
+      {ask &&
+        allowed(
+          controls,
+          worker.quarantined ? "acknowledge" : worker.draining ? "enable" : "drain",
+        ) && (
+          <div className="border-t pt-4">
+            {worker.quarantined ? (
+              job && shard ? (
+                <Button
+                  className="min-h-11"
+                  onClick={() =>
+                    ask({
+                      action: "acknowledge",
+                      jobId: job.id,
+                      index: shard.index,
+                      expectedUpdatedAt: shard.updatedAt,
+                      worker: worker.id,
+                      recoveryId: worker.recoveryId,
+                      confirmStopped: true,
+                    })
+                  }
+                >
+                  <ShieldCheck aria-hidden="true" />
+                  Review hold
+                </Button>
+              ) : (
+                <p className="text-sm">
+                  Check the original assignment on the coordinator before releasing the hold.
+                </p>
+              )
             ) : (
-              <p className="text-sm">
-                Check the original assignment on the coordinator before releasing the hold.
-              </p>
-            )
-          ) : (
-            worker.targets.length > 0 && (
-              <Button
-                className="min-h-11"
-                variant="outline"
-                onClick={() =>
-                  ask({
-                    action: worker.draining ? "enable" : "drain",
-                    worker: worker.id,
-                    expectedRevision: worker.controlRevision ?? 0,
-                  })
-                }
-              >
-                {worker.draining ? (
-                  <>
-                    <Play aria-hidden="true" />
-                    Enable worker
-                  </>
-                ) : (
-                  <>
-                    <Pause aria-hidden="true" />
-                    Pause worker
-                  </>
-                )}
-              </Button>
-            )
-          )}
-        </div>
-      )}
+              worker.targets.length > 0 && (
+                <Button
+                  className="min-h-11"
+                  variant="outline"
+                  disabled={worker.draining && pendingRelease(worker, data.now)}
+                  onClick={() =>
+                    ask({
+                      action: worker.draining ? "enable" : "drain",
+                      worker: worker.id,
+                      expectedRevision: worker.controlRevision ?? 0,
+                    })
+                  }
+                >
+                  {worker.draining ? (
+                    <>
+                      <Play aria-hidden="true" />
+                      Enable worker
+                    </>
+                  ) : (
+                    <>
+                      <Pause aria-hidden="true" />
+                      Pause worker
+                    </>
+                  )}
+                </Button>
+              )
+            )}
+          </div>
+        )}
     </>
   );
 }
@@ -547,6 +480,7 @@ export function InvestigationDetails({
   const triage = issue.triage;
   const evidence = triage?.evidence;
   const run = evidence?.jobId ?? issue.lastJob;
+  const source = data.jobs.find((j) => j.id === run);
   const linked = (id: string) => data.jobs.some((j) => j.id === id);
   return (
     <>
@@ -575,27 +509,32 @@ export function InvestigationDetails({
           <p className="text-sm leading-5">{triage.nextAction}</p>
         </div>
       )}
-      {ask && fleetAllowed(controls.role, "review") && issue.state !== "resolved" && (
-        <div className="flex flex-wrap gap-2">
-          {issue.state === "passing" && (
-            <Button
-              className="min-h-11"
-              onClick={() => ask({ action: "review", incident: issue, decision: "resolve" })}
-            >
-              <Check aria-hidden="true" />
-              Resolve
-            </Button>
-          )}
-          <Button
-            variant="outline"
-            className="min-h-11"
-            onClick={() => ask({ action: "review", incident: issue, decision: "assign" })}
-          >
-            <UserRound aria-hidden="true" />
-            {issue.owner ? "Change owner" : "Assign owner"}
-          </Button>
-        </div>
-      )}
+      {ask &&
+        (allowed(controls, "assign") ||
+          (issue.state === "passing" && allowed(controls, "resolve"))) &&
+        issue.state !== "resolved" && (
+          <div className="flex flex-wrap gap-2">
+            {issue.state === "passing" && allowed(controls, "resolve") && (
+              <Button
+                className="min-h-11"
+                onClick={() => ask({ action: "review", incident: issue, decision: "resolve" })}
+              >
+                <Check aria-hidden="true" />
+                Resolve
+              </Button>
+            )}
+            {allowed(controls, "assign") && (
+              <Button
+                variant="outline"
+                className="min-h-11"
+                onClick={() => ask({ action: "review", incident: issue, decision: "assign" })}
+              >
+                <UserRound aria-hidden="true" />
+                {issue.owner ? "Change owner" : "Assign owner"}
+              </Button>
+            )}
+          </div>
+        )}
       <Details
         items={[
           ["Owner", issue.owner ?? "Unassigned"],
@@ -613,6 +552,20 @@ export function InvestigationDetails({
       />
       <div className="grid min-w-0 gap-1 border-t pt-4">
         <h3 className="text-sm font-semibold">Evidence</h3>
+        {source &&
+          source.prunedAt === undefined &&
+          evidence?.caseHash &&
+          controls.service?.inspect && (
+            <InspectTest
+              focus={{
+                jobId: source.id,
+                digest: source.digest,
+                index: evidence.shard,
+                caseHash: evidence.caseHash,
+              }}
+              read={controls.service.inspect}
+            />
+          )}
         {linked(run) ? (
           <div>
             <Jump onClick={() => go("runs", run)}>{run}</Jump>

@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import {
   mkdir,
@@ -19,7 +21,7 @@ import { readPlan } from "./fleet-report.js";
 import { exportHost, workHost } from "./host-client.js";
 import { initHost, readHostConfig } from "./host-config.js";
 import { hostClient, startCoordinator, type HostRequest } from "./host-http.js";
-import { HostError, type HostSnapshot } from "./host-model.js";
+import { HostError, workerLeaseMs, type HostSnapshot } from "./host-model.js";
 import { openHostStorage } from "./host-storage.js";
 
 // Repeat locally with RELAY_HOST_TEST_CYCLES=25. No GUI or existing database
@@ -75,11 +77,20 @@ async function harness(t: TestContext) {
   const template = await readPlan(run);
   await initHost({ dir, workers: 1, targets: [common.target], port: 8790 });
   const settings = await readHostConfig(join(dir, "server.json"));
+  let offset = 0;
   async function start() {
     const db = await openHostStorage(settings.storage);
-    const server = await startCoordinator({ ...settings, port: 0 }, db);
+    const server = await startCoordinator(
+      { ...settings, port: 0 },
+      {
+        ...db,
+        transaction: (fn) =>
+          db.transaction((tx) => fn({ ...tx, now: async () => (await tx.now()) + offset })),
+      },
+    );
     const client = (token: string) => hostClient({ url: "http://127.0.0.1:" + server.port, token });
     return {
+      workerConfig: { url: "http://127.0.0.1:" + server.port, token: settings.workers[0]!.token },
       operator: client(settings.operator),
       worker: client(settings.workers[0]!.token),
       close: async () => {
@@ -93,6 +104,9 @@ async function harness(t: TestContext) {
   return {
     root,
     log,
+    expireLease: () => {
+      offset += workerLeaseMs + 1;
+    },
     input: {
       ...common,
       watch: false,
@@ -248,4 +262,81 @@ test("two browser operators and a replayed request after a restart execute one v
   const profiles = (await readFile(lab.log, "utf8")).trim().split("\n");
   assert.equal(profiles.length, 2);
   assert.equal(new Set(profiles).size, 2);
+});
+
+test("a worker killed on launch is fenced after lease expiry and a coordinator restart", async (t) => {
+  const lab = await harness(t);
+  const jobId = "crash";
+  await lab.submit(jobId);
+  // The child runs the actual worker protocol. Pause after the coordinator
+  // commits the launch and before the offline test can change anything.
+  const program = `
+    import {workHost} from ${JSON.stringify(new URL("./host-client.ts", import.meta.url).href)};
+    import {hostClient} from ${JSON.stringify(new URL("./host-http.ts", import.meta.url).href)};
+    process.once("message",async({config,input})=>{
+      const call=hostClient(config);
+      await workHost(async(request,signal)=>{
+        const result=await call(request,signal);
+        if(request.action==="begin"){
+          process.send("launched");
+          await new Promise(()=>{});
+        }
+        return result;
+      },{...input,signal:new AbortController().signal});
+    });
+    setInterval(()=>{},60000);
+  `;
+  const worker = spawn(
+    process.execPath,
+    ["--import", import.meta.resolve("tsx"), "--input-type=module", "--eval", program],
+    {
+      env: {
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+        TMPDIR: lab.root,
+        E2E_TELEMETRY_DISABLED: "1",
+      },
+      stdio: ["ignore", "ignore", "ignore", "ipc"],
+    },
+  );
+  const exit = once(worker, "exit");
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const ready = once(worker, "message");
+    worker.send({ config: lab.service.workerConfig, input: lab.input });
+    const state = await Promise.race([
+      ready,
+      exit,
+      new Promise<never>((_, reject) => {
+        timeout = setTimeout(
+          () => reject(Error("Worker failed to reach the launch barrier.")),
+          60000,
+        );
+      }),
+    ]);
+    assert.equal(state[0], "launched");
+    assert.equal((await lab.status()).jobs[0]?.status, "running");
+  } finally {
+    clearTimeout(timeout);
+    worker.kill("SIGKILL");
+    await exit;
+  }
+  assert.equal(worker.signalCode, "SIGKILL");
+  lab.expireLease();
+  await lab.restart();
+  const status = await lab.status();
+  assert.equal(status.jobs[0]?.status, "blocked");
+  assert.equal(status.workers[0]?.quarantined, true);
+  await assert.rejects(workHost(lab.service.worker, lab.input), /Worker held/);
+  await assert.rejects(readFile(lab.log), { code: "ENOENT" });
+  await lab.service.operator({
+    action: "acknowledge",
+    worker: "mac-1",
+    jobId,
+    index: 1,
+    recoveryId: status.workers[0]?.recoveryId,
+  });
+  const reviewed = await lab.status();
+  assert.equal(reviewed.jobs[0]?.status, "blocked");
+  assert.equal(reviewed.workers[0]?.draining, true);
 });

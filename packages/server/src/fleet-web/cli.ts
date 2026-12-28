@@ -4,11 +4,10 @@ import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { readCredentials } from "@relay/e2e/host-bridge";
 import { privateServerConfig } from "../private-server-config.js";
-import { startFleetWeb } from "./gateway.js";
-import type { WebConfig } from "./access.js";
+import { startFleetWeb, type FleetWebConfig } from "./gateway.js";
 
 const usage =
-  "Use --viewer FILE or --operator FILE for loopback, or --config FILE for hosted SSO. Optional --host 127.0.0.1|0.0.0.0 --port 8791 --assets DIR.";
+  "Use --viewer FILE or --operator FILE [--media-root DIR] for loopback, or --config FILE for hosted SSO. Optional --host 127.0.0.1|0.0.0.0 --port 8791 --assets DIR.";
 async function main() {
   const { values: v } = parseArgs({
     options: {
@@ -18,6 +17,7 @@ async function main() {
       port: { type: "string" },
       host: { type: "string" },
       assets: { type: "string" },
+      "media-root": { type: "string" },
       help: { type: "boolean" },
     },
   });
@@ -27,19 +27,28 @@ async function main() {
   }
   if (
     [v.viewer, v.operator, v.config].filter(Boolean).length !== 1 ||
+    (v["media-root"] !== undefined && (!v.operator || !v["media-root"])) ||
     (v.host !== undefined && v.host !== "127.0.0.1" && v.host !== "0.0.0.0") ||
     (v.port !== undefined && !/^\d{1,5}$/.test(v.port))
   )
     throw Error();
-  const config: WebConfig = v.config
-    ? ((await privateServerConfig(resolve(v.config))) as WebConfig)
+  const config: FleetWebConfig = v.config
+    ? ((await privateServerConfig(resolve(v.config))) as FleetWebConfig)
     : {
         workspace: "Local workspace",
         access: v.operator ? "operator" : "viewer",
         credential: resolve((v.operator || v.viewer)!),
+        ...(v["media-root"] ? { mediaRoot: resolve(v["media-root"]) } : {}),
       };
-  if (v.config && !config.origin) throw Error();
-  await readCredentials(config.credential);
+  const credentials = new Set<string>();
+  const workspaces = "workspaces" in config ? config.workspaces : [config];
+  if (!Array.isArray(workspaces) || workspaces.length > 32) throw Error();
+  for (const workspace of workspaces) {
+    if (v.config && !workspace.origin) throw Error();
+    const { token } = await readCredentials(workspace.credential);
+    if (credentials.has(token)) throw Error("Use separate workspace credentials.");
+    credentials.add(token);
+  }
   // Portable releases keep the application beside the server, independent
   // of the working directory from which the service was launched.
   const bundled = new URL("./dist-fleet/", import.meta.url);
@@ -52,7 +61,7 @@ async function main() {
     port: v.port ? Number(v.port) : 8791,
     assets: v.assets ? resolve(v.assets) : fileURLToPath(assets),
   });
-  console.log("Relay Fleet · " + opened.origin);
+  for (const origin of opened.origins) console.log("Relay Fleet · " + origin);
   let stopping = false;
   const quit = () => {
     if (!stopping) {

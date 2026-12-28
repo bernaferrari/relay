@@ -1,13 +1,8 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
-import { once } from "node:events";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import type { FleetCommand, FleetRole } from "@relay/protocol";
-import { admin, gateway } from "./identity-gateway.test-helper.js";
+import { admin, gateway, coordinatorFor } from "./identity-gateway.test-helper.js";
 
 const jobId = "suite-01";
 const recoveryId = randomUUID();
@@ -32,9 +27,6 @@ async function workspace(
   access: "viewer" | "operator" = "operator",
 ) {
   const origin = "https://" + name + ".example.test";
-  const dir = await mkdtemp(join(tmpdir(), "fleet-permissions-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const token = randomBytes(32).toString("base64url");
   const digest = randomBytes(32).toString("hex");
   const caseHash = randomBytes(32).toString("hex");
   const job = {
@@ -81,40 +73,7 @@ async function workspace(
     acknowledge: { ok: true },
     review: { ...incident, owner: "qa", state: "resolved" },
   };
-  const calls: Record<string, unknown>[] = [];
-  const coordinator = createServer((req, res) => {
-    let data = "";
-    req.setEncoding("utf8");
-    req.on("data", (chunk) => (data += chunk));
-    req.on("end", () => {
-      const message = JSON.parse(data);
-      calls.push(message);
-      if (
-        req.method !== "POST" ||
-        req.url !== "/v1/" + message.action ||
-        req.headers.authorization !== "Bearer " + token ||
-        req.headers.cookie
-      ) {
-        res.writeHead(403).end("{}");
-        return;
-      }
-      res
-        .writeHead(200, { "Content-Type": "application/json" })
-        .end(JSON.stringify(responses[message.action]));
-    });
-  });
-  coordinator.listen(0, "127.0.0.1");
-  await once(coordinator, "listening");
-  t.after(async () => {
-    coordinator.close();
-    coordinator.closeAllConnections();
-    await once(coordinator, "close");
-  });
-  const address = coordinator.address();
-  assert.ok(address && typeof address !== "string");
-  const url = "http://127.0.0.1:" + address.port;
-  const credential = join(dir, "fleet.json");
-  await writeFile(credential, JSON.stringify({ url, token }), { mode: 0o600 });
+  const { token, url, credential, calls } = await coordinatorFor(t, responses);
   const web = await gateway(t, { origin, workspace: name, credential, access });
   async function login(role: FleetRole) {
     const cookie =
@@ -229,6 +188,26 @@ test("each Fleet role can read cases and only its permitted actions reach the co
       assert.equal(record.provider, user.provider);
       assert.equal(record.outcome, permitted ? "allowed" : "denied");
     }
+  }
+});
+
+test("expiry during a coordinator lookup interrupts commands and suppresses pending results", async (t) => {
+  const site = await workspace(t);
+  const owner = await site.login("admin");
+  site.responses.status = {
+    toJSON() {
+      site.advance(300001);
+      return site.snapshot;
+    },
+  };
+  assert.equal((await owner.post(drain)).status, 401);
+  assert.deepEqual(site.calls, [{ action: "status" }]);
+  assert.equal(site.audit.at(-1)?.outcome, "denied");
+  for (const path of ["/api/status", site.casePath, "/api/events?jobId=" + jobId]) {
+    const current = await site.login("admin");
+    const reply = await site.send(path, current.cookie);
+    assert.equal(reply.status, 401);
+    assert.ok(!reply.body.includes(jobId));
   }
 });
 

@@ -14,13 +14,18 @@ import {
 import { hostCoordinator, enrollmentDigest } from "./host-queue.js";
 import type { HostStorage } from "./host-storage.js";
 import { sha } from "./fleet-plan.js";
+import type { Slot } from "./host-workers.js";
 import type { Receipt } from "./fleet-report.js";
 
-const workers = new Set(["begin", "finish", "renew", "abandon", "leave", "poll"]);
+const workers = new Set(["agent", "pair", "begin", "finish", "renew", "abandon", "leave", "poll"]);
 const operators = new Set([
+  "invite",
+  "configure",
   "submit",
+  "timing",
   "rerun",
   "cases",
+  "inspect",
   "events",
   "review",
   "manifest",
@@ -107,9 +112,12 @@ export async function startCoordinator(settings: HostConfig, storage: HostStorag
         );
         ensureHost(req.headers.origin === undefined, "Browser requests are disabled.", 403);
         const token = /^Bearer ([A-Za-z0-9_-]{43,128})$/.exec(req.headers.authorization ?? "")?.[1];
-        const role = token && roles.get(sha(token));
+        const role =
+          token &&
+          (roles.get(sha(token)) ??
+            (workers.has(action) ? { worker: "!" as string, viewer: false } : undefined));
         ensureHost(
-          role && req.headersDistinct.authorization?.length === 1,
+          token && role && req.headersDistinct.authorization?.length === 1,
           "Invalid coordinator credential.",
           401,
         );
@@ -122,11 +130,30 @@ export async function startCoordinator(settings: HostConfig, storage: HostStorag
           "Wrong coordinator role.",
           403,
         );
+        // Reject an unknown or retired credential before accepting a large
+        // report. Dispatch checks again atomically in case pairing changed.
+        if (action === "finish") {
+          const hash = sha(token);
+          const authorized = await storage.transaction(async (tx) => {
+            for (const id of await tx.keys("worker:")) {
+              const slot = JSON.parse((await tx.get(id))!) as Slot;
+              if (slot.link ? slot.link === hash : slot.id === role.worker) return true;
+            }
+            return false;
+          });
+          ensureHost(authorized, "Invalid worker credential.", 401);
+        }
         const request = await body(
           req,
           action === "finish" ? large : action === "submit" ? maxPlan + 4096 : 16384,
         );
         ensureHost(request.action === action, "Action and route differ.");
+        if (request.action === "pair")
+          ensureHost(
+            typeof request.proof === "string" && !roles.has(request.proof),
+            "Invalid enrollment.",
+            401,
+          );
         let payload;
         if (action === "finish") {
           ensureHost(
@@ -140,7 +167,12 @@ export async function startCoordinator(settings: HostConfig, storage: HostStorag
           ensureHost(report.length <= maxReport && report.toString("base64") === request.report);
           payload = { report, receipt: request.receipt };
         }
-        const result = await dispatch(role.worker, request, payload);
+        const result = await dispatch(
+          role.worker,
+          request,
+          payload,
+          role.worker ? sha(token) : undefined,
+        );
         send(
           200,
           action === "status" ? { ...result, access: role.viewer ? "viewer" : "operator" } : result,

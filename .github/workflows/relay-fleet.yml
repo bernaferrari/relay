@@ -1,0 +1,56 @@
+name: Relay Fleet gate
+
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: "Run ID from the approved submission"
+        required: true
+        type: string
+      digest:
+        description: "Approved SHA-256 plan digest"
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      job:
+        required: true
+        type: string
+      digest:
+        required: true
+        type: string
+
+permissions: {}
+
+# This job never checks out the invoking ref. Restrict the isolated runner
+# group to this workflow on the protected default branch. Setup and rotation
+# are documented in packages/e2e/deploy/operations/README.md.
+jobs:
+  verify:
+    name: Verify Fleet
+    environment: relay-fleet
+    runs-on:
+      group: relay-fleet
+    timeout-minutes: 210
+    steps:
+      - name: Verify evidence for the reviewed run
+        shell: bash
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          JOB_ID: ${{ inputs.job }}
+          PLAN_DIGEST: ${{ inputs.digest }}
+          WEB: ${{ vars.RELAY_FLEET_WEB }}
+          NOTIFY: ${{ vars.RELAY_FLEET_NOTIFY }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]] || exit 2
+          umask 077
+          cd /opt/relay
+          lab="$HOME/.relay-ci"
+          options=(--github)
+          if [[ -n "$WEB" ]]; then options+=(--web "$WEB"); fi
+          if [[ "$NOTIFY" == enabled ]]; then options+=(--notify "$lab/notifications.json"); fi
+          node --import tsx packages/e2e/scripts/host-ci.ts gate \
+            --config "$lab/operator.json" --job "$JOB_ID" --digest "$PLAN_DIGEST" \
+            --out "$lab/exports/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$JOB_ID" \
+            --wait-minutes 185 "${options[@]}"

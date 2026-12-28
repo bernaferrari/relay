@@ -90,13 +90,17 @@ export function workerState(worker: FleetWorker, all: FleetWorker[]): State & { 
       tone: "muted",
       hint: worker.jobId
         ? "Finishes its current work before pausing."
-        : "Enable this worker and restart its process to accept work.",
+        : worker.agent
+          ? "The agent can start work once the release is confirmed and the worker is enabled."
+          : "Enable this worker and restart its process to accept work.",
     };
   if (availability.state === "offline")
     return {
       label: "Offline",
       tone: "muted",
-      hint: "Check the network and restart the worker in a signed-in desktop session.",
+      hint: worker.agent
+        ? "Check the agent and the signed-in desktop session on this Mac."
+        : "Check the network and restart the worker in a signed-in desktop session.",
     };
   if (availability.state === "busy") return { label: "Busy", tone: "active" };
   if (availability.state === "mismatch")

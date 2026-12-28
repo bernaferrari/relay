@@ -43,6 +43,9 @@ export function summary(job: Job, epoch?: string): HostJob {
     target,
     createdAt,
     schedule: job.schedule,
+    machines: job.machines,
+    reserveMs: job.reserveMs,
+    learnedTests: job.learnedTests,
     rerunOf: job.rerunOf,
     rerunJobId: job.rerunJobId,
     rerunBlocked: job.epoch === epoch ? undefined : "restored",
@@ -54,7 +57,21 @@ export function summary(job: Job, epoch?: string): HostJob {
     status,
     shards: job.shards.map((shard) => {
       const { index, state, worker, tests, updatedAt, reason } = shard;
-      return { index, state, worker, tests, updatedAt, reason, ...progress(job, shard) };
+      const estimateMs = Math.ceil(shard.priority);
+      return {
+        index,
+        state,
+        worker,
+        tests,
+        updatedAt,
+        reason,
+        startedAt: shard.startedAt,
+        estimateMs:
+          Number.isSafeInteger(estimateMs) && estimateMs > 0 && estimateMs <= 864_086_400_000
+            ? estimateMs
+            : undefined,
+        ...progress(job, shard),
+      };
     }),
   };
 }

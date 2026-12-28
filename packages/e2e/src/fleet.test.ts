@@ -445,3 +445,50 @@ test("scheduled hosts share one cycle and a repeat invocation cannot resend", as
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("scheduled plans freeze learned costs, configured reserve and fallback costs without changing selection", async (t) => {
+  const { root, project, run } = await fixture(2);
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const base = {
+    target: "macOS",
+    trust: "trusted-project" as const,
+    project,
+    artifact: join(root, "fixture.app"),
+    machines: 1,
+    minutes: 180,
+    batch: 1,
+    estimateSeconds: 60,
+    run,
+  };
+  await createFleet(base);
+  const cold = await readPlan(run);
+  const known = cold.shards[1]!.ids[0]!;
+  const directory = join(root, "warm");
+  const info = await createFleet({
+    ...base,
+    run: directory,
+    scheduleTiming: {
+      reserveMs: 600000,
+      overheadMs: 20000,
+      load: async (digest) => {
+        assert.equal(digest, cold.projectDigest);
+        return { byHash: new Map([[fingerprint(known), 105000]]), overheadMs: 5000 };
+      },
+    },
+  });
+  const warm = await readPlan(directory);
+  assert.deepEqual(warm.timing, { reserveMs: 600000, learnedTests: 1 });
+  assert.equal(warm.inventoryDigest, cold.inventoryDigest);
+  assert.deepEqual(
+    warm.shards.map((s) => s.ids),
+    cold.shards.map((s) => s.ids),
+  );
+  assert.deepEqual(
+    warm.shards.map((s) => s.estimateMs),
+    [80000, 125000],
+  );
+  assert.equal(info.headroomSeconds, 10800 - 600 - 80 - 125);
+  assert.equal(priority(warm)[0]!.index, 2);
+  const bad = { ...warm, timing: { reserveMs: 600000, learnedTests: 3 } };
+  assert.throws(() => verifyPlan(bad, fingerprint(bad)), /scheduling estimates/);
+});

@@ -5,6 +5,8 @@ export type HostShard = {
   tests: number;
   /** Absent when the coordinator cannot verify case outcomes for this batch. */
   passedTests?: number;
+  startedAt?: number;
+  estimateMs?: number;
   state: "queued" | "reserved" | "running" | "passed" | "failed" | "blocked" | "cancelled";
   worker?: string;
   updatedAt: number;
@@ -15,6 +17,9 @@ export type HostJob = {
   target: string;
   createdAt: number;
   schedule?: Schedule;
+  machines?: number;
+  learnedTests?: number;
+  reserveMs?: number;
   rerunOf?: string;
   rerunJobId?: string;
   rerunBlocked?: "restored";
@@ -27,6 +32,7 @@ export type HostJob = {
   shards: HostShard[];
 };
 export type HostWorker = {
+  agent?: import("@relay/protocol/fleet").WorkerAgent;
   id: string;
   targets: string[];
   seenAt: number | null;
@@ -34,6 +40,7 @@ export type HostWorker = {
   draining: boolean;
   controlRevision?: number;
   mismatch?: boolean;
+  matchingJobs?: string[];
   jobId?: string;
   index?: number;
   quarantined?: boolean;
@@ -52,8 +59,19 @@ export type HostTicket = { jobId: string; index: number; lease: string };
 export type HostClaim = HostTicket & { plan: FleetPlan; digest: string; slot: number };
 export type Schedule = { name: string; start: number };
 export type HostAction =
+  | import("@relay/protocol/fleet").FleetChange
+  | { action: "pair"; worker: string; proof: string }
+  | {
+      action: "agent";
+      session: string;
+      profiles: string[];
+      current?: string;
+      issue?: "profile" | "start" | "preflight";
+    }
+  | { action: "inspect"; focus: import("@relay/protocol/fleet").FleetFocus }
   | { action: "submit"; jobId: string; plan: FleetPlan; digest: string; schedule?: Schedule }
   | { action: "status" | "events"; jobId?: string }
+  | { action: "timing"; name: string; target: string; projectDigest: string }
   | { action: "cases"; jobId: string; index: number; digest: string }
   | { action: "rerun"; jobId: string; digest: string; requestId: string }
   | {
