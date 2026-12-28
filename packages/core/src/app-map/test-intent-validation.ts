@@ -288,6 +288,7 @@ function assertBinding(step: AppMapScenarioTestStep, label: string): void {
           "message",
           "reason",
           "verificationPhone",
+          "labSms",
           "resumeLabel",
           "timeoutMs",
           "verifyAfter",

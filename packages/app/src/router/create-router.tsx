@@ -1,4 +1,5 @@
 /** @jsxImportSource react */
+import { parseFleetSelection } from "../routes/fleet-summary";
 import { ReviewPage } from "../routes/review-page";
 import { QueryClient } from "@tanstack/react-query";
 import {
@@ -111,6 +112,7 @@ const ReviewRecordingPage = lazyNamedRoute(
 const RunsPage = lazyNamedRoute(() => import("../routes/runs-page"), "RunsPage");
 const RunPage = lazyNamedRoute(() => import("../routes/run-page"), "RunPage");
 const BatchPage = lazyNamedRoute(() => import("../routes/batch-page"), "BatchPage");
+const FleetPage = lazyNamedRoute(() => import("../routes/fleet-page"), "FleetPage");
 const DevicesPage = lazyNamedRoute(() => import("../routes/devices-page"), "DevicesPage");
 const DevicePage = lazyNamedRoute(() => import("../routes/device-page"), "DevicePage");
 const SettingsPage = lazyNamedRoute(() => import("../routes/settings-page"), "SettingsPage");
@@ -274,6 +276,12 @@ const batchRoute = createRoute({
   path: "/batches/$batchId",
   component: BatchPage,
 });
+const fleetRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/fleet",
+  component: FleetPage,
+  validateSearch: parseFleetSelection,
+});
 const devicesRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/devices",
@@ -348,6 +356,7 @@ const routeTree = rootRoute.addChildren([
   runsRoute,
   runRoute,
   batchRoute,
+  fleetRoute,
   devicesRoute,
   deviceRoute,
   settingsIndexRoute,

@@ -1,0 +1,251 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { createFleet } from "./fleet.js";
+import { fingerprint, rehearsalTarget } from "./fleet-plan.js";
+import { readPlan } from "./fleet-report.js";
+import { exportHost, workHost } from "./host-client.js";
+import { initHost, readHostConfig } from "./host-config.js";
+import { hostClient, startCoordinator, type HostRequest } from "./host-http.js";
+import { HostError, type HostSnapshot } from "./host-model.js";
+import { openHostStorage } from "./host-storage.js";
+
+// Repeat locally with RELAY_HOST_TEST_CYCLES=25. No GUI or existing database
+// is touched. A write outside the checkout witnesses every test invocation.
+async function harness(t: TestContext) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "relay-endurance-")));
+  const project = join(root, "project"),
+    artifact = join(root, "fixture"),
+    dir = join(root, "config"),
+    log = join(root, "invocations"),
+    home = join(root, "home");
+  const before = {
+    HOME: process.env.HOME,
+    TMPDIR: process.env.TMPDIR,
+    RELAY_QA_LAB_WORKER: process.env.RELAY_QA_LAB_WORKER,
+  };
+  t.after(async () => {
+    for (const [key, value] of Object.entries(before)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await rm(root, { force: true, recursive: true });
+  });
+  await mkdir(home);
+  process.env.HOME = home;
+  process.env.TMPDIR = root;
+  delete process.env.RELAY_QA_LAB_WORKER;
+  await mkdir(join(project, "tests"), { recursive: true });
+  await symlink(join(import.meta.dirname, "../node_modules"), join(project, "node_modules"), "dir");
+  await writeFile(artifact, "offline");
+  await writeFile(join(project, "package.json"), JSON.stringify({ type: "module" }));
+  await writeFile(
+    join(project, "e2e.config.ts"),
+    `export default {targets:[{name:${JSON.stringify(rehearsalTarget)},platform:"macos"}],cache:"off"};`,
+  );
+  await writeFile(
+    join(project, "tests/offline.e2e.ts"),
+    `
+    import {test,expect} from "e2e";
+    import {appendFileSync,writeFileSync,existsSync} from "node:fs";
+    import {join} from "node:path";
+    test("clean workspace",async()=>{
+      const profile=process.env.RELAY_FLEET_USER_DATA;
+      appendFileSync(${JSON.stringify(log)},profile+"\\n");
+      expect(existsSync(join(profile,"state"))).toBe(false);
+      writeFileSync(join(profile,"state"),"fixture");
+    });
+  `,
+  );
+  const common = { project, artifact, target: rehearsalTarget, trust: "trusted-project" as const };
+  const run = join(root, "plan");
+  await createFleet({ ...common, run, machines: 1, batch: 1, minutes: 5, estimateSeconds: 1 });
+  const template = await readPlan(run);
+  await initHost({ dir, workers: 1, targets: [common.target], port: 8790 });
+  const settings = await readHostConfig(join(dir, "server.json"));
+  async function start() {
+    const db = await openHostStorage(settings.storage);
+    const server = await startCoordinator({ ...settings, port: 0 }, db);
+    const client = (token: string) => hostClient({ url: "http://127.0.0.1:" + server.port, token });
+    return {
+      operator: client(settings.operator),
+      worker: client(settings.workers[0]!.token),
+      close: async () => {
+        await server.close();
+        await db.close();
+      },
+    };
+  }
+  let service = await start();
+  t.after(() => service.close());
+  return {
+    root,
+    log,
+    input: {
+      ...common,
+      watch: false,
+      isolation: "workspace" as const,
+      directory: join(root, "receipts"),
+      signal: new AbortController().signal,
+    },
+    async submit(jobId: string) {
+      const createdAt = Date.now(),
+        plan = { ...template, createdAt, deadline: createdAt + 300000 };
+      return service.operator({ action: "submit", plan, digest: fingerprint(plan), jobId });
+    },
+    get service() {
+      return service;
+    },
+    restart: async () => {
+      await service.close();
+      service = await start();
+    },
+    status: () => service.operator<HostSnapshot>({ action: "status" }),
+  };
+}
+
+test("repeated loopback runs recover lost poll, renewal and delivery replies across restart without duplicate launches", async (t) => {
+  const cycles = Number(process.env.RELAY_HOST_TEST_CYCLES ?? 2);
+  assert.ok(Number.isSafeInteger(cycles) && cycles >= 1 && cycles <= 10000);
+  const lab = await harness(t);
+  for (let n = 0; n < cycles; n++) {
+    const jobId = "cycle-" + n;
+    await lab.submit(jobId);
+    let launched = 0,
+      replayed = false,
+      recoveryConfirmed = false;
+    let lostPoll = true,
+      lostRenew = true,
+      lostFinish = 2;
+    const evidence = new Set<string>();
+    async function call<T>(req: HostRequest, signal?: AbortSignal) {
+      const response = await lab.service.worker<T>(req, signal);
+      if (req.action === "poll" && lostPoll) {
+        lostPoll = false;
+        await lab.restart();
+        throw new HostError("poll response lost", 503);
+      }
+      if (req.action === "poll" && (response as { replayed?: boolean }).replayed) replayed = true;
+      if (req.action === "renew" && replayed) recoveryConfirmed = true;
+      if (req.action === "begin") {
+        assert.ok(
+          replayed && recoveryConfirmed,
+          "A recovered grant must be renewed before launch.",
+        );
+        launched++;
+      }
+      if (req.action === "renew" && launched && lostRenew) {
+        lostRenew = false;
+        throw new HostError("renewal response lost", 502);
+      }
+      if (req.action === "finish") {
+        evidence.add(fingerprint(req));
+        if (lostFinish > 0) {
+          if (lostFinish === 2) await lab.restart();
+          lostFinish--;
+          throw new HostError("acknowledgement lost", 504);
+        }
+      }
+      return response;
+    }
+    assert.deepEqual(await workHost(call, lab.input), { state: "idle", completed: 1, failed: 0 });
+    assert.equal(launched, 1);
+    assert.equal(evidence.size, 1);
+    assert.equal(lostFinish, 0);
+    assert.equal(lostRenew, false);
+    const release = await exportHost(lab.service.operator, jobId, join(lab.root, "export-" + n));
+    assert.equal(release.status, "passed");
+    assert.equal(release.completedCases, 1);
+    const profiles = (await readFile(lab.log, "utf8")).trim().split("\n");
+    assert.equal(profiles.length, n + 1);
+    assert.equal(new Set(profiles).size, n + 1);
+    assert.deepEqual(
+      (await readdir(lab.root)).filter((name) => name.startsWith("relay-home-")),
+      [],
+    );
+    const { workers } = await lab.status();
+    assert.ok(workers.every((w) => !w.online && !w.draining && !w.quarantined && !w.jobId));
+  }
+  t.diagnostic(
+    `${cycles} clean cycles with ${cycles * 2} coordinator restarts and ${cycles * 4} lost replies`,
+  );
+});
+
+test("losing a launch reply never retries the launch, even after restarting both worker and coordinator", async (t) => {
+  const lab = await harness(t);
+  const jobId = randomUUID();
+  await lab.submit(jobId);
+  let attempts = 0;
+  async function call<T>(req: HostRequest, signal?: AbortSignal) {
+    const response = await lab.service.worker<T>(req, signal);
+    if (req.action === "begin") {
+      attempts++;
+      throw new HostError("launch reply lost", 503);
+    }
+    return response;
+  }
+  await assert.rejects(workHost(call, lab.input), /launch reply lost/);
+  assert.equal(attempts, 1);
+  await lab.restart();
+  await assert.rejects(workHost(lab.service.worker, lab.input), /Worker held/);
+  const status = await lab.status();
+  assert.equal(status.workers[0]?.quarantined, true);
+  assert.equal(status.jobs[0]?.status, "blocked");
+  await assert.rejects(readFile(lab.log), { code: "ENOENT" });
+});
+
+test("two browser operators and a replayed request after a restart execute one verified successor", async (t) => {
+  const lab = await harness(t);
+  const jobId = "smoke";
+  await lab.submit(jobId);
+  await workHost(lab.service.worker, lab.input);
+  const original = (await lab.status()).jobs[0]!;
+  assert.equal(original.status, "passed");
+  const action = {
+    action: "rerun" as const,
+    jobId,
+    digest: original.digest,
+    requestId: randomUUID(),
+  };
+  const tabs = await Promise.all(
+    [action, { ...action, requestId: randomUUID() }].map((request) =>
+      lab.service.operator<{ ok: true; jobId: string }>(request),
+    ),
+  );
+  assert.deepEqual(tabs[0], tabs[1]);
+  assert.equal(tabs[0]!.ok, true);
+  const successor = tabs[0]!.jobId;
+  await lab.restart();
+  assert.deepEqual(await lab.service.operator(action), tabs[0]);
+  const queued = await lab.status();
+  assert.equal(queued.jobs.length, 2);
+  assert.equal(queued.jobs.find((j) => j.id === jobId)?.rerunJobId, successor);
+  assert.equal(queued.jobs.find((j) => j.id === successor)?.rerunOf, jobId);
+  assert.deepEqual(await workHost(lab.service.worker, lab.input), {
+    state: "idle",
+    completed: 1,
+    failed: 0,
+  });
+  for (const id of [jobId, successor]) {
+    const release = await exportHost(lab.service.operator, id, join(lab.root, "export-" + id));
+    assert.equal(release.status, "passed");
+    assert.equal(release.completedCases, 1);
+  }
+  assert.deepEqual(await lab.service.operator({ ...action, requestId: randomUUID() }), tabs[0]);
+  assert.equal((await lab.status()).jobs.length, 2);
+  const profiles = (await readFile(lab.log, "utf8")).trim().split("\n");
+  assert.equal(profiles.length, 2);
+  assert.equal(new Set(profiles).size, 2);
+});

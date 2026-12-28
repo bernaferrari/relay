@@ -457,7 +457,9 @@ export function stepReadinessLabel(
 export function stepKindLabel(step: AppMapScenarioTestStep): string {
   if (step.kind === "validation") return "Check";
   if (step.kind === "instruction") return "Action";
-  if (step.kind === "manual") return "Human check";
+  if (step.kind === "manual") {
+    return step.binding.status === "resolved" && step.binding.labSms ? "Lab SMS" : "Human check";
+  }
   if (step.kind === "extraction") return "Remember value";
   if (step.kind === "module") return "Saved section";
   if (step.kind === "decision") return "Decision";

@@ -84,6 +84,11 @@ const routePresentations = {
     eyebrow: "Runs",
     description: "Open a failed case, or rerun the ones you select.",
   },
+  "/fleet": {
+    path: "/fleet",
+    eyebrow: "Devices",
+    description: "Manage self-hosted workers and investigate failed runs.",
+  },
   "/devices": {
     path: "/devices",
     eyebrow: "Devices",

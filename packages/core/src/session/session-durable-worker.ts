@@ -1,5 +1,5 @@
 /** Bridge job lifecycle transitions to the local durable worker journal. */
-import { verificationResources } from "./session-verification-phones.js";
+import { verificationResources, withSessionPhones } from "./session-verification-phones.js";
 import {
   currentDurableWorkerInstanceId,
   durableWorkerAssignmentStore,
@@ -110,7 +110,12 @@ export async function runScheduledSessionJob(input: {
     // A racing cancel now follows the active-job path and observes the durable
     // worker owner instead of trying to terminalize a queued record.
     input.job.status = "running";
-    await input.execute(workerInstanceId);
+    const owner = workerInstanceId;
+    await withSessionPhones(
+      input.job,
+      () => input.execute(owner),
+      createDurableSessionHeartbeat(input.job.id, owner),
+    );
   } catch (error) {
     if (
       input.job.status === "queued" ||
@@ -118,6 +123,9 @@ export async function runScheduledSessionJob(input: {
       input.job.status === "paused"
     ) {
       await input.onDispatchFailure(error);
+    } else {
+      // The manifest may already be complete when a broker release fails.
+      input.onDurabilityFailure(error);
     }
   } finally {
     if (input.job.persisted) {

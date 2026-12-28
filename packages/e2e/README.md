@@ -2,6 +2,16 @@
 
 Opt-in, pinned integration for `e2e@0.26.1`. Relay's existing visual/YAML execution remains available. This package runs the real upstream program; it never translates TypeScript into Relay instructions.
 
+## Coordinate your own workers
+
+[Host Fleet on the web](HOST-WEB.md) to see live results, manage workers and rerun a reviewed plan. Start on one Mac or set up team sign-in behind HTTPS.
+
+[Run a self-hosted fleet](HOST.md) with one local coordinator, a persistent queue and independent worker checkouts. Try `pnpm e2e:host:rehearse --out ./coordinator-demo` before setting up any machines. Open [Devices → Fleet](HOST.md#manage-the-fleet-in-relay) to plan capacity, review worker assignments and investigate failures. Use the [private Google Cloud example](HOST-GOOGLE-CLOUD.md) for Compute Engine and Cloud SQL. See [storage and recovery](HOST-STORAGE.md) for PostgreSQL, multiple coordinators and backups.
+
+## Verify sign-in with a dedicated test phone
+
+Run `pnpm test:e2e:qa-lab` from the repository root to exercise an Electron login with simulated delivery. The [desktop example](examples/desktop-lab/README.md) tests both success and rejection. Use `verifyLabSms` from `@relay/e2e/qa-lab` for a single synthetic staging challenge or `withLabPhones` to reserve several aliases together. [Configure the broker, workers, staging backend and Android receiver](../qa-lab/README.md) for physical delivery.
+
 ## Add a reporter to a trusted project
 
 Build this workspace package (`pnpm --filter @relay/e2e build`) and make it available to the project alongside `e2e@0.26.1`:

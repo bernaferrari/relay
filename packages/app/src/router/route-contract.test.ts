@@ -19,6 +19,7 @@ const expectedPaths = {
   "/runs": "/runs",
   "/runs/:runId": "/runs/$runId",
   "/batches/:batchId": "/batches/$batchId",
+  "/fleet": "/fleet",
   "/devices": "/devices",
   "/devices/:deviceId": "/devices/$deviceId",
   "/settings/general": "/settings/general",

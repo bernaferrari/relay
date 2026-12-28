@@ -5,6 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./qa-lab": "./src/recipe/verification-phone.ts",
+    "./fleet": "./src/fleet.ts",
     "./desktop-suite": "./src/desktop-suite.ts",
     "./browser-lane-session": "./src/browser/browser-lane-session.ts",
     "./target/target-execution-readiness": "./src/target/target-execution-readiness.ts",

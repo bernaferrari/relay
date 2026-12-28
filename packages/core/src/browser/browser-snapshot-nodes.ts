@@ -52,6 +52,7 @@ type FrameCollectedNode = {
   content: string;
   value: string;
   identifier?: string;
+  editable?: boolean;
   enabled: boolean;
   selected: boolean;
   focused: boolean;
@@ -286,6 +287,12 @@ function collectFrameNodesInPage(options: {
           ? "••••••••"
           : String(formControl ? (input.value ?? "") : renderedText).slice(0, 500),
       ...(identifier ? { identifier } : {}),
+      ...(!input.readOnly &&
+      (element.tagName === "TEXTAREA" ||
+        (element.tagName === "INPUT" &&
+          /^(text|password|tel|number|email|search|url)$/.test(input.type)))
+        ? { editable: true }
+        : {}),
       enabled: !(input.disabled || element.getAttribute("aria-disabled") === "true"),
       selected: element.getAttribute("aria-selected") === "true",
       focused: focusedElement === element,
@@ -443,6 +450,7 @@ async function collectBrowserSnapshotNodesImpl(
         node.identifier && identifierCounts.get(node.identifier) === 1
           ? node.identifier
           : undefined,
+      ...(node.editable ? { editable: true } : {}),
       enabled: node.enabled,
       selected: node.selected,
       focused: node.focused,

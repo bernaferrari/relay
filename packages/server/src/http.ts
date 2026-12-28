@@ -8,6 +8,9 @@ import {
   validateOperationResponse,
 } from "./operations.js";
 
+import { HttpError } from "./http-error.js";
+export { HttpError };
+
 export const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
   "Access-Control-Allow-Headers":
@@ -17,17 +20,6 @@ export const CORS_HEADERS: Record<string, string> = {
 };
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
-
-export class HttpError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-    readonly body?: Readonly<Record<string, unknown>>,
-  ) {
-    super(message);
-    this.name = "HttpError";
-  }
-}
 
 export function json(
   res: http.ServerResponse,

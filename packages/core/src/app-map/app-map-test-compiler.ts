@@ -708,6 +708,7 @@ export function compileAppMapScenarioTest(
             ...(step.binding.verificationPhone
               ? { verificationPhone: step.binding.verificationPhone }
               : {}),
+            ...(step.binding.labSms ? { labSms: structuredClone(step.binding.labSms) } : {}),
             ...(step.binding.resumeLabel ? { resumeLabel: step.binding.resumeLabel } : {}),
             ...(step.binding.timeoutMs === undefined ? {} : { timeoutMs: step.binding.timeoutMs }),
             ...(step.binding.verifyAfter

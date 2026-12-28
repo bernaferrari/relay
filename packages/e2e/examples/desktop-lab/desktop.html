@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"
+    />
+    <title>Relay · Staging app</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        background: #f3f5f7;
+        font: 15px/1.5 system-ui;
+        color: #152739;
+      }
+      main {
+        padding: 30px;
+        width: min(380px, 92vw);
+        background: white;
+        border: 1px solid #dce2e8;
+        border-radius: 18px;
+        box-shadow: 0 8px 22px #14283908;
+      }
+      header {
+        font-weight: 600;
+        color: #3c5881;
+        margin-bottom: 18px;
+      }
+      h1 {
+        font-size: 25px;
+        letter-spacing: -0.03em;
+        margin: 0;
+      }
+      p {
+        color: #526375;
+        margin: 8px 0 0;
+      }
+      label {
+        display: block;
+        margin-top: 16px;
+        font-size: 14px;
+        font-weight: 550;
+      }
+      button,
+      input {
+        border-radius: 8px;
+        padding: 10px 14px;
+        width: 100%;
+        font: inherit;
+      }
+      input {
+        margin-top: 6px;
+        letter-spacing: 0.5em;
+        border: 1px solid #a4afbc;
+      }
+      button {
+        margin-top: 20px;
+        color: white;
+        background: #234d98;
+        font-weight: 600;
+        cursor: pointer;
+        border: none;
+      }
+      button:hover {
+        background: #183d80;
+      }
+      button:disabled {
+        opacity: 0.6;
+      }
+      :focus-visible {
+        outline: 3px solid #84b5f9;
+        outline-offset: 2px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>Relay · Staging app</header>
+      <section id="start" hidden>
+        <h1>Sign in</h1>
+        <p>Use a synthetic SMS from the local test lab.</p>
+        <button id="request" type="button">Request test SMS</button>
+      </section>
+      <form id="challenge" autocomplete="off" hidden>
+        <h1>Verify sign-in</h1>
+        <label for="fixture">Verification code</label>
+        <input
+          id="fixture"
+          type="password"
+          inputmode="numeric"
+          autocomplete="off"
+          required
+          maxlength="6"
+          pattern="[0-9]{6}"
+        />
+        <button type="submit">Verify</button>
+      </form>
+      <section id="account" hidden>
+        <h1>My account</h1>
+        <p>Signed in to the local staging app.</p>
+      </section>
+      <section id="failed" hidden>
+        <h1>Verification failed</h1>
+        <p>Start a new test run to try again.</p>
+      </section>
+    </main>
+    <script>
+      const request = document.getElementById("request");
+      const form = document.getElementById("challenge");
+      const field = document.getElementById("fixture");
+      async function send(path, body) {
+        try {
+          const response = await fetch(path, { method: "POST", body, redirect: "error" });
+          return response.ok;
+        } catch {
+          return false;
+        }
+      }
+      request.onclick = async () => {
+        request.disabled = true;
+        const ready = await send("request");
+        document.getElementById("start").hidden = true;
+        document.getElementById(ready ? "challenge" : "failed").hidden = false;
+      };
+      form.onsubmit = async (event) => {
+        event.preventDefault();
+        const verification = send("verify", field.value);
+        field.value = "";
+        form.hidden = true;
+        document.getElementById((await verification) ? "account" : "failed").hidden = false;
+      };
+      // Rendering the initial controls is the readiness signal for E2E.
+      // An accessibility snapshot of a background window can precede focus.
+      function ready() {
+        if (document.hidden || !document.hasFocus()) return;
+        document.removeEventListener("visibilitychange", ready);
+        window.removeEventListener("focus", ready);
+        document.getElementById("start").hidden = false;
+      }
+      document.addEventListener("visibilitychange", ready);
+      window.addEventListener("focus", ready);
+      ready();
+    </script>
+  </body>
+</html>

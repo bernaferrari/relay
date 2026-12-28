@@ -1,0 +1,28 @@
+plugins {
+    id 'com.android.application' version '9.5.3'
+}
+
+android {
+    namespace = 'dev.relay.qa.receiver'
+    compileSdk = 37
+    compileSdkMinor = 2
+    defaultConfig {
+        applicationId = 'dev.relay.qa.receiver'
+        minSdk = 28
+        // API 37 adds a runtime LAN permission for private HTTPS brokers.
+        targetSdk = 36
+        versionCode = 1
+        versionName = '1.0'
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'com.google.android.gms:play-services-auth-api-phone:18.3.1'
+    implementation 'com.squareup.okhttp3:okhttp:5.5.1'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'com.squareup.okhttp3:mockwebserver3:5.5.1'
+}

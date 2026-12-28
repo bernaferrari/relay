@@ -17,6 +17,21 @@ export const defaultRelayMcpProfile: RelayMcpProfile = "qa";
 
 export const relayMcpExclusions = [
   {
+    operationId: "e2e.fleet.status",
+    reason:
+      "Fleet access is limited to the local Relay UI. Operators can use the dedicated e2e:host CLI.",
+  },
+  {
+    operationId: "e2e.fleet.events",
+    reason:
+      "Fleet access is limited to the local Relay UI. Operators can use the dedicated e2e:host CLI.",
+  },
+  {
+    operationId: "e2e.fleet.command",
+    reason:
+      "Fleet access is limited to the local Relay UI. Operators can use the dedicated e2e:host CLI.",
+  },
+  {
     operationId: "issue.destinations",
     reason: "External delivery is reviewed and confirmed in the Relay issue dialog.",
   },

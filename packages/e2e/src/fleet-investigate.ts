@@ -43,25 +43,29 @@ type Finding = {
 const caseId = (id: string) => (/^[a-f0-9]{64}$/.test(id) ? id : sha(id));
 const positive = (n?: number) => (n !== undefined && Number.isSafeInteger(n) && n > 0 ? n : null);
 
-function diagnose(result: Result) {
-  const attempt = result.attempts.find((a) => a.status === "failed") ?? result.attempts[0];
+export function diagnose(result: Result) {
+  const dirty = result.attempts.find((a) => a.cleanup !== "complete" || a.secondaryErrors.length);
+  const attempt = dirty ?? result.attempts.find((a) => a.status === "failed") ?? result.attempts[0];
   const failed = attempt?.steps.filter((s) => s.status === "failed");
   const step = failed?.find((s) => s.api !== "test.step") ?? failed?.[0];
   const error = step?.error ?? attempt?.error;
   const source = step?.source ?? error?.source ?? result.source;
   function classify(): Kind {
     if (result.kind === "setup") return "setup";
-    if (result.attempts.length > 1) return "retry";
-    if (attempt && (attempt.cleanup !== "complete" || attempt.secondaryErrors.length))
-      return "cleanup";
+    if (dirty) return "cleanup";
     if (error?.category === "infrastructure" || error?.category === "configuration")
       return "infrastructure";
-    if (step?.kind === "assertion" || error?.code === "ASSERTION_FAILED") return "assertion";
+    if (result.attempts.length > 1) return "retry";
     if (error?.code === "LOCATOR_AMBIGUOUS") return "ambiguous";
     if (error?.code === "LOCATOR_NOT_FOUND") return "selector";
+    if (step?.kind === "assertion" || error?.code === "ASSERTION_FAILED") return "assertion";
     return "review";
   }
   const kind = classify();
+  const mixed =
+    kind === "retry" &&
+    result.attempts.some((a) => a.status === "failed") &&
+    result.attempts.some((a) => a.status === "passed");
   // Only use structured evidence to cluster results. Never publish labels, messages, filenames or values.
   const details = error?.details;
   const selector = details?.locator || (step?.kind === "locator" ? step.label : undefined);
@@ -77,7 +81,8 @@ function diagnose(result: Result) {
   ];
   return {
     kind,
-    key: fingerprint(signature),
+    mixed,
+    key: fingerprint(mixed ? [...signature, "mixed"] : signature),
     line: positive(source?.line),
     step: step ? positive(step.index + 1) : null,
   };

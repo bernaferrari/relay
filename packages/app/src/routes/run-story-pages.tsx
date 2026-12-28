@@ -280,6 +280,16 @@ function pauseDetails(value: unknown) {
   };
 }
 
+// An automatic challenge stays running. Hide all previews even when a
+// mismatched server omits the alias, and never display raw challenge details.
+function labSmsStatus(value: unknown) {
+  if (!value || typeof value !== "object" || !("kind" in value) || value.kind !== "lab-sms")
+    return undefined;
+  return "verificationPhone" in value && isVerificationPhoneAlias(value.verificationPhone)
+    ? `Verifying lab SMS · ${value.verificationPhone}`
+    : "Verifying lab SMS";
+}
+
 function PausedRunControls({
   wait,
   checkedAt,
@@ -389,8 +399,10 @@ export function LiveRunStory({
     refetchInterval: 1_000,
     staleTime: 0,
   });
-  const paused = job.data ? job.data.status === "paused" : snapshotPaused;
+  const labStatus = labSmsStatus(job.data?.waitingFor);
+  const paused = !labStatus && (job.data ? job.data.status === "paused" : snapshotPaused);
   const wait = paused ? pauseDetails(job.data?.waitingFor) : undefined;
+  const phoneVerification = Boolean(wait?.hidePreview || labStatus);
   const statusUnknown = typeof runService.liveJob === "function" && (!job.data || job.isError);
   const jobTitle = typeof job.data?.title === "string" ? job.data.title.trim() : "";
   const activeTitle = jobTitle || title;
@@ -410,10 +422,10 @@ export function LiveRunStory({
         <RunScreenJourney paused={paused} journey={buildRunScreenJourney(job.data ?? {})} />
       }
       previewPlaceholder={
-        wait?.hidePreview || statusUnknown ? (
+        phoneVerification || statusUnknown ? (
           <div className="grid h-full min-h-0 content-center justify-items-center gap-2 bg-stage p-5 text-center text-sm text-muted-foreground">
             <EyeOff className="size-5" aria-hidden="true" />
-            {wait?.hidePreview
+            {phoneVerification
               ? "Preview hidden during phone verification"
               : "Preview hidden until the run status is available"}
           </div>
@@ -456,12 +468,17 @@ export function LiveRunStory({
           />
         ) : (
           <div className="flex items-center justify-between gap-3">
-            <span className="flex items-center gap-2 text-sm text-muted-foreground">
+            <span
+              role="status"
+              className="flex min-w-0 items-center gap-2 text-sm wrap-anywhere text-muted-foreground"
+            >
               <LoaderCircle
-                className="size-4 animate-spin motion-reduce:animate-none"
+                className="size-4 shrink-0 animate-spin motion-reduce:animate-none"
                 aria-hidden="true"
               />
-              {job.isError || (job.isFetched && !job.data) ? "Live steps unavailable" : "Running"}
+              {job.isError || (job.isFetched && !job.data)
+                ? "Live steps unavailable"
+                : (labStatus ?? "Running")}
             </span>
             {onCancel ? (
               <Button size="sm" variant="outline" onClick={onCancel} disabled={cancelling}>

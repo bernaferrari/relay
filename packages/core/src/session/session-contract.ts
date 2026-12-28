@@ -144,21 +144,23 @@ export type TestJob = {
   evidence?: EvidenceManifest;
   /** Consent grants frozen before collectors start. */
   evidencePolicy: EvidenceCollectionPolicy;
-  /** Present while a recipe is deliberately waiting for a person to act. */
-  waitingFor?: {
-    kind: "human";
-    message: string;
-    reason: HumanCheckpointReason;
-    verificationPhone?: string;
-    resumeLabel: string;
-    since: number;
-    timeoutMs?: number;
-    verifyAfter?: {
-      target: StepTarget;
-      condition: "visible" | "gone";
-      timeoutMs?: number;
-    };
-  };
+  /** Present during a human pause or an automated verification. */
+  waitingFor?:
+    | { kind: "lab-sms"; verificationPhone: string; since: number; timeoutMs: number }
+    | {
+        kind: "human";
+        message: string;
+        reason: HumanCheckpointReason;
+        verificationPhone?: string;
+        resumeLabel: string;
+        since: number;
+        timeoutMs?: number;
+        verifyAfter?: {
+          target: StepTarget;
+          condition: "visible" | "gone";
+          timeoutMs?: number;
+        };
+      };
   artifacts: { kind: string; capturedAt: number; data: unknown }[];
   resolvedInputs: Record<string, string>;
   /** Input names whose values are execution-only and must never cross a

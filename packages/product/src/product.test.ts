@@ -55,7 +55,10 @@ function validLookupAppMap(id: string, tests: Record<string, unknown>) {
   };
 }
 test("route registry is exhaustive and exact", () => {
-  assert.equal(ROUTE_DEFINITIONS.length, 23);
+  assert.equal(ROUTE_DEFINITIONS.length, 24);
+  assert.equal(routeMeta("/fleet").parent, "/devices");
+  assert.deepEqual(routeMeta("/fleet").allowedSearchKeys, ["view", "item", "filter"]);
+  assert.throws(() => routeLoadIntent("/fleet", { token: "not-allowed" }));
   assert.equal(routeMeta("/tests/new").id, "/tests/new");
   assert.equal(routeMeta("/tests/t-1").id, "/tests/:testId");
   assert.throws(() => routeMeta("/tests/t-1/extra"));

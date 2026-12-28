@@ -351,6 +351,66 @@ describe("Test editor", () => {
     expect(JSON.stringify(edits)).not.toContain("123456");
   });
 
+  it("opts into synthetic SMS with exact controls, then removes them when switching back to an operator", async () => {
+    const { editor, edits } = service();
+    await render(editor);
+    await click("Add step");
+    await click("Phone verification");
+    const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const input = (placeholder: string) =>
+      dialog().querySelector<HTMLInputElement>(`input[placeholder="${placeholder}"]`)!;
+    const save = () => dialog().querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    const selected = () => dialog().querySelector('[aria-pressed="true"]')?.textContent;
+    expect(selected()).toBe("Operator");
+    expect(input("Verification code")).toBeNull();
+    await fill(input("lab-west"), "lab-west");
+    await fill(input("My account"), "My orders");
+    expect(save().disabled).toBe(false);
+    await click("Automatic");
+    expect(selected()).toBe("Automatic");
+    expect(dialog().textContent).toContain("self-hosted lab");
+    expect(dialog().textContent).toContain("synthetic SMS");
+    expect(dialog().textContent).toContain("staging app");
+    expect(save().disabled).toBe(true);
+    for (const invalid of ["123456", "{{code}}", "x".repeat(129), "My orders"]) {
+      await fill(input("Verification code"), invalid);
+      expect(save().disabled).toBe(true);
+      expect(dialog().querySelector('[role="alert"]')).not.toBeNull();
+    }
+    await fill(input("Verification code"), "Test code");
+    expect(save().disabled).toBe(false);
+    await fill(input("Verify"), "TEST CODE");
+    expect(save().disabled).toBe(true);
+    expect(dialog().textContent).toContain("different labels");
+    await fill(input("Verify"), "Verify");
+    await click("Add verification");
+    expect(edits[0]?.[0]).toMatchObject({
+      kind: "step.add",
+      step: {
+        capture: false,
+        binding: {
+          verificationPhone: "lab-west",
+          labSms: { fieldLabel: "Test code", submitLabel: "Verify" },
+          verifyAfter: { target: { label: "My orders" } },
+        },
+      },
+    });
+    expect(JSON.stringify(edits)).not.toContain("123456");
+    await click("Edit automatic SMS · lab-west");
+    expect(selected()).toBe("Automatic");
+    expect(input("Verification code").value).toBe("Test code");
+    expect(input("Verify").value).toBe("Verify");
+    expect(save().disabled).toBe(true);
+    await click("Operator");
+    expect(input("Verification code")).toBeNull();
+    await click("Save verification");
+    expect(edits[1]?.[0]).toMatchObject({
+      kind: "step.bind",
+      binding: { verificationPhone: "lab-west" },
+    });
+    expect(edits[1]?.[0]).not.toHaveProperty("binding.labSms");
+  });
+
   it("copies portable YAML on request without falling back to a local reference", async () => {
     const harness = service({ ...initialDocument, recordedPlatforms: ["browser"] });
     const getYaml = vi

@@ -1764,6 +1764,52 @@ describe("Run and report", () => {
     expect(execution.querySelector('[aria-label="Live device preview"]')).not.toBeNull();
   });
 
+  it.each([
+    ["running", "lab-west", "Verifying lab SMS · lab-west"],
+    ["paused", "private-address@example.test", "Verifying lab SMS"],
+  ])(
+    "hides lab SMS frames and never offers manual entry while %s",
+    async (status, verificationPhone, expected) => {
+      const fake = fakeRunService();
+      fake.service.liveJob = async () => ({
+        status,
+        title: "Checkout",
+        waitingFor: {
+          kind: "lab-sms",
+          verificationPhone,
+          since: Date.now(),
+          timeoutMs: 120_000,
+          message: "untrusted challenge details",
+          resumeLabel: "Continue test",
+        },
+        frames: [{ path: "private.png" }],
+      });
+      const load = vi.fn(async () => new Blob());
+      fake.service.loadLiveFrame = load;
+      fake.service.resumeJob = vi.fn(async () => {});
+      const storage = platformWithStorage({
+        activeRunWorkflow: JSON.stringify({
+          workflowId: "workflow-run-1",
+          runId: "run-1",
+          testId: "test-1",
+        }),
+      });
+      await renderRun("/tests/test-1?view=run&run=run-1", fake.service, storage.platform);
+      const execution = document.querySelector('[aria-label="Run"]')!;
+      expect(execution.textContent).toContain(expected);
+      expect(execution.textContent).toContain("Preview hidden during phone verification");
+      expect(execution.textContent).not.toMatch(
+        /Resume|Continue test|untrusted|private-address|Waiting for you/,
+      );
+      expect(
+        execution.querySelector('[aria-label="Live device preview"],input,textarea'),
+      ).toBeNull();
+      expect(load).not.toHaveBeenCalled();
+      expect(fake.service.resumeJob).not.toHaveBeenCalled();
+      expect(button("Stop").disabled).toBe(false);
+    },
+  );
+
   it("keeps a rejected resume paused and offers Stop without printing the raw error", async () => {
     const fake = fakeRunService();
     fake.service.liveJob = async () => ({ status: "paused", title: "Checkout" });

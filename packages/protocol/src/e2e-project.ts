@@ -1,4 +1,6 @@
 import * as z from "zod/v4";
+import { fleetInputSchemas, fleetOutputSchemas } from "./e2e-fleet.js";
+export * from "./e2e-fleet.js";
 
 export const currentE2ERunnerVersion = "0.26.1";
 import { macTestSchema } from "./desktop-recording.js";
@@ -92,6 +94,7 @@ const projectId = z
   .max(128)
   .regex(/^[A-Za-z0-9][A-Za-z0-9_.-]*$/);
 export const e2eOperationInputSchemas = {
+  ...fleetInputSchemas,
   "e2e.project.list": z.object({}).strict(),
   "e2e.project.open": z
     .object({
@@ -109,6 +112,7 @@ export const e2eOperationInputSchemas = {
   "e2e.execution.retry-import": z.object({ executionId: projectId }).strict(),
 };
 export const e2eOperationOutputSchemas = {
+  ...fleetOutputSchemas,
   "e2e.project.list": z
     .object({ projects: z.array(e2eProjectSchema), executions: z.array(e2eExecutionSchema) })
     .strict(),

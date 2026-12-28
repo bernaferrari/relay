@@ -13,6 +13,7 @@ import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { atomicJson } from "./import-run.js";
 import { runE2EProject } from "./run-project.js";
+import { maxReport } from "./host-model.js";
 import {
   distribute,
   fingerprint,
@@ -26,7 +27,15 @@ import {
   treeDigest,
   type FleetPlan,
 } from "./fleet-plan.js";
-import { evidence, inspect, part, readPlan, timingHistory, verifyPlan } from "./fleet-report.js";
+import {
+  evidence,
+  inspect,
+  part,
+  readEvidence,
+  readPlan,
+  timingHistory,
+  verifyPlan,
+} from "./fleet-report.js";
 import { checkFleetSpace, minimumFreeMiB } from "./fleet-space.js";
 
 type Inputs = {
@@ -49,6 +58,14 @@ type PlanInputs = Inputs & {
 };
 type WorkerInputs = Inputs & {
   delivery?: { plan: string; digest: string };
+  /** A coordinator has already reserved this one shard on this login. */
+  host?: {
+    index: number;
+    digest: string;
+    environment: NodeJS.ProcessEnv;
+    discover: () => Promise<{ inventoryDigest: string; idsDigest: string }>;
+    beforeLaunch: () => Promise<void>;
+  };
   slot: number;
   signal: AbortSignal;
   onProgress?: (index: number, state: string) => void;
@@ -210,8 +227,22 @@ async function reserve<T>(directory: string, fn: () => Promise<T>, heartbeat = f
   }
 }
 
+async function workerDiscovery(options: WorkerInputs, artifact: string) {
+  if (options.host) {
+    const { inventoryDigest, idsDigest } = await options.host.discover();
+    return { inventoryDigest, shardDigest: () => Promise.resolve(idsDigest) };
+  }
+  const { project, target } = options;
+  const inventory = await projectInventory(project, target, artifact);
+  return {
+    inventoryDigest: fingerprint(await inventory()),
+    shardDigest: async (index: number, total: number) =>
+      fingerprint(selected(await inventory(index, total), target)),
+  };
+}
+
 export async function workFleet(options: WorkerInputs) {
-  const { target, slot, signal, delivery } = options;
+  const { target, slot, signal, delivery, host } = options;
   if (options.trust !== "trusted-project") throw new Error("Explicit project trust required");
   const run = delivery ? await outputDirectory(options) : await realpath(options.run);
   const plan = await readPlan(delivery?.plan ?? run);
@@ -220,6 +251,15 @@ export async function workFleet(options: WorkerInputs) {
     throw Error(
       "For portable work supply the original --plan and matching --digest. Shared plans use --run only.",
     );
+  if (
+    host &&
+    (delivery ||
+      plan.version !== 1 ||
+      host.digest !== planDigest ||
+      !Number.isInteger(host.index) ||
+      !plan.shards.some((shard) => shard.index === host.index))
+  )
+    throw Error("Wrong coordinator shard or plan.");
   await options.verifyDispatch?.(planDigest);
   if (target !== plan.target || !Number.isInteger(slot) || slot < 1 || slot > plan.machines)
     throw new Error("Wrong target or machine slot");
@@ -258,12 +298,13 @@ export async function workFleet(options: WorkerInputs) {
             );
         }
         const artifact = await realpath(options.artifact);
-        const inventory = await projectInventory(options.project, target, artifact);
-        if (fingerprint(await inventory()) !== plan.inventoryDigest)
+        const discovery = await workerDiscovery(options, artifact);
+        if (discovery.inventoryDigest !== plan.inventoryDigest)
           throw new Error("Local E2E selection changed");
         let completed = 0,
           failed = 0;
         for (const shard of priority(plan)) {
+          if (host && host.index !== shard.index) continue;
           if (plan.version === 2 && plan.assignment[shard.index - 1] !== slot) continue;
           // Finish publishing earlier receipts before checking the next claim.
           if (minimum) await checkFleetSpace(options.project, run, minimum);
@@ -271,6 +312,7 @@ export async function workFleet(options: WorkerInputs) {
           const dir = part(run, shard.index);
           if (Date.now() >= plan.deadline) throw new Error("Run expired");
           if (!(await claim(dir))) {
+            if (host) throw Error("Coordinator output already contains a claim");
             if (plan.version === 2) throw Error("Portable output already contains a claim");
             continue;
           }
@@ -278,8 +320,8 @@ export async function workFleet(options: WorkerInputs) {
           await atomicJson(join(dir, "owner.json"), { planDigest, slot, startedAt });
           options.onProgress?.(shard.index, "running");
           const total = plan.shards.length;
-          const ids = selected(await inventory(shard.index, total), target);
-          if (fingerprint(ids) !== fingerprint(shard.ids))
+          const idsDigest = await discovery.shardDigest(shard.index, total);
+          if (idsDigest !== fingerprint(shard.ids))
             throw new Error("Local shard selection changed");
           // Discovery executes trusted project code. Recheck both inputs and
           // the plan before allowing a shard to interact with the desktop.
@@ -311,6 +353,7 @@ export async function workFleet(options: WorkerInputs) {
             fleetArtifact: artifact,
             trust: options.trust,
             signal,
+            ...(host ? { environment: host.environment, beforeLaunch: host.beforeLaunch } : {}),
             args: [
               "--target",
               target,
@@ -328,16 +371,19 @@ export async function workFleet(options: WorkerInputs) {
           });
           signal.throwIfAborted();
           if (result.exitCode === null) throw new Error("E2E terminated without an exit code");
-          const bytes = await readFile(join(output, "report.json")).catch(() => {
-            throw new Error(
-              "E2E exited " +
-                result.exitCode +
-                " without a report on slot " +
-                slot +
-                " in " +
-                artifactDirectory,
-            );
-          });
+          const report = join(output, "report.json");
+          const bytes = await (host ? readEvidence(report, maxReport) : readFile(report)).catch(
+            () => {
+              throw new Error(
+                "E2E exited " +
+                  result.exitCode +
+                  (host ? " without a readable report on slot " : " without a report on slot ") +
+                  slot +
+                  " in " +
+                  artifactDirectory,
+              );
+            },
+          );
           const after = await pins(options);
           if (fingerprint(after) !== fingerprint(identity))
             throw new Error("Project or build changed during execution");
@@ -356,7 +402,7 @@ export async function workFleet(options: WorkerInputs) {
           options.onProgress?.(shard.index, checked.status);
           completed++;
           if (checked.status === "failed") failed++;
-          if (result.exitCode > 1)
+          if (!host && result.exitCode > 1)
             throw new Error("E2E infrastructure failure, see shard " + shard.index);
         }
         return { slot, completed, failed };

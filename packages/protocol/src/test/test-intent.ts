@@ -175,6 +175,7 @@ export type AppMapManualTestStep = TestStepBase & {
         message: string;
         reason?: HumanCheckpointReason;
         verificationPhone?: string;
+        labSms?: import("../recipe/verification-phone.js").LabSms;
         resumeLabel?: string;
         timeoutMs?: number;
         verifyAfter?: {

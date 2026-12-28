@@ -1,0 +1,29 @@
+[Unit]
+Description=Relay fleet coordinator
+Wants=relay-cloud-sql.service
+After=relay-cloud-sql.service
+
+[Service]
+Type=exec
+User=relay-host
+Group=relay-host
+WorkingDirectory=/opt/relay/packages/e2e
+ExecStartPre=/usr/bin/node --import tsx deploy/google-cloud/check.mjs server /etc/relay-host/server.json
+ExecStart=/usr/bin/node --import tsx scripts/host.ts serve --config /etc/relay-host/server.json
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=45
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1/32
+
+[Install]
+WantedBy=multi-user.target

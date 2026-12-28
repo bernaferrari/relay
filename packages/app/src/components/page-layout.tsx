@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import type { ComponentProps, ReactNode } from "react";
-import { Breadcrumbs, type BreadcrumbItem } from "./product-patterns";
+import { Breadcrumbs, type BreadcrumbItem } from "./breadcrumbs";
 
 type PageProps = ComponentProps<"section">;
 

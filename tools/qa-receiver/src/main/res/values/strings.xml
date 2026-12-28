@@ -1,0 +1,31 @@
+<resources>
+    <string name="app_name">Relay QA Receiver</string>
+    <string name="headline">SMS delivery</string>
+    <string name="summary">Confirm delivery of Relay lab messages. Only the phone alias and receipt ID go to your broker.</string>
+    <string name="idle">Stopped</string>
+    <string name="arming">Starting SMS Retriever…</string>
+    <string name="connecting">Connecting to broker…</string>
+    <string name="connected">Broker connected</string>
+    <string name="connection_refused">Broker did not confirm readiness. Check the URL, alias and receiver token.</string>
+    <string name="connection_offline">Broker unreachable. Retrying every 10 seconds.</string>
+    <string name="ready">Listening on %1$s</string>
+    <string name="starting_failed">Could not start SMS Retriever. Check Google Play services and try again.</string>
+    <string name="ready_note">Keep this screen open on the test phone. Leaving the app stops delivery and clears the token.</string>
+    <string name="signing_error">Cannot read a unique signing certificate for this build.</string>
+    <string name="broker_label">Broker origin</string>
+    <string name="alias_label">Test phone alias</string>
+    <string name="token_label">Receiver token</string>
+    <string name="token_error">Use the receiver token configured for this alias.</string>
+    <string name="origin_error">Use an HTTPS origin without a path or a loopback address such as http://127.0.0.1:8787.</string>
+    <string name="alias_error">Start with a lowercase letter. Limit the alias to 48 lowercase letters, hyphens and up to three digits total.</string>
+    <string name="start">Start listening</string>
+    <string name="stop">Stop and clear token</string>
+    <string name="acknowledging">Confirming delivery…</string>
+    <string name="confirmed">Deliveries confirmed · %1$d</string>
+    <string name="refused">Broker did not accept the receipt. Check the alias, token and active test.</string>
+    <string name="offline">Could not reach the broker. Check connectivity before starting another test.</string>
+    <string name="overloaded">Too many pending receipts. Check broker availability and rerun the affected test.</string>
+    <string name="waiting">Waiting for the first lab message.</string>
+    <string name="app_hash">Installed app hash</string>
+    <string name="hash_note">Use these 11 characters as the app hash when setting up the broker. Verify the value against your signed APK. Recheck it if the signing key changes.</string>
+</resources>

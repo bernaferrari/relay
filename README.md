@@ -17,11 +17,15 @@ Run an existing Playwright suite with `relay playwright run ./shop`, create a na
 
 ### Multiple phones and SMS verification
 
-Run saved tests on different Android and iOS devices in parallel. For operator-assisted sign-in, use **Add step → Phone verification**. Give the dedicated receiving phone a public alias and choose a control that appears after sign-in. Relay queues jobs sharing that alias and verifies the screen after you resume. [Set up a phone lab](docs/PHONE_LAB.md).
+Run saved tests on Android and iOS in parallel. In **Add step → Phone verification**, choose **Operator** for assisted sign-in or **Automatic** for a staging app connected to the [self-hosted QA lab](packages/qa-lab/README.md). A dedicated Android phone confirms delivery of a synthetic SMS. Relay enters the test value on another device and verifies the signed-in screen. Several Macs can share the same receivers. [Set up a phone lab](docs/PHONE_LAB.md).
 
 ### Desktop testing on your own Macs
 
 In **Tests**, open an imported project and choose **Plan suite**. Pick the target and download `suite.json`. Relay can [require the exact list of tests](packages/e2e/SELECTION.md) before a worker starts. Without a project, create a starter file with `pnpm e2e:suite init --out ./suite.json`. Preview it without a runner using `pnpm e2e:suite preview --suite ./suite.json --tests 800 --machines 0`. Keep that file when you add a [local Mac or scheduled workers](packages/e2e/SUITE.md). If your CI runners have separate disks, [transfer the plan and collect results as job artifacts](packages/e2e/FLEET.md#private-ci-without-a-shared-filesystem). [Run history](packages/e2e/HISTORY.md) tracks missing coverage and changes in outcomes across builds. After scheduling a suite, [audit the expected windows](packages/e2e/AUDIT.md) to catch missed runs even when the most recent result passed.
+
+[Open Fleet in a browser](packages/e2e/HOST-WEB.md) to follow live runs, investigate failures and rerun tests. Try `pnpm fleet:web:demo` locally or connect a team through Google Workspace, Okta or another OpenID Connect provider.
+
+Open **Devices → Fleet** to estimate capacity or [try a live two-worker rehearsal](packages/e2e/HOST.md#manage-the-fleet-in-relay). For Macs on separate disks, [run a self-hosted coordinator](packages/e2e/HOST.md) locally or on a [private Google Cloud VM](packages/e2e/HOST-GOOGLE-CLOUD.md). The coordinator schedules reviewed E2E suites, reserves shared test devices and keeps interrupted launches on hold. Try `pnpm e2e:host:rehearse --tests 800 --machines 5 --out ./coordinator-demo` to check the queue, workers and release report locally. The demo uses offline tests and five processes on one computer.
 
 Start with `pnpm e2e:monitor` for an interactive capacity estimate. No project or worker is required. On one computer, `pnpm e2e:rehearse --out ./first-rehearsal` exercises 800 offline cases with five separate worker homes. Open `first-rehearsal/monitor.html` for the summary and `first-rehearsal/results.html` for individual cases. These timings measure the scheduler and fixture only.
 

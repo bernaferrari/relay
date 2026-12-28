@@ -23,16 +23,8 @@ import {
 } from "@relay/protocol/desktop-suite";
 import { SelectField } from "../components/filter-select";
 
-function duration(seconds: number) {
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor(seconds / 60) % 60;
-  const remaining = seconds % 60;
-  return (
-    [hours && hours + "h", minutes && minutes + "m", remaining && remaining + "s"]
-      .filter(Boolean)
-      .join(" ") || "0s"
-  );
-}
+import { duration, downloadSuite } from "./desktop-suite-format";
+
 const macs = (n: number) => n + " " + (n === 1 ? "Mac" : "Macs");
 
 function savedSelection(project: E2EProject, target: string) {
@@ -64,17 +56,6 @@ function savedSelection(project: E2EProject, target: string) {
             : undefined;
   const digest = problem ? undefined : desktopSelectionDigest(target, ids.map(desktopCaseHash));
   return { count, problem, digest, serial: cases.some((t) => t.serialId) };
-}
-
-function download(suite: Suite) {
-  const url = URL.createObjectURL(
-    new Blob([JSON.stringify(suite, null, 2) + "\n"], { type: "application/json" }),
-  );
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = "suite.json";
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
 const controls = [
@@ -294,7 +275,7 @@ function TargetPlan({ project, target }: { project: E2EProject; target: string }
           onClick={() => {
             if (!plan) return;
             try {
-              download(plan.suite);
+              downloadSuite(plan.suite);
               setError("");
               setSaved(JSON.stringify(plan.suite));
             } catch {

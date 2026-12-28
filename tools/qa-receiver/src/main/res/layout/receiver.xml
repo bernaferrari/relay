@@ -1,0 +1,115 @@
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/surface"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true"
+    android:importantForAutofill="noExcludeDescendants">
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="24dp">
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/app_name"
+            android:textColor="@color/accent"
+            android:fontFamily="sans-serif-medium"
+            android:textSize="15sp"/>
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:accessibilityHeading="true"
+            android:text="@string/headline"
+            android:textColor="?android:attr/textColorPrimary"
+            android:fontFamily="sans-serif-medium"
+            android:textSize="30sp"/>
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="@string/summary"
+            android:textSize="16sp"/>
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:orientation="vertical"
+            android:background="@drawable/panel"
+            android:padding="16dp">
+            <TextView
+                android:id="@+id/status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:accessibilityLiveRegion="polite"
+                android:fontFamily="sans-serif-medium"
+                android:text="@string/idle"
+                android:textColor="@color/accent"
+                android:textSize="18sp"/>
+            <TextView
+                android:id="@+id/connection"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:accessibilityLiveRegion="polite"
+                android:layout_marginTop="4dp"
+                android:textSize="15sp"
+                android:visibility="gone"/>
+            <TextView
+                android:id="@+id/detail"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:accessibilityLiveRegion="polite"
+                android:layout_marginTop="4dp"
+                android:textSize="15sp"
+                android:visibility="gone"/>
+        </LinearLayout>
+        <LinearLayout
+            android:id="@+id/fields"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+            <TextView style="@style/Label" android:labelFor="@id/origin" android:text="@string/broker_label"/>
+            <EditText style="@style/Field" android:id="@+id/origin"
+                android:inputType="textUri|textNoSuggestions" android:maxLength="300"/>
+            <TextView style="@style/Label" android:labelFor="@id/alias" android:text="@string/alias_label"/>
+            <EditText style="@style/Field" android:id="@+id/alias"
+                android:inputType="textNoSuggestions" android:maxLength="49"/>
+            <TextView style="@style/Label" android:labelFor="@id/token" android:text="@string/token_label"/>
+            <EditText style="@style/Field" android:id="@+id/token"
+                android:inputType="textPassword|textNoSuggestions" android:maxLength="257"/>
+        </LinearLayout>
+        <Button
+            android:id="@+id/toggle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="56dp"
+            android:layout_marginTop="16dp"
+            android:backgroundTint="@color/accent"
+            android:textColor="@color/onAccent"
+            android:textAllCaps="false"
+            android:textSize="16sp"
+            android:text="@string/start"/>
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="@string/ready_note"
+            android:textSize="14sp"/>
+        <TextView style="@style/Label" android:labelFor="@id/hash" android:text="@string/app_hash"/>
+        <TextView
+            android:id="@+id/hash"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:textIsSelectable="true"
+            android:textSize="18sp"
+            android:textColor="?android:attr/textColorPrimary"/>
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="@string/hash_note"
+            android:textSize="14sp"/>
+    </LinearLayout>
+</ScrollView>

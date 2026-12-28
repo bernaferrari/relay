@@ -4036,7 +4036,13 @@ for (const platform of ["ios", "android"] as const) {
   test(`compiled ${platform} plans preserve every phone checkpoint and reserve shared receivers once`, () => {
     const work = scenario();
     work.steps = [
-      phoneCheckpoint("start", "lab-west"),
+      {
+        ...phoneCheckpoint("start", "lab-west"),
+        binding: {
+          ...phoneCheckpoint("start", "lab-west").binding,
+          labSms: { fieldLabel: "Test code", submitLabel: "Continue" },
+        },
+      },
       {
         id: "route",
         kind: "decision",
@@ -4101,6 +4107,10 @@ for (const platform of ["ios", "android"] as const) {
       const [validated] = validateRecipeSteps([step]);
       assert.ok(validated?.kind === "pause");
       assert.equal(validated.verificationPhone, step.verificationPhone);
+      assert.deepEqual(
+        validated.labSms,
+        id === "start" ? { fieldLabel: "Test code", submitLabel: "Continue" } : undefined,
+      );
       assert.equal(validated.verifyAfter?.target.identifier, "account-home");
     }
     assert.deepEqual(

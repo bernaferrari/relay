@@ -7,7 +7,7 @@ import type {
 import { Checkbox } from "@relay/ui-react/components/checkbox";
 import { Link } from "@tanstack/react-router";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { useState } from "react";
+import { useState, type MouseEvent } from "react";
 import {
   classifyProductResultCell,
   productResultCellLabel,
@@ -110,7 +110,7 @@ export function BatchFailureClusters({
                 className={`${reportLinkClass} col-start-2 sm:col-start-auto sm:justify-self-end`}
                 to="/runs/$runId"
                 params={{ runId: cluster.representativeRunId }}
-                onClick={(event) => {
+                onClick={(event: MouseEvent<HTMLAnchorElement>) => {
                   if (
                     onInspect &&
                     !event.metaKey &&
@@ -370,7 +370,7 @@ function BatchCaseResult({
         <Link
           to="/runs/$runId"
           params={{ runId: item.runId }}
-          onClick={(event) => {
+          onClick={(event: MouseEvent<HTMLAnchorElement>) => {
             if (onInspect && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
               event.preventDefault();
               onInspect();

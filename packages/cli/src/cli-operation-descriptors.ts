@@ -24,6 +24,24 @@ import { laneCommandDescriptors } from "./lane-commands.js";
 
 export const cliOperationDescriptors: readonly CliOperationDescriptor[] = [
   {
+    operationId: "e2e.fleet.status",
+    exclusion: "ui-only",
+    reason:
+      "Fleet access is limited to the local Relay UI. Operators can use the dedicated e2e:host CLI.",
+  },
+  {
+    operationId: "e2e.fleet.events",
+    exclusion: "ui-only",
+    reason:
+      "Fleet access is limited to the local Relay UI. Operators can use the dedicated e2e:host CLI.",
+  },
+  {
+    operationId: "e2e.fleet.command",
+    exclusion: "ui-only",
+    reason:
+      "Fleet access is limited to the local Relay UI. Operators can use the dedicated e2e:host CLI.",
+  },
+  {
     operationId: "issue.destinations",
     exclusion: "ui-only",
     reason: "External delivery is reviewed and confirmed in the Relay issue dialog.",

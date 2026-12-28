@@ -2,6 +2,13 @@ import { createSchemaOperationBuilders } from "./operation/operation-builders.js
 import type { E2EOperationMap } from "./e2e-project.js";
 const { query, command } = createSchemaOperationBuilders<keyof E2EOperationMap>();
 export const e2eOperationDefinitions = [
+  query("e2e.fleet.status", "Read local fleet status", "/e2e/fleet", { minimumRole: "admin" }),
+  query("e2e.fleet.events", "Read fleet history", "/e2e/fleet/events", { minimumRole: "admin" }),
+  command("e2e.fleet.command", "Manage the local fleet", "POST", "/e2e/fleet/command", {
+    minimumRole: "admin",
+    confirmation: "confirm",
+    idempotency: "none",
+  }),
   query("e2e.project.list", "List e2e projects", "/e2e/projects"),
   command("e2e.project.open", "Trust and open e2e project", "POST", "/e2e/projects", {
     minimumRole: "admin",

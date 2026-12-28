@@ -16,6 +16,7 @@ import {
   History,
   Plus,
   ScanEye,
+  Server,
   Search,
   type LucideIcon,
 } from "lucide-react";
@@ -45,6 +46,15 @@ const workspaceCommands: readonly Command[] = [
     icon: destination.icon,
     keywords: destination.keywords,
   })),
+  {
+    id: "fleet",
+    group: "Go to",
+    label: "Fleet",
+    detail: "Manage self-hosted workers and investigate failed runs",
+    keywords: "macs coordinator workers devices schedules triage capacity self-hosted",
+    href: "/fleet",
+    icon: Server,
+  },
   {
     id: "apps",
     group: "Go to",

@@ -95,6 +95,10 @@ packages/ios-hid-tap/ios-hid-tap.exe
 # Markdown stays on disk. READMEs, the vendored tree, and shipped skill files stay tracked.
 *.md
 !README.md
+!packages/e2e/HOST.md
+!packages/e2e/HOST-WEB.md
+!packages/e2e/HOST-STORAGE.md
+!packages/e2e/HOST-GOOGLE-CLOUD.md
 !vendor/**/*.md
 !plugins/relay-proof/skills/**/SKILL.md
 packages/ios-preview-producer/ios-preview-producer
@@ -103,3 +107,5 @@ packages/ios-preview-producer/ios-preview-producer
 # Local agent tracking and executable build output.
 /.beads/
 /bin/
+
+/fleet-release/

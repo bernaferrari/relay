@@ -1,0 +1,361 @@
+import { once } from "node:events";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { readFile, lstat } from "node:fs/promises";
+import { join, isAbsolute, extname } from "node:path";
+import {
+  fleetInputSchemas,
+  fleetAllowed,
+  type FleetStatus,
+  type FleetRole,
+} from "@relay/protocol/fleet";
+import { fleetCases, fleetStatus, fleetCommand, fleetEvents } from "../e2e/fleet-service.js";
+import { HttpError } from "../http-error.js";
+import { accessControl, type WebConfig, type Audit } from "./access.js";
+
+type Options = {
+  config: WebConfig;
+  port?: number;
+  host?: "127.0.0.1" | "0.0.0.0";
+  assets: string;
+  transport?: Parameters<typeof accessControl>[3];
+  audit?: Audit;
+  now?: () => number;
+};
+const mime: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css",
+  ".js": "text/javascript",
+  ".woff2": "font/woff2",
+  ".woff": "font/woff",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+};
+const invalid = () => new HttpError(400, "Check the requested action.");
+const missing = () => new HttpError(404, "Not found.");
+function validate({ config: c, host, port }: Options) {
+  if (
+    !c ||
+    Object.keys(c).some(
+      (k) =>
+        !["workspace", "origin", "providers", "access", "credential", "sessionMinutes"].includes(k),
+    ) ||
+    typeof c.workspace !== "string" ||
+    !c.workspace.trim() ||
+    c.workspace.length > 80 ||
+    /[\p{Cc}\p{Cs}]/u.test(c.workspace) ||
+    !["viewer", "operator"].includes(c.access) ||
+    typeof c.credential !== "string" ||
+    !isAbsolute(c.credential) ||
+    (c.sessionMinutes !== undefined &&
+      (!Number.isInteger(c.sessionMinutes) || c.sessionMinutes < 5 || c.sessionMinutes > 480)) ||
+    (port !== undefined && (!Number.isInteger(port) || port < 0 || port > 65535))
+  )
+    throw Error("Invalid Fleet web configuration.");
+  if (c.origin !== undefined) {
+    const url = URL.parse(c.origin);
+    if (!url || url.protocol !== "https:" || url.origin !== c.origin || !c.providers)
+      throw Error("Hosted Fleet needs a private HTTPS origin and sign-in providers.");
+  } else if (c.providers !== undefined || (host && host !== "127.0.0.1")) {
+    throw Error("Local Fleet is only available on this computer.");
+  }
+}
+
+function json(res: ServerResponse, status: number, value: unknown) {
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+  res.end(JSON.stringify(value));
+}
+async function body(req: IncomingMessage) {
+  if (
+    !/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers["content-type"] ?? "") ||
+    req.headers["content-encoding"]
+  )
+    throw invalid();
+  let size = 0;
+  const parts: Buffer[] = [];
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 8192) throw new HttpError(413, "Request too large.");
+    parts.push(chunk);
+  }
+  try {
+    return JSON.parse(Buffer.concat(parts).toString()) as unknown;
+  } catch {
+    throw invalid();
+  }
+}
+function headers(res: ServerResponse) {
+  res.setHeader("Cache-Control", "private, no-store");
+  res.setHeader(
+    "Content-Security-Policy",
+    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'",
+  );
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+}
+async function asset(res: ServerResponse, path: string, root: string) {
+  const file =
+    path === "/" || path === "/fleet"
+      ? "fleet.html"
+      : /^\/(?:relay-icon\.png|relay-theme-preload\.js|assets\/[a-zA-Z0-9_.-]+\.(?:png|svg|woff2?|css|js))$/.test(
+            path,
+          )
+        ? path.slice(1)
+        : null;
+  if (!file) throw missing();
+  const bytes = await readFile(join(root, file)).catch(() => {
+    throw missing();
+  });
+  res.writeHead(200, { "Content-Type": mime[extname(file)]!, "Content-Length": bytes.length });
+  res.end(bytes);
+}
+
+// Every tab gets the same observation, capped by its own server-side grant.
+// A slow client must never delay a coordinator heartbeat or another browser.
+function snapshots(config: WebConfig, auth: ReturnType<typeof accessControl>) {
+  const clients = new Map<ServerResponse, IncomingMessage>();
+  let timer: NodeJS.Timeout | undefined;
+  let reading: Promise<FleetStatus> | undefined;
+  let generation = 0;
+  let publishing: number | undefined;
+  function read() {
+    if (!reading) {
+      const current = generation;
+      reading = fleetStatus(config).finally(() => {
+        if (current === generation) reading = undefined;
+      });
+    }
+    return reading;
+  }
+  function restrict(status: FleetStatus, role: FleetRole): FleetStatus {
+    if (status.mode === "operator" && role === "viewer")
+      return { mode: "viewer", snapshot: status.snapshot };
+    return status;
+  }
+  async function tick() {
+    const current = generation;
+    if (publishing === current) return;
+    publishing = current;
+    try {
+      await publish(current);
+    } finally {
+      if (current === publishing) publishing = undefined;
+    }
+  }
+  async function publish(current: number) {
+    const status = await read().catch(() => null);
+    if (current !== generation) return;
+    const messages = new Map<string, string>();
+    for (const [res, req] of clients) {
+      const session = auth.session(req);
+      if (!session) {
+        res.end("event: expired\ndata: {}\n\n");
+        clients.delete(res);
+        continue;
+      }
+      if (res.writableNeedDrain) {
+        res.destroy();
+        clients.delete(res);
+        continue;
+      }
+      const key = session.user.role;
+      if (!messages.has(key))
+        messages.set(
+          key,
+          status
+            ? "data: " + JSON.stringify(restrict(status, session.user.role)) + "\n\n"
+            : "event: offline\ndata: {}\n\n",
+        );
+      res.write(messages.get(key)!);
+    }
+  }
+  return {
+    async status(role: FleetRole) {
+      return restrict(await read(), role);
+    },
+    stream(req: IncomingMessage, res: ServerResponse) {
+      if (clients.size >= 512) throw new HttpError(503, "Too many active streams.");
+      res.writeHead(200, { "Content-Type": "text/event-stream", "X-Accel-Buffering": "no" });
+      res.write("retry: 4000\n\n");
+      clients.set(res, req);
+      res.once("close", () => {
+        clients.delete(res);
+        if (!clients.size) {
+          clearInterval(timer);
+          timer = undefined;
+        }
+      });
+      if (!timer) {
+        timer = setInterval(() => void tick(), 2500);
+        timer.unref();
+      }
+    },
+    refresh() {
+      generation++;
+      reading = undefined;
+      if (clients.size) void tick();
+    },
+    close() {
+      clearInterval(timer);
+      for (const res of clients.keys()) res.end();
+      clients.clear();
+    },
+  };
+}
+
+function routes(options: Options, origin: string) {
+  const { config, assets, transport, now } = options;
+  const audit: Audit =
+    options.audit ??
+    ((entry) =>
+      console.info(
+        JSON.stringify({ at: new Date().toISOString(), service: "fleet-web", ...entry }),
+      ));
+  const auth = accessControl(config, origin, audit, transport, now);
+  const live = snapshots(config, auth);
+  const expectedHost = new URL(origin).host;
+  async function dispatch(req: IncomingMessage, res: ServerResponse) {
+    headers(res);
+    if (req.headersDistinct.host?.length !== 1 || req.headers.host !== expectedHost)
+      throw new HttpError(421, "Wrong Fleet host.");
+    const input = req.url;
+    if (!input?.startsWith("/") || input.startsWith("//") || input.includes("\\")) throw invalid();
+    const url = new URL(input, origin);
+    if (url.origin !== origin) throw invalid();
+    const { pathname: path, searchParams: params } = url;
+    const get = req.method === "GET",
+      post = req.method === "POST";
+    if (!get && !post) throw new HttpError(405, "Method not allowed.");
+    if (get && path === "/health") return json(res, 200, { ok: true });
+    const login = /^\/auth\/(login|callback)\/([a-z][a-z0-9_-]{0,47})$/.exec(path);
+    if (get && login) {
+      const target = await auth.redirect(req, res, login[1]!, login[2]!, params);
+      res.writeHead(303, { Location: target });
+      res.end();
+      return;
+    }
+    if (!path.startsWith("/api/") && path !== "/auth/logout") {
+      if (!get) throw missing();
+      return asset(res, path, assets);
+    }
+    if (
+      (req.headers.origin !== undefined && req.headers.origin !== origin) ||
+      (req.headers["sec-fetch-site"] !== undefined &&
+        !["same-origin", "none"].includes(String(req.headers["sec-fetch-site"])))
+    )
+      throw new HttpError(403, "Open the Fleet website directly.");
+    if (get && path === "/api/session") return json(res, 200, auth.view(req, res));
+    if (post && path === "/auth/logout") {
+      auth.logout(req, res);
+      live.refresh();
+      return json(res, 200, { ok: true });
+    }
+    const { user } = auth.requireSession(req);
+    if (get && path === "/api/status") return json(res, 200, await live.status(user.role));
+    if (get && path === "/api/live") return live.stream(req, res);
+    if (get && path === "/api/cases") {
+      const id = params.get("jobId") ?? "",
+        hash = params.get("digest") ?? "",
+        index = Number(params.get("index"));
+      if (
+        !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(id) ||
+        !/^[a-f0-9]{64}$/.test(hash) ||
+        !Number.isSafeInteger(index) ||
+        index < 1 ||
+        index > 128
+      )
+        throw invalid();
+      return json(res, 200, await fleetCases(config, id, index, hash));
+    }
+    if (get && path === "/api/events") {
+      if (user.role === "viewer") throw new HttpError(403, "Review access is required.");
+      const query = fleetInputSchemas["e2e.fleet.events"].safeParse(Object.fromEntries(params));
+      if (!query.success) throw invalid();
+      return json(res, 200, await fleetEvents(query.data.jobId, config));
+    }
+    if (post && path === "/api/command") {
+      if (url.search) throw invalid();
+      const parsed = fleetInputSchemas["e2e.fleet.command"].safeParse(await body(req));
+      if (!parsed.success) throw invalid();
+      const { command } = parsed.data;
+      const action = command.action === "review" ? command.decision : command.action;
+      const fields = {
+        actor: user.id,
+        provider: user.provider,
+        action,
+        resource: "worker" in command ? command.worker : command.jobId,
+      };
+      try {
+        if (config.access !== "operator" || !fleetAllowed(user.role, command.action))
+          throw new HttpError(403, "Insufficient Fleet permissions.");
+        const result = await fleetCommand(command, config);
+        audit({ ...fields, outcome: "allowed", jobId: result.jobId });
+        live.refresh();
+        return json(res, 200, result);
+      } catch (e) {
+        audit({
+          ...fields,
+          outcome: e instanceof HttpError && e.status === 403 ? "denied" : "failed",
+        });
+        throw e;
+      }
+    }
+    throw missing();
+  }
+  return {
+    close() {
+      live.close();
+      auth.clear();
+    },
+    handle(req: IncomingMessage, res: ServerResponse) {
+      void dispatch(req, res).catch((e) => {
+        if (res.destroyed || res.headersSent) {
+          res.destroy();
+          return;
+        }
+        if (e instanceof HttpError) json(res, e.status, { error: e.message });
+        else json(res, 500, { error: "Fleet is unavailable." });
+      });
+    },
+  };
+}
+export async function startFleetWeb(options: Options) {
+  validate(options);
+  if (!(await lstat(join(options.assets, "fleet.html"))).isFile())
+    throw Error("Build the Fleet website first.");
+  let handlers: ReturnType<typeof routes> | undefined;
+  const server = createServer(
+    { headersTimeout: 10000, requestTimeout: 15000, maxHeaderSize: 16384 },
+    (req, res) => {
+      if (!handlers) {
+        res.writeHead(503);
+        res.end();
+        return;
+      }
+      handlers.handle(req, res);
+    },
+  );
+  server.listen(options.port ?? 8791, options.host ?? "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw Error("Fleet could not listen.");
+    const origin = options.config.origin ?? "http://127.0.0.1:" + address.port;
+    handlers = routes(options, origin);
+    return {
+      origin,
+      port: address.port,
+      async close() {
+        handlers?.close();
+        server.close();
+        server.closeAllConnections();
+        await once(server, "close");
+      },
+    };
+  } catch (e) {
+    server.close();
+    throw e;
+  }
+}

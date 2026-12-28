@@ -1,0 +1,11 @@
+<resources>
+    <color name="accent">#7CE3CD</color>
+    <color name="panel">#153932</color>
+    <color name="page">#101918</color>
+    <color name="onAccent">#102B24</color>
+    <color name="problem">#FFA796</color>
+    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:windowBackground">@color/page</item>
+    </style>
+</resources>

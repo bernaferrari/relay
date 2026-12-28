@@ -2,12 +2,13 @@
 
 Use one E2E project and one [suite file](SUITE.md) as you add hardware. A shard is a batch of tests that runs on one desktop. Each Mac runs one E2E worker. Only the complete report decides whether the suite passed.
 
-| What you have                    | How to run                                                                         | What happens when a Mac is missing                |
-| -------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------- |
-| No test hardware                 | Preview the suite or rehearse on a development machine                             | Estimates and local fixture results only          |
-| One Mac                          | Run a cycle using a local results directory                                        | A logged-in session must be available             |
-| Macs with shared private storage | Run a cycle with a unique slot per Mac                                             | Available workers can pull unclaimed shards       |
-| CI jobs with separate disks      | [Distribute one plan and collect results](#private-ci-without-a-shared-filesystem) | Fixed assignments stay missing and block the gate |
+| What you have                    | How to run                                                                         | What happens when a Mac is missing                                      |
+| -------------------------------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| No test hardware                 | Preview the suite or rehearse on a development machine                             | Estimates and local fixture results only                                |
+| One Mac                          | Run a cycle using a local results directory                                        | A logged-in session must be available                                   |
+| Macs with a private network      | [Self-host the coordinator](HOST.md) and start a worker on each Mac                | Reservations expire before launch. Interrupted launches require review. |
+| Macs with shared private storage | Run a cycle with a unique slot per Mac                                             | Available workers can pull unclaimed shards                             |
+| CI jobs with separate disks      | [Distribute one plan and collect results](#private-ci-without-a-shared-filesystem) | Fixed assignments stay missing and block the gate                       |
 
 Use [history](HISTORY.md) to compare up to 30 runs across these execution modes. Keep rehearsals in a separate directory from the application suite.
 

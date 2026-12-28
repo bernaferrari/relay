@@ -143,6 +143,7 @@ function fromAppIds(appIds: readonly string[]): AppScope {
 
 function isWorkspaceRoute(pathname: string): boolean {
   return (
+    pathname === "/fleet" ||
     pathname === "/devices" ||
     pathname.startsWith("/devices/") ||
     pathname === "/accounts" ||

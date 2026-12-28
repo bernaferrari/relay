@@ -24,6 +24,7 @@ const deepLinks = [
   "/runs",
   "/runs/run-1",
   "/batches/batch-1",
+  "/fleet",
   "/devices",
   "/devices/device-1",
   "/settings/general",

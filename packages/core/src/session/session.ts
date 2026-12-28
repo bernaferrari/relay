@@ -49,6 +49,7 @@ import { projectPersistedAppMapRun } from "../app-map/app-map-run-history.js";
 import { applyCaptureReferences } from "../capture/capture-references.js";
 import { captureReviewQueueForRun } from "../capture/capture-review-queue.js";
 import { JobRegistry } from "../job/job-registry.js";
+import { sessionPhoneLease } from "./session-verification-phones.js";
 import { releaseTargetControl, reserveTargetControl } from "../target/target-control.js";
 import {
   acquireSessionUnsignedBrowserOverlap,
@@ -274,6 +275,7 @@ export function prepareJobBatch(inputs: readonly SessionBatchInput[]): DeferredS
                   finishPreExecutionFailure(
                     job,
                     `Durable worker dispatch failed: ${error instanceof Error ? error.message : String(error)}`,
+                    isJobCancellation(error),
                   ),
                 onDurabilityFailure: (error) =>
                   publish({
@@ -338,24 +340,33 @@ const commitTerminalRun = async (job: TestJob, log: (line: string) => void) => {
 /** Finish a job before creating a device client. Queue admission is
  * synchronous; this protects a long-waiting job from stale frozen evidence or
  * a durable-dispatch failure without sending another input to the target. */
-async function finishPreExecutionFailure(job: TestJob, error: string): Promise<void> {
+async function finishPreExecutionFailure(
+  job: TestJob,
+  error: string,
+  cancelled = false,
+): Promise<void> {
   job.startedAt = now();
-  job.finishedAt = job.startedAt;
-  job.status = "error";
-  job.error = error;
-  job.errorCode = classifySessionError(job.error);
-  job.logs.push(`==> FAIL: ${job.error}`);
-  setOutcome(job);
-  await commitTerminalRun(job, (line) => job.logs.push(line));
-  publish({
-    type: "job.finished",
-    at: job.finishedAt,
-    jobId: job.id,
-    action: job.action,
-    ok: false,
-    error: job.error,
-    durationMs: 0,
-  });
+  if (cancelled) {
+    finalizeCancelledJob(job);
+    await commitTerminalRun(job, (line) => job.logs.push(line));
+  } else {
+    job.finishedAt = job.startedAt;
+    job.status = "error";
+    job.error = error;
+    job.errorCode = classifySessionError(job.error);
+    job.logs.push(`==> FAIL: ${job.error}`);
+    setOutcome(job);
+    await commitTerminalRun(job, (line) => job.logs.push(line));
+    publish({
+      type: "job.finished",
+      at: job.finishedAt,
+      jobId: job.id,
+      action: job.action,
+      ok: false,
+      error: job.error,
+      durationMs: 0,
+    });
+  }
   if (job.targetContext.kind === "device") {
     releaseTargetControl(job.targetContext.serial, job.id);
   }
@@ -567,8 +578,12 @@ async function executeJobOnTarget(
   const id = job.id;
   ensureControl(id);
   const validateLease = createJobLeaseValidator(job);
-  if (validateLease) {
-    setControlValidator(id, validateLease);
+  const phoneLease = sessionPhoneLease(job);
+  if (validateLease || phoneLease) {
+    setControlValidator(id, async () => {
+      await validateLease?.();
+      phoneLease?.assertActive();
+    });
     try {
       await cooperativeCheckpoint(id);
     } catch (error) {
@@ -684,6 +699,7 @@ async function executeJobOnTarget(
     const heartbeat = setInterval(() => {
       try {
         durableHeartbeat?.();
+        phoneLease?.assertActive();
         throwIfCancelled(id);
       } catch (err) {
         pendingCancel = err instanceof Error ? err : new Error(String(err));
@@ -707,6 +723,7 @@ async function executeJobOnTarget(
         );
       }
       if (pendingCancel) throw pendingCancel;
+      phoneLease?.assertActive();
     } finally {
       clearInterval(heartbeat);
     }

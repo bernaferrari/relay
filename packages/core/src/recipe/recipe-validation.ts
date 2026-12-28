@@ -29,6 +29,7 @@ import type { HumanCheckpointReason, RecipeStep, StepTarget } from "@relay/proto
 import {
   sequenceAfterIsPlaceholder,
   isVerificationPhoneAlias,
+  isLabSms,
   validPhoneCheckpoint,
   phoneCheckpointMessage,
 } from "@relay/protocol";
@@ -518,9 +519,10 @@ export function validateRecipeSteps(steps: unknown): RecipeStep[] {
           };
         }
         if (
-          raw.verificationPhone !== undefined &&
+          (raw.verificationPhone !== undefined || raw.labSms !== undefined) &&
           !validPhoneCheckpoint({
             verificationPhone: raw.verificationPhone,
+            labSms: raw.labSms,
             reason: raw.reason,
             verifyAfter,
             optional: raw.optional,
@@ -530,6 +532,7 @@ export function validateRecipeSteps(steps: unknown): RecipeStep[] {
         const step: Extract<RecipeStep, { kind: "pause" }> = {
           kind: "pause",
           message: raw.message,
+          ...(isLabSms(raw.labSms) ? { labSms: raw.labSms } : {}),
           ...(isVerificationPhoneAlias(raw.verificationPhone)
             ? { verificationPhone: raw.verificationPhone }
             : {}),

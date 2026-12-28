@@ -8,6 +8,8 @@
     "scripts/audit.ts",
     "scripts/history.ts",
     "scripts/fleet.ts",
+    "scripts/host.ts",
+    "scripts/host-rehearse.ts",
     "scripts/investigate.ts",
     "scripts/repair.ts",
     "scripts/monitor.ts",

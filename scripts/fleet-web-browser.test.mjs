@@ -1,0 +1,277 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { request } from "node:http";
+import { createServer } from "node:https";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import AxeBuilder from "@axe-core/playwright";
+import { resolveBrowserExecutable } from "../packages/core/src/browser/browser-executable.ts";
+import { startFleetWeb } from "../packages/server/src/fleet-web/gateway.ts";
+import { identityFixture } from "../packages/server/src/fleet-web/identity-fixture.test-helper.ts";
+import { rehearsal } from "./fleet-web-rehearsal.mjs";
+
+const root = join(import.meta.dirname, "..");
+const { chromium } = createRequire(join(root, "packages/e2e/package.json"))("playwright-core");
+const assets = join(root, "packages/app/out/fleet");
+
+// Exercise Secure cookies, real HTTPS redirects, the production bundle and SSE.
+// Only the two identity providers are simulated. Never contact external issuers.
+async function hosted(tmp, credential, cleanup) {
+  const mock = await identityFixture();
+  const cert = join(tmp, "cert.pem"),
+    key = join(tmp, "key.pem");
+  execFileSync(
+    "openssl",
+    [
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-keyout",
+      key,
+      "-out",
+      cert,
+      "-days",
+      "1",
+      "-subj",
+      "/CN=127.0.0.1",
+    ],
+    { stdio: "ignore" },
+  );
+  const proxy = createServer(
+    { key: await readFile(key), cert: await readFile(cert) },
+    (req, res) => {
+      const upstream = request(
+        {
+          host: "127.0.0.1",
+          port: web.port,
+          path: req.url,
+          method: req.method,
+          headers: req.headers,
+        },
+        (response) => {
+          // Handle only the outbound authorization redirect here, before the
+          // browser follows it. The browser still receives both real cookies.
+          const target = response.headers.location;
+          if (target?.startsWith("https://")) {
+            const p = [mock.google, mock.okta].find((provider) =>
+              target.startsWith(provider.issuer + "/authorize?"),
+            );
+            assert.ok(p);
+            const claims =
+              p.id === "google"
+                ? { email: "admin@example.test", email_verified: true, hd: "example.test" }
+                : { groups: ["QA"] };
+            response.headers.location =
+              origin + "/auth/callback/" + p.id + "?" + mock.authorize(target, claims);
+          }
+          res.writeHead(response.statusCode, response.headers);
+          response.pipe(res);
+        },
+      );
+      res.on("close", () => upstream.destroy());
+      upstream.on("error", () => res.destroy());
+      req.pipe(upstream);
+    },
+  );
+  proxy.listen(0, "127.0.0.1");
+  await once(proxy, "listening");
+  cleanup.defer(() => {
+    proxy.close();
+    proxy.closeAllConnections();
+  });
+  const origin = "https://127.0.0.1:" + proxy.address().port;
+  let offset = 0;
+  const web = await startFleetWeb({
+    now: () => Date.now() + offset,
+    assets,
+    port: 0,
+    transport: mock.transport,
+    audit: () => {},
+    config: {
+      credential,
+      access: "operator",
+      workspace: "Quality Engineering",
+      origin,
+      providers: [mock.google, mock.okta],
+    },
+  });
+  cleanup.defer(() => web.close());
+  return {
+    origin,
+    expire: () => {
+      offset += 9 * 60 * 60 * 1000;
+    },
+  };
+}
+async function check(page, label) {
+  await page.evaluate(() => document.fonts.ready);
+  assert.equal(
+    await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+    true,
+    label,
+  );
+  if (process.env.FLEET_WEB_PROOF)
+    await page.screenshot({ path: join(process.env.FLEET_WEB_PROOF, label + ".png") });
+  const { violations } = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+    .analyze();
+  const errors = violations.map((v) => [
+    v.id,
+    v.nodes.slice(0, 3).map((node) => [node.target, node.failureSummary]),
+  ]);
+  assert.deepEqual(errors, [], label);
+}
+
+test("Web sign-in, tracked rerun, live viewer, investigation and offline controls", async (t) => {
+  const cleanup = new AsyncDisposableStack();
+  t.after(() => cleanup.disposeAsync());
+  const tmp = await mkdtemp(join(await realpath(tmpdir()), "relay-web-browser-"));
+  cleanup.defer(() => rm(tmp, { recursive: true, force: true }));
+  const trial = await rehearsal(tmp, cleanup, true);
+  assert.ok(trial.url);
+  const demo = await fetch(trial.url + "/api/session");
+  assert.equal((await demo.json()).user.role, "admin");
+  assert.ok((await (await fetch(trial.url)).text()).includes("<title>Relay Fleet</title>"));
+  const host = await hosted(tmp, trial.operator, cleanup);
+  const local = await startFleetWeb({
+    assets,
+    port: 0,
+    config: { credential: trial.viewer, access: "viewer", workspace: "Local Fleet" },
+  });
+  cleanup.defer(() => local.close());
+  const { path, configured } = resolveBrowserExecutable();
+  assert.ok(!configured || path);
+  const browser = await chromium.launch({ executablePath: path, headless: true });
+  cleanup.defer(() => browser.close());
+  const errors = [];
+  const newPage = async () => {
+    const context = await browser.newContext({
+      viewport: { width: 1200, height: 850 },
+      ignoreHTTPSErrors: true,
+      colorScheme: "light",
+    });
+    const page = await context.newPage();
+    page.on("pageerror", (error) => errors.push(error.message));
+    if (process.env.FLEET_WEB_PROOF)
+      page.on("response", (r) => {
+        if (r.status() >= 300) console.log(new URL(r.url()).pathname, r.status());
+      });
+    page.setDefaultTimeout(20000);
+    return page;
+  };
+  const page = await newPage();
+  const viewer = await newPage();
+  if (process.env.FLEET_WEB_PROOF)
+    cleanup.defer(async () => {
+      for (const [i, p] of [page, viewer].entries())
+        await p
+          .screenshot({ path: join(process.env.FLEET_WEB_PROOF, "last" + i + ".png") })
+          .catch(() => {});
+    });
+  const button = (name, p = page) => p.getByRole("button", { name, exact: true });
+  const details = (p) => p.getByRole("region", { name: "Selection details" });
+  const nav = (name, p = page) =>
+    p.getByRole("navigation", { name: "Fleet views" }).getByRole("link", { name }).click();
+  const dialog = page.getByRole("dialog");
+  async function confirm(name) {
+    await dialog.getByRole("button", { name, exact: true }).click();
+    await dialog.waitFor({ state: "hidden" });
+  }
+
+  await page.goto(host.origin + "/fleet?view=runs&item=rehearsal");
+  const google = page.getByRole("link", { name: "Continue with Google Workspace" });
+  await google.waitFor();
+  await check(page, "sign-in");
+  await google.click();
+  await button("Account · Administrator").waitFor();
+  await button("Rerun tests").waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("item"), "rehearsal");
+  await check(page, "runs");
+  const stream = viewer.waitForResponse(local.origin + "/api/live");
+  await viewer.goto(local.origin);
+  assert.equal((await stream).headers()["content-type"], "text/event-stream");
+  await viewer.getByText(/Live.*Read only/u).waitFor();
+  assert.equal(await button("Rerun tests", viewer).count(), 0);
+  await viewer
+    .getByRole("button", { name: /View results for batch/ })
+    .first()
+    .click();
+  await details(viewer)
+    .getByText(/Match test IDs/)
+    .waitFor();
+  await details(viewer)
+    .locator("code")
+    .filter({ hasText: /^[a-f0-9]{64}$/ })
+    .first()
+    .waitFor();
+  await details(viewer).locator("code").first().scrollIntoViewIfNeeded();
+  await check(viewer, "results");
+  await button("Rerun tests").click();
+  await confirm("Rerun tests");
+  await page.waitForURL((url) => url.searchParams.get("item")?.startsWith("rerun-"));
+  const rerun = new URL(page.url()).searchParams.get("item");
+  const activity = details(page).getByText("Run activity", { exact: true });
+  await activity.click();
+  await details(page)
+    .getByText(/Batch failed/)
+    .first()
+    .waitFor({ timeout: 90000 });
+  await activity.click();
+  await details(page).getByRole("heading", { name: "Rerun of rehearsal" }).scrollIntoViewIfNeeded();
+  await details(page).getByText("Failed", { exact: true }).first().waitFor();
+  await viewer.getByTitle(rerun, { exact: true }).first().waitFor();
+  await details(page).getByText("19 passed", { exact: true }).waitFor();
+  await details(page).getByText("1 needs review", { exact: true }).waitFor();
+  await check(page, "rerun");
+  await nav("Investigations");
+  await button("Assign owner").click();
+  await dialog.getByRole("textbox", { name: /Owner/ }).fill("desktop-team");
+  await confirm("Save owner");
+  await nav("Investigations", viewer);
+  await details(viewer).getByText("desktop-team", { exact: true }).waitFor();
+  await nav("Workers");
+  await nav("Workers", viewer);
+  await button("Pause worker").click();
+  await confirm("Pause worker");
+  await details(viewer).getByText("Paused", { exact: true }).waitFor();
+  assert.equal(await button("Enable worker", viewer).count(), 0);
+  await button("Enable worker").click();
+  await confirm("Enable worker");
+  await button("Use dark theme").click();
+  await page.setViewportSize({ width: 375, height: 812 });
+  await check(page, "mobile-workers");
+  await button("Account · Administrator").click();
+  await button("Sign out").click();
+  await google.waitFor();
+  assert.equal(await page.getByRole("alert").count(), 0);
+  await check(page, "mobile-sign-in");
+  await page.getByRole("link", { name: "Continue with Okta" }).click();
+  await button("Account · Operator").waitFor();
+  await nav("Runs");
+  await page.getByTitle(rerun, { exact: true }).first().click();
+  await button("Rerun tests").waitFor();
+  await check(page, "mobile-runs");
+  await nav("Workers");
+  await page.getByText("mac-1", { exact: true }).first().click();
+  await details(page).getByText("Ready", { exact: true }).waitFor();
+  assert.equal(await button("Pause worker").count(), 0);
+  await trial.shutdown();
+  await page.getByText("Fleet status unavailable").waitFor();
+  await nav("Runs");
+  await page.getByTitle(rerun, { exact: true }).first().click();
+  assert.equal(await button("Rerun tests").count(), 0);
+  host.expire();
+  await google.waitFor();
+  await page
+    .getByRole("alert")
+    .getByText(/Your session ended/)
+    .waitFor();
+  assert.equal(await details(page).count(), 0);
+  assert.deepEqual(errors, []);
+});

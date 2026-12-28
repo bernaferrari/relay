@@ -1,0 +1,27 @@
+[Unit]
+Description=Relay Fleet Web
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+User=relay-web
+Group=relay-web
+WorkingDirectory=/opt/relay-web
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node /opt/relay-web/fleet.mjs --assets /opt/relay-web/dist-fleet --config /etc/relay-web/web.json
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

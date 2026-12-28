@@ -5,6 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./host-bridge": "./src/host-bridge.ts",
+    "./qa-lab": "./src/qa-lab.ts",
     "./browser-sign-in": "./src/browser-sign-in.ts"
   },
   "scripts": {
@@ -16,7 +18,9 @@
   },
   "dependencies": {
     "@relay/protocol": "workspace:*",
-    "playwright-core": "^1.66.1"
+    "@relay/qa-lab": "workspace:*",
+    "playwright-core": "^1.66.1",
+    "postgres": "4.4.0"
   },
   "devDependencies": {
     "@e2e-dev/desktop": "0.1.1",

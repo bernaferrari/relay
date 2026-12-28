@@ -1,6 +1,7 @@
 import * as z from "zod/v4";
 import {
   isVerificationPhoneAlias,
+  labSmsSchema,
   validPhoneCheckpoint,
   phoneCheckpointMessage,
 } from "../recipe/verification-phone.js";
@@ -299,6 +300,7 @@ export const appMapScenarioTestStepUnion = z.lazy(() =>
               ])
               .optional(),
             verificationPhone: z.string().refine(isVerificationPhoneAlias).optional(),
+            labSms: labSmsSchema.optional(),
             resumeLabel: z.string().optional(),
             timeoutMs: z.number().optional(),
             verifyAfter: z

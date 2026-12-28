@@ -5,7 +5,7 @@ import { operationDefinition } from "../operations.js";
 import type { AppMapScenarioTestStep } from "../test/test-intent.js";
 import type { RecipeStep } from "../recipes.js";
 import { recipeStepSchema } from "./recipe-step-schema.js";
-import { isVerificationPhoneAlias, validPhoneCheckpoint } from "./verification-phone.js";
+import { isLabSms, isVerificationPhoneAlias, validPhoneCheckpoint } from "./verification-phone.js";
 
 const pause = {
   kind: "pause",
@@ -129,6 +129,105 @@ test("no schema accepts a phone checkpoint without a positive, identifiable sign
           edits: [{ kind: "step.patch", stepId: manual.id, patch: { binding: step.binding } }],
         }),
       description,
+    );
+  }
+});
+
+test("automatic verification preserves only the staging control labels across saves, edits and recipes", () => {
+  for (const labSms of [
+    { fieldLabel: "Verification code" },
+    { fieldLabel: "Código de prueba", submitLabel: "Comprobar" },
+    { fieldLabel: "確証コード", submitLabel: "x".repeat(128) },
+  ]) {
+    const auto = { ...pause, labSms };
+    const step = { ...manual, binding: { ...manual.binding, labSms } };
+    const change = {
+      ...request,
+      edits: [{ kind: "step.bind", stepId: manual.id, binding: step.binding }],
+    };
+    const value = {
+      ...request,
+      test: { kind: "scenario", intentSchemaVersion: 1, name: "Sign in", steps: [step] },
+    };
+    assert.equal(isLabSms(labSms), true);
+    assert.equal(validPhoneCheckpoint(auto), true);
+    assert.deepEqual(appMapScenarioTestStepSchema.parse(step), step);
+    assert.deepEqual(recipeStepSchema.parse(auto), auto);
+    assert.deepEqual(save.parse(value), value);
+    assert.deepEqual(edit.parse(change), change);
+  }
+});
+
+test("automatic verification rejects arbitrary payloads and ambiguous, dynamic or private labels", () => {
+  for (const labSms of [
+    null,
+    "Code",
+    {},
+    { submitLabel: "Verify" },
+    { fieldLabel: "Code", code: "anything" },
+    { fieldLabel: "Code", phoneNumber: "anything" },
+    { fieldLabel: "Code", submitLabel: "CODE" },
+    { fieldLabel: "Test code", submitLabel: "Test   code" },
+    { fieldLabel: "Code", submitLabel: "Ｃｏｄｅ" },
+    ...[
+      "",
+      "  ",
+      " Test",
+      "123456",
+      "Code 123456",
+      "Code 123 456",
+      "Code １２３ ４５６",
+      "＄OTP",
+      "Code\ufe0f",
+      "{{otp}}",
+      "$OTP",
+      "secret:otp",
+      "a@b.test",
+      "\nCode",
+      "Test\u200b",
+      "x".repeat(129),
+    ].flatMap((label) => [{ fieldLabel: label }, { fieldLabel: "Code", submitLabel: label }]),
+  ]) {
+    assert.equal(isLabSms(labSms), false);
+    assert.equal(validPhoneCheckpoint({ ...pause, labSms }), false);
+    assert.equal(recipeStepSchema.safeParse({ ...pause, labSms }).success, false);
+    const binding = { ...manual.binding, labSms };
+    assert.equal(appMapScenarioTestStepSchema.safeParse({ ...manual, binding }).success, false);
+    assert.throws(() =>
+      edit.parse({ ...request, edits: [{ kind: "step.bind", stepId: manual.id, binding }] }),
+    );
+  }
+});
+
+test("the lab requires a reserved phone and distinct, positive sign-in proof", () => {
+  const labSms = { fieldLabel: "Code", submitLabel: "Verify" };
+  assert.equal(
+    validPhoneCheckpoint({
+      ...pause,
+      labSms,
+      verifyAfter: { target: { ref: "@e21", identifier: "profile" } },
+    }),
+    true,
+  );
+  for (const patch of [
+    { verificationPhone: undefined },
+    { verificationPhone: "" },
+    { verifyAfter: undefined },
+    { optional: true },
+    { reason: "review" },
+    { verifyAfter: { target: { label: "My account" }, condition: "gone" } },
+    { verifyAfter: { target: { label: "code" } } },
+    { verifyAfter: { target: { ref: "@e21" } } },
+    { verifyAfter: { target: { text: "Verify" } } },
+    { verifyAfter: { target: { label: "{{proof}}" } } },
+  ]) {
+    const auto = { ...pause, labSms, ...patch };
+    assert.equal(validPhoneCheckpoint(auto), false);
+    assert.equal(recipeStepSchema.safeParse(auto).success, false);
+    const binding = { status: "resolved", ...auto };
+    assert.equal(appMapScenarioTestStepSchema.safeParse({ ...manual, binding }).success, false);
+    assert.throws(() =>
+      edit.parse({ ...request, edits: [{ kind: "step.bind", stepId: manual.id, binding }] }),
     );
   }
 });

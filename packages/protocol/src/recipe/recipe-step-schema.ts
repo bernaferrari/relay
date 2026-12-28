@@ -1,6 +1,7 @@
 import * as z from "zod/v4";
 import {
   isVerificationPhoneAlias,
+  labSmsSchema,
   validPhoneCheckpoint,
   phoneCheckpointMessage,
 } from "../recipe/verification-phone.js";
@@ -597,6 +598,7 @@ const recipeStepSchemaUnion = z.union([
         ])
         .optional(),
       verificationPhone: z.string().refine(isVerificationPhoneAlias).optional(),
+      labSms: labSmsSchema.optional(),
       resumeLabel: z.string().optional(),
       timeoutMs: z.number().optional(),
       verifyAfter: z

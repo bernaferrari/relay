@@ -3,7 +3,7 @@ import { libraryRowSurface } from "../components/library-row-styles";
 /** @jsxImportSource react */
 import { isGoalScratchTarget } from "../data/target-presentation";
 import { Badge } from "@relay/ui-react/components/badge";
-import { Button } from "@relay/ui-react/components/button";
+import { Button, buttonVariants } from "@relay/ui-react/components/button";
 import {
   Collapsible,
   CollapsibleContent,
@@ -17,6 +17,7 @@ import {
   CircleHelp,
   Plus,
   RotateCw,
+  Server,
   Smartphone,
   Tablet,
 } from "lucide-react";
@@ -435,10 +436,13 @@ export function DevicesPage() {
           description={
             catalogEmpty
               ? "Choose New browser to test a website, or connect a phone or tablet to test an app."
-              : "Phones, tablets, and browsers Relay can control. Record a test when you’re ready."
+              : "Choose a phone, tablet, or browser to record a test."
           }
           actions={
             <div className="flex flex-wrap items-center gap-2">
+              <Link className={buttonVariants({ variant: "outline" })} to="/fleet">
+                <Server aria-hidden="true" /> Fleet
+              </Link>
               <BrowserSignInImport service={browserSpacesService} spaces={spaces.data ?? []} />
               {!devices.isError ? (
                 <Button

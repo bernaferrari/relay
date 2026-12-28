@@ -1,0 +1,28 @@
+[Unit]
+Description=Cloud SQL Auth Proxy for the Relay coordinator
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+User=relay-proxy
+Group=relay-proxy
+WorkingDirectory=/opt/relay/packages/e2e
+# Replace this public identifier in your deployment copy. Never paste a key or DSN.
+Environment=CLOUD_SQL_INSTANCE=PROJECT_ID:REGION:INSTANCE
+ExecStartPre=/usr/bin/node deploy/google-cloud/check.mjs proxy
+ExecStart=/usr/local/bin/cloud-sql-proxy --private-ip --address=127.0.0.1 --port=5433 --run-connection-test ${CLOUD_SQL_INSTANCE}
+Restart=on-failure
+RestartSec=15
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

@@ -459,8 +459,8 @@ describe("shell overlays", () => {
     await settle();
 
     expect(document.body.textContent).toContain("Couldn’t load activity");
-    const retry = [...document.querySelectorAll("button")].find((button) =>
-      button.textContent?.includes("Try again"),
+    const retry = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+      (button) => button.textContent?.trim() === "Try again",
     );
     expect(retry).toBeTruthy();
     const before = reads;
@@ -508,6 +508,32 @@ describe("shell overlays", () => {
     await settle();
     expect(history.location.pathname).toBe("/runs");
     expect(history.location.search).toBe("?view=failed");
+  });
+
+  it("opens Fleet from the command palette by searching for workers", async () => {
+    const history = await renderShell({});
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }),
+      );
+    });
+    await settle();
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="Search commands"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        input,
+        "workers",
+      );
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await settle();
+    const fleet = [...document.querySelectorAll<HTMLButtonElement>('[role="listbox"] button')].find(
+      (b) => b.textContent?.includes("Fleet"),
+    );
+    expect(fleet).toBeTruthy();
+    await act(async () => fleet!.click());
+    await settle();
+    expect(history.location.pathname).toBe("/fleet");
   });
 
   it("searches tests beyond the first thirty catalog entries", async () => {

@@ -14,6 +14,7 @@ export type RoutePattern =
   | "/runs"
   | "/runs/:runId"
   | "/batches/:batchId"
+  | "/fleet"
   | "/devices"
   | "/devices/:deviceId"
   | "/settings/general"
@@ -219,6 +220,11 @@ export const ROUTE_DEFINITIONS = [
     "status",
     "view",
     "returnTo",
+  ]),
+  d("/fleet", "/devices", "Fleet", "Device", "devices", "inspect-device", [
+    "view",
+    "item",
+    "filter",
   ]),
   d("/devices", "/tests", "Devices", "Device", "devices", "connect-device", [
     "status",
