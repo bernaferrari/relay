@@ -221,12 +221,15 @@ test("validation seams preserve selector evidence and device-step parsing", () =
       ],
     },
   );
-  assert.deepEqual(parseDeviceRecipeStep({ action: "open", app: "com.example.app" }, "app", 1), {
-    kind: "app",
-    action: "open",
-    app: "com.example.app",
-  });
-  assert.equal(parseDeviceRecipeStep({}, "sleep", 1), undefined);
+  assert.deepEqual(
+    parseDeviceRecipeStep({ kind: "app", action: "open", app: "com.example.app" }, 1),
+    {
+      kind: "app",
+      action: "open",
+      app: "com.example.app",
+    },
+  );
+  assert.equal(parseDeviceRecipeStep({ kind: "sleep", ms: 1 }, 1), undefined);
 });
 
 test("session factory freezes target selection behind an injected transport projection", () => {

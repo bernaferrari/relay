@@ -5,7 +5,7 @@ import type {
   OfflineTestPreflightRawVariantScope,
   StepTarget,
 } from "@relay/protocol";
-import { preflightSemanticActivation } from "../device/device-target-resolution.js";
+import { preflightSemanticActivation } from "../device/semantic-activation-preflight.js";
 import type { SnapshotNode } from "../device/device.js";
 import type { OfflineTestPreflightRawSource } from "./offline-test-preflight-raw.js";
 import {

@@ -148,7 +148,6 @@ async function capturePhysicalIosCrashEvidence(
 
     let copied = 0;
     for (const entry of candidates) {
-      const target = path.join(destination, entry.name);
       try {
         await execFileAsync(
           "xcrun",
@@ -175,7 +174,6 @@ async function capturePhysicalIosCrashEvidence(
         // One unreadable entry must not block the remaining candidates.
         continue;
       }
-      void target;
     }
 
     if (copied === 0) {

@@ -103,26 +103,16 @@ async function withFakeGoIos(nextImage: () => Buffer, run: () => Promise<void>):
   await chmod(bin, 0o755);
   const previousBin = process.env.RELAY_GO_IOS_BIN;
   process.env.RELAY_GO_IOS_BIN = bin;
-  const previousImage = process.env.RELAY_FAKE_PNG_B64 ?? "";
+  const previousImage = process.env.FAKE_PNG_B64;
   try {
     // The shim reads its frame from the environment so each invocation can
     // observe a different screen.
-    const originalEnvWrite = process.env;
-    const envSetter = {
-      set(target: NodeJS.ProcessEnv, key: string, value: string | undefined) {
-        if (key === "FAKE_PNG_B64") return true;
-        return Reflect.set(target, key, value);
-      },
-    };
-    void envSetter;
-    void originalEnvWrite;
-    // Simpler: re-export the image before each call by wrapping run().
     process.env.FAKE_PNG_B64 = nextImage().toString("base64");
     await run();
   } finally {
     if (previousBin === undefined) delete process.env.RELAY_GO_IOS_BIN;
     else process.env.RELAY_GO_IOS_BIN = previousBin;
-    if (previousImage === "") delete process.env.FAKE_PNG_B64;
+    if (previousImage === undefined) delete process.env.FAKE_PNG_B64;
     else process.env.FAKE_PNG_B64 = previousImage;
     await rm(directory, { recursive: true, force: true });
   }
@@ -225,7 +215,7 @@ test("an advanced observation epoch invalidates the cache without sampling pixel
       fakePng("post-epoch").toString("base64"),
       "the observation must hold a freshly captured raster after the epoch advanced",
     );
-    void screenshotCount;
+    assert.equal(screenshotCount(), 0, "go-ios refreshes the raster without the SDK");
   } finally {
     resetTargetRuntimeReadiness();
     if (previousRuns === undefined) delete process.env.RELAY_RUNS_DIR;

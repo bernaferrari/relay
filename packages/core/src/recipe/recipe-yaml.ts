@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { isAlias, isMap, isNode, isScalar, isSeq, parseDocument, stringify } from "yaml";
 import { validateRecipeParameters, validateRecipeSteps } from "./recipe-validation.js";
 import { parseRecipeNetworkStubs } from "./recipe-network-stubs.js";
-import { assertStoredValueIsNotASecret } from "./recipe-validation-support.js";
+import { assertStoredValueIsNotASecret } from "./recipe-validation-secrets.js";
 import type { Recipe, RecipeParameter, RecipeStep } from "./recipes.js";
 import { CURRENT_RECORDING_FORMAT_VERSION } from "../authoring/recording-format.js";
 

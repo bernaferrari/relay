@@ -22,6 +22,7 @@ import {
 import { preflightCompiledAppMapTestOffline } from "../offline/offline-test-preflight.js";
 import { createAppMapTestExecutionIntent } from "../app-map/app-map-test-execution-intent.js";
 import type { AppMapCompiledTest } from "@relay/protocol";
+import { collectReportRuns } from "./run-store-list.js";
 import type { PersistedRun } from "./run-store.js";
 
 const matrix = {
@@ -379,6 +380,41 @@ test("summary migration preserves newer indexed state while filling missing line
   }
 });
 
+test("latest per test scopes before grouping, spans pages and respects companion identity", async () => {
+  const records = [
+    run("older", 1),
+    run("latest", 2),
+    run("foreign-project", 3, { projectId: "other" }),
+    run("foreign-owner", 4, { ownerId: "other" }),
+    run("standalone", 0, { action: "app-map:grok-ios:test:fast", artifacts: [] }),
+    run("rare", 0, { action: "app-map:grok-ios:test:rare", artifacts: [] }),
+    run("non-test", 8, { action: "system", artifacts: [] }),
+    companionRun("companion", 5),
+  ];
+  const input = {
+    rootDirectory: "/unused",
+    projectId: "project-a",
+    ownerId: "owner-a",
+    latestPerTest: true,
+    limit: 1,
+    loadRuns: async () => records,
+  };
+  const all = await listPersistedRunSummariesPageAtRoot(input);
+  assert.deepEqual(
+    all.runs.map((item) => item.id),
+    ["companion", "latest", "rare"],
+  );
+  assert.equal(all.totalCount, 3);
+  assert.equal(all.nextCursor, undefined);
+  const scoped = await listPersistedRunSummariesPageAtRoot({ ...input, appMapId: "grok-ios" });
+  assert.deepEqual(
+    scoped.runs.map((item) => item.id),
+    ["latest", "rare"],
+  );
+  assert.equal(scoped.totalCount, 2);
+  assert.equal(JSON.stringify(scoped).includes("Private runtime prompt"), false);
+});
+
 test("authenticated lineage pagination retains exact Project and owner fences", async () => {
   const records = [
     run("older", 1),
@@ -637,5 +673,27 @@ test("compares frozen setups across list backends and backfill without disclosin
       auth.runs.map((row) => row.sourceRevision),
     );
     assert.ok(!JSON.stringify(rows).includes(profile.name));
+  }
+});
+
+test("a full page of newer history cannot hide an older batch or mix owners", async () => {
+  const records = [
+    run("foreign", 6, { ownerId: "other" }),
+    run("newest", 5, { batchId: "other" }),
+    run("prior", 4, { batchId: "other" }),
+    run("second", 3),
+    run("older", 2, { batchId: "other" }),
+    run("first", 1),
+  ];
+  for (const historyLimit of [0, 1]) {
+    const selected = await collectReportRuns(records, {
+      batchId: "batch",
+      historyLimit,
+      visible: (record) => record.ownerId === "owner-a",
+    });
+    assert.deepEqual(
+      selected.map((item) => item.id),
+      [...(historyLimit ? ["newest"] : []), "second", "first"],
+    );
   }
 });

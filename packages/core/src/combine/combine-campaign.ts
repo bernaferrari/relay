@@ -416,7 +416,6 @@ export function applyCombineCampaignTriage(
     if (assignee === undefined) return next;
     if (assignee) return { ...next, assignee };
     const { assignee: _cleared, ...rest } = next;
-    void _cleared;
     return rest;
   });
   if (matched.size !== caseIds.length) {

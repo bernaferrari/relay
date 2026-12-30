@@ -11,7 +11,7 @@ import {
   resolveNamedControlOutcome,
   type NamedControlResolution,
 } from "./device-target-resolution.js";
-import { GroundingError } from "../discovery/grounding.js";
+import { GroundingError } from "../discovery/grounding-error.js";
 
 export type TextEntryTarget = {
   identifier?: string;

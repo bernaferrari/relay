@@ -1,3 +1,4 @@
+import { RunFailure } from "../run/run-failure.js";
 import type { RecipeStep } from "@relay/protocol";
 import { cooperativeCheckpoint, raceCancel } from "../execution/control.js";
 import {
@@ -30,7 +31,7 @@ const CLOCK_SKEW_MS = 30_000;
 
 type InboxAction = Extract<RecipeStep, { kind: "inbox" }>["action"];
 
-export class TestInboxStepError extends Error {
+export class TestInboxStepError extends RunFailure {
   constructor(
     readonly classification: "blocked" | "harness",
     readonly reason:
@@ -47,7 +48,14 @@ export class TestInboxStepError extends Error {
       | "open",
     message: string,
   ) {
-    super(message);
+    super(
+      classification === "harness"
+        ? "extraction-failed"
+        : reason === "missing-inbox" || reason === "revoked-inbox"
+          ? "inbox-unavailable"
+          : "inbox-blocked",
+      message,
+    );
     this.name = "TestInboxStepError";
   }
 }

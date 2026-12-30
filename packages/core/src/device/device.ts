@@ -20,7 +20,7 @@ import {
   nativeDevice,
 } from "./device-dispatch.js";
 import { type DeviceTextInputDependencies, typeDeviceText } from "./device-android-text.js";
-import { typeViaLiveIosListener } from "./device-text-entry.js";
+
 import {
   boundedAndroidTextEntrySnapshot,
   type AndroidTextEntryReceipt,
@@ -40,6 +40,7 @@ import {
   isIosSessionMissingSnapshotError,
   snapshotFromLiveIosRunnerListenerIfReady,
   tapViaLiveIosRunnerListener,
+  typeViaLiveIosRunnerListener,
 } from "../ios/ios-runner-listener-command.js";
 import { probeLiveIosRunnerListener } from "../ios/ios-runner-listener.js";
 import { isPhysicalRunnerRoute, resolveAppleControlRoute } from "../apple/apple-control-route.js";
@@ -84,11 +85,6 @@ export {
 export { selectedPlatform } from "../target/target-context.js";
 export * from "../android/android-app-build.js";
 
-export {
-  pressResolvedControl,
-  pressNamedControl,
-  androidNamedPressCompletedHandoff,
-} from "./device-resolved-control.js";
 import {
   center,
   INTERACTIVE_SNAPSHOT_ROLES,
@@ -97,7 +93,6 @@ import {
 import type { SemanticSnapshotTarget } from "./device-target-resolution.js";
 export {
   center,
-  preflightSemanticActivation,
   resolveFollowingRowControl,
   resolveNamedControl,
   resolveSnapshotTargetPoint,
@@ -106,10 +101,13 @@ export type {
   NamedControlMethod,
   NamedControlResolution,
   NamedControlTarget,
-  SemanticActivationPreflight,
   SnapshotTargetRegion,
 } from "./device-target-resolution.js";
 
+export {
+  preflightSemanticActivation,
+  type SemanticActivationPreflight,
+} from "./semantic-activation-preflight.js";
 export type DevicePlatform = "android" | "ios";
 export const PLATFORM = "android" as const;
 
@@ -524,6 +522,30 @@ export {
   swipeGesture,
 } from "./device-system-actions.js";
 
+async function typeViaLiveIosListener(text: string): Promise<boolean> {
+  if (selectedPlatform() !== "ios") return false;
+  let context: ReturnType<typeof currentTargetContext>;
+  try {
+    context = currentTargetContext();
+  } catch {
+    return false;
+  }
+  const typeRoute = resolveAppleControlRoute(context);
+  if (!isPhysicalRunnerRoute(typeRoute)) return false;
+  const live = await probeLiveIosRunnerListener(typeRoute.udid);
+  if (!live) return false;
+  const appBundleId = await rememberedTargetApplication(context);
+  const typeResult = await controlledMutation("type", () =>
+    typeViaLiveIosRunnerListener({
+      serial: typeRoute.udid,
+      text,
+      ...(appBundleId ? { appBundleId } : {}),
+    }),
+  );
+  noteDirectActuation("type", "listener", typeResult.runnerActuation);
+  return true;
+}
+
 export async function typeText(
   device: Device,
   text: string,
@@ -587,8 +609,6 @@ export async function pressText(
     });
   }
 }
-
-export { replaceText, replaceTextValue, type TextReplacementAdapter } from "./device-text-entry.js";
 
 export async function findClick(
   device: Device,

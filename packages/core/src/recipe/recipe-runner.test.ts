@@ -19,6 +19,7 @@ import {
   runCampaignCheck,
 } from "./recipe-runner-campaign-checks.js";
 import { IosSnapshotStaleAfterInputError } from "../ios/ios-snapshot-flight.js";
+import { RecipeAssertionError } from "./recipe-wait-policy.js";
 import { RecipeNavigationPrerequisiteError } from "./recipe-runner-campaign-support.js";
 
 it("recognizes right-to-left app locales for mirrored point fallbacks", () => {
@@ -39,6 +40,7 @@ import { registerEvaluationProvider } from "../evaluation/evaluation.js";
 import { saveRecipe, type RecipeStep } from "./recipes.js";
 import {
   clearControl,
+  compensatingCleanupIsArmed,
   cooperativeCheckpoint,
   JobCancelledError,
   requestCancel,
@@ -1360,6 +1362,7 @@ describe("runRecipeStep campaign check policy", () => {
           return true;
         },
       );
+      assert.equal(compensatingCleanupIsArmed(job.id), false);
     } finally {
       clearControl(job.id);
     }
@@ -3565,7 +3568,11 @@ describe("runRecipeStep expect-set", () => {
           },
           noLog,
         ),
-      /missing: Gallery; unexpected: Files, Photo or Video/,
+      (error: unknown) => {
+        assert.ok(error instanceof RecipeAssertionError);
+        assert.match(error.message, /missing: Gallery; unexpected: Files, Photo or Video/);
+        return true;
+      },
     );
   });
 

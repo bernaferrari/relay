@@ -1,10 +1,10 @@
 /**
  * Structured job reports for CI (JSON / JUnit) and product surfaces.
  */
-import type { JobStatus, TestJob } from "../session/session.js";
+import type { JobErrorCode, JobStatus, TestJob } from "../session/session-contract.js";
 import type { Glyph, StepKind } from "../trace/trace.js";
 import type { FailureCategory, RunOutcome, RunReview, TargetProfile } from "@relay/protocol";
-import { classifyRunOutcome } from "./outcomes.js";
+import { classifyRunOutcome, diagnosticText, knownRunFailure } from "./outcomes.js";
 
 const LOG_TAIL_CHARS = 2_000;
 
@@ -190,10 +190,12 @@ export function formatJsonReport(reports: JobReport[]): string {
   )}\n`;
 }
 
-export function classifyJobError(message: string): string {
-  const m = message.toLowerCase();
+export function classifyJobError(message: string, error?: unknown): JobErrorCode {
+  const known = knownRunFailure(error);
+  if (known) return known.errorCode;
+  const m = diagnosticText(message);
   if (
-    /no devices?|device (?:['"][^'"]+['"] )?(not found|missing|offline|unauthorized|disconnected)|not connected|unknown serial|no such device/.test(
+    /no devices?|device\s+(not found|missing|offline|unauthorized|disconnected)|not connected|unknown serial|no such device/.test(
       m,
     )
   ) {

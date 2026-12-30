@@ -1,309 +1,100 @@
 import type { RecipeStep } from "@relay/protocol";
-import { assertStoredValueIsNotASecret } from "./recipe-validation-support.js";
+import { assertStoredValueIsNotASecret } from "./recipe-validation-secrets.js";
+import {
+  isString,
+  isNumber,
+  isObject,
+  stepErr,
+  PARAMETER_NAME,
+} from "./recipe-validation-primitives.js";
 
-const PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_.-]*$/;
+type CampaignCheck = NonNullable<RecipeStep["check"]>;
 
-function isObject(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null;
+function checkedText(value: string, field: string, limit: number, index: number) {
+  const text = value.trim();
+  if (!text || text.length > limit)
+    throw stepErr(
+      index,
+      `check.${field} must be a non-empty string of at most ${limit} characters`,
+    );
+  return text;
 }
 
-function isNumber(v: unknown): v is number {
-  return typeof v === "number" && Number.isFinite(v);
+function parseRecovery(recovery: NonNullable<CampaignCheck["recovery"]>, index: number) {
+  const { groupId, recipeId, transitionId, coldRecipeId } = recovery;
+  return {
+    ...recovery,
+    groupId: checkedText(groupId, "recovery.groupId", 256, index),
+    recipeId: checkedText(recipeId, "recovery.recipeId", 512, index),
+    ...(transitionId !== undefined
+      ? { transitionId: checkedText(transitionId, "recovery.transitionId", 256, index) }
+      : {}),
+    ...(coldRecipeId !== undefined
+      ? { coldRecipeId: checkedText(coldRecipeId, "recovery.coldRecipeId", 512, index) }
+      : {}),
+  };
 }
 
-function isString(v: unknown): v is string {
-  return typeof v === "string";
-}
-
-function stepErr(index: number, why: string): Error {
-  return new Error(`step ${index}: ${why}`);
-}
-
-export function parseCampaignCheck(
-  raw: Record<string, unknown>,
-  index: number,
-): RecipeStep["check"] | undefined {
-  if (raw.check !== undefined) {
-    if (!isObject(raw.check)) throw stepErr(index, "check must be an object");
-    for (const key of Object.keys(raw.check)) {
-      if (
-        key !== "id" &&
-        key !== "title" &&
-        key !== "recovery" &&
-        key !== "transitionDependencies" &&
-        key !== "warmSourceScreenId" &&
-        key !== "cleanup"
-      ) {
-        throw stepErr(index, `check unknown field: ${key}`);
-      }
-    }
-    if (!isString(raw.check.id) || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/u.test(raw.check.id)) {
-      throw stepErr(index, "check.id must use letters, numbers, hyphens, and underscores only");
-    }
-    if (
-      !isString(raw.check.title) ||
-      !raw.check.title.trim() ||
-      raw.check.title.trim().length > 160
-    ) {
-      throw stepErr(index, "check.title must be a non-empty string of at most 160 characters");
-    }
-    if (raw.optional === true) {
-      throw stepErr(index, "check and optional cannot be combined");
-    }
-    let recovery: NonNullable<RecipeStep["check"]>["recovery"];
-    if (raw.check.recovery !== undefined) {
-      if (!isObject(raw.check.recovery)) {
-        throw stepErr(index, "check.recovery must be an object");
-      }
-      for (const key of Object.keys(raw.check.recovery)) {
-        if (
-          key !== "groupId" &&
-          key !== "recipeId" &&
-          key !== "transitionId" &&
-          key !== "mode" &&
-          key !== "coldRecipeId"
-        ) {
-          throw stepErr(index, `check.recovery unknown field: ${key}`);
-        }
-      }
-      if (
-        !isString(raw.check.recovery.groupId) ||
-        !raw.check.recovery.groupId.trim() ||
-        raw.check.recovery.groupId.trim().length > 256
-      ) {
-        throw stepErr(
-          index,
-          "check.recovery.groupId must be a non-empty string of at most 256 characters",
-        );
-      }
-      if (
-        !isString(raw.check.recovery.recipeId) ||
-        !raw.check.recovery.recipeId.trim() ||
-        raw.check.recovery.recipeId.trim().length > 512
-      ) {
-        throw stepErr(
-          index,
-          "check.recovery.recipeId must be a non-empty string of at most 512 characters",
-        );
-      }
-      if (
-        raw.check.recovery.transitionId !== undefined &&
-        (!isString(raw.check.recovery.transitionId) ||
-          !raw.check.recovery.transitionId.trim() ||
-          raw.check.recovery.transitionId.trim().length > 256)
-      ) {
-        throw stepErr(
-          index,
-          "check.recovery.transitionId must be a non-empty string of at most 256 characters",
-        );
-      }
-      if (raw.check.recovery.mode !== undefined && raw.check.recovery.mode !== "warm-transition") {
-        throw stepErr(index, 'check.recovery.mode must be "warm-transition"');
-      }
-      if (
-        raw.check.recovery.coldRecipeId !== undefined &&
-        (!isString(raw.check.recovery.coldRecipeId) ||
-          !raw.check.recovery.coldRecipeId.trim() ||
-          raw.check.recovery.coldRecipeId.trim().length > 512)
-      ) {
-        throw stepErr(
-          index,
-          "check.recovery.coldRecipeId must be a non-empty string of at most 512 characters",
-        );
-      }
-      recovery = {
-        groupId: raw.check.recovery.groupId.trim(),
-        recipeId: raw.check.recovery.recipeId.trim(),
-        ...(isString(raw.check.recovery.transitionId) && raw.check.recovery.transitionId.trim()
-          ? { transitionId: raw.check.recovery.transitionId.trim() }
-          : {}),
-        ...(raw.check.recovery.mode === "warm-transition"
-          ? { mode: "warm-transition" as const }
-          : {}),
-        ...(isString(raw.check.recovery.coldRecipeId)
-          ? { coldRecipeId: raw.check.recovery.coldRecipeId.trim() }
-          : {}),
-      };
-    }
-    let transitionDependencies:
-      | NonNullable<NonNullable<RecipeStep["check"]>["transitionDependencies"]>
-      | undefined;
-    if (raw.check.transitionDependencies !== undefined) {
-      if (!Array.isArray(raw.check.transitionDependencies)) {
-        throw stepErr(index, "check.transitionDependencies must be an array");
-      }
-      transitionDependencies = raw.check.transitionDependencies.map((value, dependencyIndex) => {
-        if (!isObject(value)) {
-          throw stepErr(
-            index,
-            `check.transitionDependencies[${dependencyIndex}] must be an object`,
-          );
-        }
-        for (const key of Object.keys(value)) {
-          if (
-            key !== "connectionId" &&
-            key !== "originScreenId" &&
-            key !== "destination" &&
-            key !== "expectedApp"
-          ) {
-            throw stepErr(
-              index,
-              `check.transitionDependencies[${dependencyIndex}] unknown field: ${key}`,
-            );
-          }
-        }
-        if (!isString(value.connectionId) || !value.connectionId.trim()) {
-          throw stepErr(
-            index,
-            `check.transitionDependencies[${dependencyIndex}].connectionId is required`,
-          );
-        }
-        if (!isString(value.originScreenId) || !value.originScreenId.trim()) {
-          throw stepErr(
-            index,
-            `check.transitionDependencies[${dependencyIndex}].originScreenId is required`,
-          );
-        }
-        if (!isObject(value.destination)) {
-          throw stepErr(
-            index,
-            `check.transitionDependencies[${dependencyIndex}].destination is required`,
-          );
-        }
-        const destination = value.destination;
-        for (const key of Object.keys(destination)) {
-          if (key !== "kind" && key !== "screenId") {
-            throw stepErr(
-              index,
-              `check.transitionDependencies[${dependencyIndex}].destination unknown field: ${key}`,
-            );
-          }
-        }
-        if (destination.kind !== "end" && destination.kind !== "screen") {
-          throw stepErr(
-            index,
-            `check.transitionDependencies[${dependencyIndex}].destination is invalid`,
-          );
-        }
-        const destinationScreenId = isString(destination.screenId)
-          ? destination.screenId.trim()
-          : undefined;
-        if (destination.kind === "screen" && !destinationScreenId) {
-          throw stepErr(
-            index,
-            `check.transitionDependencies[${dependencyIndex}].destination.screenId is required`,
-          );
-        }
-        if (
-          value.expectedApp !== undefined &&
-          (!isString(value.expectedApp) || !value.expectedApp.trim())
-        ) {
-          throw stepErr(
-            index,
-            `check.transitionDependencies[${dependencyIndex}].expectedApp must be a non-empty string`,
-          );
-        }
-        return {
-          connectionId: value.connectionId.trim(),
-          originScreenId: value.originScreenId.trim(),
-          destination:
-            destination.kind === "screen"
-              ? { kind: "screen" as const, screenId: destinationScreenId! }
-              : { kind: "end" as const },
-          ...(isString(value.expectedApp) ? { expectedApp: value.expectedApp.trim() } : {}),
-        };
-      });
-    }
-    let warmSourceScreenId: string | undefined;
-    if (raw.check.warmSourceScreenId !== undefined) {
-      if (
-        !isString(raw.check.warmSourceScreenId) ||
-        !raw.check.warmSourceScreenId.trim() ||
-        raw.check.warmSourceScreenId.trim().length > 96
-      ) {
-        throw stepErr(
-          index,
-          "check.warmSourceScreenId must be a non-empty string of at most 96 characters",
-        );
-      }
-      warmSourceScreenId = raw.check.warmSourceScreenId.trim();
-    }
-    let cleanup: NonNullable<RecipeStep["check"]>["cleanup"];
-    if (raw.check.cleanup !== undefined) {
-      if (!isObject(raw.check.cleanup)) {
-        throw stepErr(index, "check.cleanup must be an object");
-      }
-      for (const key of Object.keys(raw.check.cleanup)) {
-        if (
-          key !== "recipeId" &&
-          key !== "terminalScreenId" &&
-          key !== "onCancel" &&
-          key !== "bindings"
-        ) {
-          throw stepErr(index, `check.cleanup unknown field: ${key}`);
-        }
-      }
-      if (
-        !isString(raw.check.cleanup.recipeId) ||
-        !raw.check.cleanup.recipeId.trim() ||
-        raw.check.cleanup.recipeId.trim().length > 512
-      ) {
-        throw stepErr(
-          index,
-          "check.cleanup.recipeId must be a non-empty string of at most 512 characters",
-        );
-      }
-      if (
-        !isString(raw.check.cleanup.terminalScreenId) ||
-        !raw.check.cleanup.terminalScreenId.trim() ||
-        raw.check.cleanup.terminalScreenId.trim().length > 96
-      ) {
-        throw stepErr(
-          index,
-          "check.cleanup.terminalScreenId must be a non-empty string of at most 96 characters",
-        );
-      }
-      if (
-        raw.check.cleanup.onCancel !== "run-if-controllable" &&
-        raw.check.cleanup.onCancel !== "skip"
-      ) {
-        throw stepErr(index, 'check.cleanup.onCancel must be "run-if-controllable" or "skip"');
-      }
-      let bindings: Record<string, string> | undefined;
-      if (raw.check.cleanup.bindings !== undefined) {
-        if (!isObject(raw.check.cleanup.bindings)) {
-          throw stepErr(index, "check.cleanup.bindings must be an object");
-        }
-        bindings = {};
-        for (const [name, value] of Object.entries(raw.check.cleanup.bindings)) {
-          if (!PARAMETER_NAME.test(name) || !isString(value)) {
-            throw stepErr(index, "check.cleanup.bindings must map parameter names to strings");
-          }
-          assertStoredValueIsNotASecret(
-            name,
-            value,
-            `step ${index}: check.cleanup.bindings.${name}`,
-          );
-          bindings[name] = value;
-        }
-      }
-      cleanup = {
-        recipeId: raw.check.cleanup.recipeId.trim(),
-        ...(bindings ? { bindings } : {}),
-        terminalScreenId: raw.check.cleanup.terminalScreenId.trim(),
-        onCancel: raw.check.cleanup.onCancel,
-      };
-    }
-    return {
-      id: raw.check.id,
-      title: raw.check.title.trim(),
-      ...(warmSourceScreenId ? { warmSourceScreenId } : {}),
-      ...(transitionDependencies ? { transitionDependencies } : {}),
-      ...(recovery ? { recovery } : {}),
-      ...(cleanup ? { cleanup } : {}),
-    };
+function parseCleanup(cleanup: NonNullable<CampaignCheck["cleanup"]>, index: number) {
+  const recipeId = checkedText(cleanup.recipeId, "cleanup.recipeId", 512, index);
+  const terminalScreenId = checkedText(
+    cleanup.terminalScreenId,
+    "cleanup.terminalScreenId",
+    96,
+    index,
+  );
+  for (const [name, value] of Object.entries(cleanup.bindings ?? {})) {
+    if (!PARAMETER_NAME.test(name))
+      throw stepErr(index, "check.cleanup.bindings must map parameter names to strings");
+    assertStoredValueIsNotASecret(name, value, `step ${index}: check.cleanup.bindings.${name}`);
   }
-  return undefined;
+  return { ...cleanup, recipeId, terminalScreenId };
+}
+
+function parseDependencies(
+  dependencies: NonNullable<CampaignCheck["transitionDependencies"]>,
+  index: number,
+) {
+  return dependencies.map((dependency, offset) => {
+    const field = `check.transitionDependencies[${offset}]`;
+    const connectionId = dependency.connectionId.trim();
+    const originScreenId = dependency.originScreenId.trim();
+    const expectedApp = dependency.expectedApp?.trim();
+    if (!connectionId) throw stepErr(index, `${field}.connectionId is required`);
+    if (!originScreenId) throw stepErr(index, `${field}.originScreenId is required`);
+    let destination = dependency.destination;
+    if (destination.kind === "screen") {
+      const screenId = destination.screenId.trim();
+      if (!screenId) throw stepErr(index, `${field}.destination.screenId is required`);
+      destination = { kind: "screen", screenId };
+    }
+    if (expectedApp === "") throw stepErr(index, `${field}.expectedApp must be a non-empty string`);
+    return { connectionId, originScreenId, destination, ...(expectedApp ? { expectedApp } : {}) };
+  });
+}
+
+/** Normalize campaign data only after the recursive protocol schema has checked
+ * the shape, including nested destinations and cleanup bindings. */
+export function parseCampaignCheck(step: RecipeStep, index: number): CampaignCheck | undefined {
+  const { check } = step;
+  if (!check) return undefined;
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/u.test(check.id))
+    throw stepErr(index, "check.id must use letters, numbers, hyphens, and underscores only");
+  const title = checkedText(check.title, "title", 160, index);
+  if (step.optional) throw stepErr(index, "check and optional cannot be combined");
+  const { warmSourceScreenId, transitionDependencies, recovery, cleanup } = check;
+  return {
+    id: check.id,
+    title,
+    ...(recovery ? { recovery: parseRecovery(recovery, index) } : {}),
+    ...(transitionDependencies
+      ? { transitionDependencies: parseDependencies(transitionDependencies, index) }
+      : {}),
+    ...(warmSourceScreenId !== undefined
+      ? { warmSourceScreenId: checkedText(warmSourceScreenId, "warmSourceScreenId", 96, index) }
+      : {}),
+    ...(cleanup ? { cleanup: parseCleanup(cleanup, index) } : {}),
+  };
 }
 
 const EVIDENCE_SURFACES = ["ordinary", "modal", "preview", "confirmation", "dead-end"] as const;

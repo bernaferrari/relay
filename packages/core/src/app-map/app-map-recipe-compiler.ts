@@ -17,7 +17,7 @@ import type {
   SemanticRevealPlan,
   StepTarget,
 } from "@relay/protocol";
-import { compiledAppMapStepId } from "./app-map-compiler.js";
+import { compiledAppMapStepId } from "./compiled-step-id.js";
 import { semanticTargetMatches } from "../scroll/scroll-surface-semantic-index.js";
 
 function stableStep(step: RecipeStep, actionId: string, index: number): RecipeStep {

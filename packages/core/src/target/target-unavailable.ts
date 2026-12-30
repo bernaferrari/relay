@@ -1,3 +1,5 @@
+import { RunFailure } from "../run/run-failure.js";
+
 /**
  * True only when the control target itself is no longer usable.
  *
@@ -8,8 +10,19 @@
  * latter because every later screen assumption is necessarily stale.
  */
 export function isTargetUnavailableError(error: unknown): boolean {
-  if (error instanceof Error && error.cause && isTargetUnavailableError(error.cause)) return true;
-  const message = error instanceof Error ? error.message : String(error);
+  const messages: string[] = [];
+  const visited = new Set<Error>();
+  while (error instanceof Error && !visited.has(error)) {
+    if (error instanceof RunFailure) return error.failureKind === "target-unavailable";
+    visited.add(error);
+    messages.push(error.message);
+    error = error.cause;
+  }
+  if (typeof error === "string") messages.push(error);
+  return messages.some(matchesUnavailableTarget);
+}
+
+function matchesUnavailableTarget(message: string): boolean {
   return [
     /\badb(?:\.exe)?\b[\s\S]*\bdevice\s+(?:['"][^'"]+['"]\s+)?(?:not found|offline|unauthorized)\b/iu,
     /\berror:\s*device\s+['"][^'"]+['"]\s+not found\b/iu,

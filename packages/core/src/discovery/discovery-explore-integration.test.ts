@@ -575,10 +575,10 @@ test("explore cleans a prepared fixture and resumes after a process restart", as
     const prepareStarted = new Promise<void>((resolve) => {
       firstPrepareStarted = resolve;
     });
-    let releaseFirstPrepare!: () => void;
-    const firstPrepareRelease = new Promise<void>((resolve) => {
-      releaseFirstPrepare = resolve;
-    });
+    // Leave the interrupted first adapter call unresolved: that is the test's
+    // simulated dead process, and releasing it would let it race the resumed
+    // crawl. It has no event-loop handle and is intentionally not reused.
+    const firstPrepareRelease = new Promise<void>(() => {});
     let prepareCount = 0;
     const adapter = {
       prepare: async () => {
@@ -615,11 +615,6 @@ test("explore cleans a prepared fixture and resumes after a process restart", as
     assert.equal(run?.fixture?.phase, "cleaned");
     assert.equal(run?.stopReason?.code, "complete");
     assert.equal((await readDiscoverySession(created.id))?.status, "complete");
-
-    // Leave the interrupted first adapter call unresolved: that is the test's
-    // simulated dead process, and releasing it would let it race the resumed
-    // crawl. It has no event-loop handle and is intentionally not reused.
-    void releaseFirstPrepare;
   });
 });
 

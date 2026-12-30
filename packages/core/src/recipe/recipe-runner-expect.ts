@@ -1,15 +1,22 @@
+import { cooperativeCheckpoint } from "../execution/control.js";
+import { labelsForIdentifierPrefix, labelsForScope } from "./recipe-target-match.js";
 import type { RecipeStep } from "@relay/protocol";
 import { browserSessionForDevice } from "../browser/browser-live-handles.js";
-import { type Device, sleep } from "../device/device.js";
+import { type Device, sleep, snapshot } from "../device/device.js";
 import {
   captureStillScreenFingerprint,
   waitForTargetVisible,
 } from "../device/still-screen-wait.js";
 import { isIosRunnerPresenceDrainError } from "../ios/ios-runtime-recovery.js";
-import { describeTarget } from "./recipes.js";
+import { describeTarget } from "./recipe-presentation.js";
 import type { RecipeStepContext } from "./recipe-runner-context.js";
 import { pollUntil } from "./recipe-runner-readiness.js";
-import { DEFAULT_EXPECT_TIMEOUT_MS, isCancel, targetPresent } from "./recipe-runner-support.js";
+import {
+  DEFAULT_EXPECT_TIMEOUT_MS,
+  MAX_WAIT_MS,
+  isCancel,
+  targetPresent,
+} from "./recipe-runner-support.js";
 import {
   boundRecipeWaitMs,
   RecipeAssertionError,
@@ -79,4 +86,57 @@ export async function runExpectStep(
       throw new RecipeAssertionError(`expect: "${label}" still visible after ${timeoutSec}s`);
     }
   }
+}
+
+export async function runWaitForStep(
+  device: Device,
+  step: Extract<RecipeStep, { kind: "wait-for" }>,
+  ctx: RecipeStepContext,
+): Promise<void> {
+  const target = step.target;
+  if (!target.identifier && !target.ref && !target.label && !target.text) {
+    throw new Error(`wait-for: target has no identifier/ref/label/text`);
+  }
+  await waitForTargetVisible({
+    present: () => targetPresent(device, target, ctx.recordingIosAppBundleId),
+    captureFingerprint: () => captureStillScreenFingerprint(device),
+    sleep: (ms) => sleep(ms, device),
+    timeoutMs: boundRecipeWaitMs(step.timeoutMs),
+    kind: "wait-for",
+    expected: describeTarget(target),
+    log: ctx.log,
+    isTransientPresenceError: isIosRunnerPresenceDrainError,
+    transientBudgetMs: RECIPE_TRANSIENT_PRESENCE_DRAIN_MS,
+    transientSleepMs: RECIPE_TRANSIENT_PRESENCE_SLEEP_MS,
+  });
+}
+
+export async function runExpectSetStep(
+  device: Device,
+  step: Extract<RecipeStep, { kind: "expect-set" }>,
+): Promise<void> {
+  const timeout = Math.min(step.timeoutMs ?? DEFAULT_EXPECT_TIMEOUT_MS, MAX_WAIT_MS);
+  const deadline = Date.now() + timeout;
+  const expected = [...new Set(step.labels)].sort((a, b) => a.localeCompare(b));
+  const allowExtras = step.extras === "allow";
+  let missing: string[] = [];
+  let unexpected: string[] = [];
+  do {
+    await cooperativeCheckpoint();
+    const nodes = await snapshot(device);
+    const observed = step.scope
+      ? labelsForScope(nodes, step.scope)
+      : labelsForIdentifierPrefix(nodes, step.identifierPrefix ?? "");
+    missing = expected.filter((label) => !observed.includes(label));
+    unexpected = allowExtras ? [] : observed.filter((label) => !expected.includes(label));
+    if (missing.length === 0 && unexpected.length === 0) return;
+    if (Date.now() >= deadline) break;
+    await sleep(Math.max(0, Math.min(400, deadline - Date.now())), device);
+  } while (Date.now() <= deadline);
+  const scopeDescription = step.scope
+    ? "within " + describeTarget(step.scope)
+    : "under " + (step.identifierPrefix ?? "");
+  throw new RecipeAssertionError(
+    `expect-set: options did not match ${scopeDescription} (missing: ${missing.join(", ") || "none"}; unexpected: ${unexpected.join(", ") || "none"})`,
+  );
 }

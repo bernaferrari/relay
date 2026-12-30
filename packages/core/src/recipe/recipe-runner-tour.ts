@@ -13,7 +13,7 @@ import {
   sleep,
   swipeGesture,
   snapshot,
-} from "../device/device.js";
+} from "../device/device-api.js";
 import { captureScreenshot } from "../workspace/workspace.js";
 import { attachScreenshotPayload } from "../workspace/workspace-capture.js";
 import { now } from "../collaboration/events.js";

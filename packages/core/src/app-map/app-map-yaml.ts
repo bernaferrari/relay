@@ -7,7 +7,8 @@ import type {
   ProposalChange,
   SerializedAppMap,
 } from "@relay/protocol";
-import { serializeAppMap, validateAppMap } from "./app-map.js";
+import { serializeAppMap } from "./serialization.js";
+import { validateAppMap } from "./validation.js";
 
 const MAX_APP_MAP_YAML_BYTES = 5_000_000;
 const APP_MAP_FIELDS = new Set([

@@ -34,9 +34,9 @@ function allowedKeys(value: object, keys: readonly string[], label: string): voi
   if (unknown.length) appMapFail("invalid-map", `${label} contains unknown field ${unknown[0]}`);
 }
 
-function validateCanonicalStep(step: RecipeStep, label: string): void {
+function validateCanonicalStep(step: unknown, label: string): RecipeStep {
   try {
-    validateRecipeSteps([step]);
+    return validateRecipeSteps([step])[0]!;
   } catch (error) {
     appMapFail(
       "invalid-map",
@@ -130,9 +130,8 @@ function assertBinding(step: AppMapScenarioTestStep, label: string): void {
       const savedPathKind = step.kind === "validation" ? "check" : "action";
       for (const [index, raw] of cache.steps.entries()) {
         const item = `${label}.binding.cache.steps[${index}]`;
-        const cached = objectValue(raw, item);
-        validateCanonicalStep(cached as RecipeStep, item);
-        if (!isCacheablePlainEnglishStepKind(cached as RecipeStep, savedPathKind))
+        const cached = validateCanonicalStep(objectValue(raw, item), item);
+        if (!isCacheablePlainEnglishStepKind(cached, savedPathKind))
           appMapFail("invalid-map", `${item}.kind is not cacheable`);
       }
       requiredText(cache.runId, `${label}.binding.cache.runId`);
@@ -247,7 +246,7 @@ function assertBinding(step: AppMapScenarioTestStep, label: string): void {
         );
       } else if (binding.kind === "recipe-step") {
         allowedKeys(binding, ["status", "kind", "step"], `${label}.binding`);
-        validateCanonicalStep(binding.step as RecipeStep, `${label}.binding.step`);
+        const validation = validateCanonicalStep(binding.step, `${label}.binding.step`);
         if (
           !(
             [
@@ -266,7 +265,7 @@ function assertBinding(step: AppMapScenarioTestStep, label: string): void {
               "audio-record",
               "download",
             ] as unknown[]
-          ).includes(objectValue(binding.step, `${label}.binding.step`).kind)
+          ).includes(validation.kind)
         ) {
           appMapFail("invalid-map", `${label}.binding.step is not a validation`);
         }
@@ -297,10 +296,9 @@ function assertBinding(step: AppMapScenarioTestStep, label: string): void {
       );
       if (binding.kind !== "pause")
         appMapFail("invalid-map", `${label}.binding.kind is unsupported`);
-      validateCanonicalStep(
-        { kind: "pause", ...binding } as unknown as RecipeStep,
-        `${label}.binding`,
-      );
+      // Strip the App Map resolution status before validating the executable pause.
+      const { status: _status, ...pause } = binding;
+      validateCanonicalStep(pause, `${label}.binding`);
       break;
     }
     case "module":
@@ -344,10 +342,7 @@ function assertBinding(step: AppMapScenarioTestStep, label: string): void {
         `${label}.binding.source`,
         APP_MAP_TEST_INTENT_LIMITS.maxScriptLength,
       );
-      validateCanonicalStep(
-        { kind: "script", source: binding.source } as RecipeStep,
-        `${label}.binding`,
-      );
+      validateCanonicalStep({ kind: "script", source: binding.source }, `${label}.binding`);
       break;
   }
 }

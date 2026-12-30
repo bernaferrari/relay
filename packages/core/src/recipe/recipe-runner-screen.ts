@@ -7,7 +7,6 @@ import {
   resolvedCaptureRasterPolicy,
   sequenceAfterIsPlaceholder,
 } from "@relay/protocol";
-
 import type { Device } from "../device/device.js";
 import {
   pressKey,
@@ -24,33 +23,15 @@ import {
   withOptionalTreeBudget,
 } from "../app-map/optional-tree-budget.js";
 import type { RecipeStepContext } from "./recipe-runner-context.js";
-import {
-  currentVerifiedScreen,
-  markNavigationUnknown,
-  proveNavigationScreen,
-  recipeScreenIdentityOptions,
-} from "./recipe-runner-context.js";
-import {
-  expectedScreenFingerprints,
-  handoffShellIdentityMatch,
-  reobserveScreenIdentities,
-  resilientScreenIdentityMatch,
-} from "./recipe-runner-support.js";
+import { currentVerifiedScreen, proveNavigationScreen } from "./recipe-runner-context.js";
 import { screenIdentityMatches } from "./recipe-target-match.js";
-import { foregroundApplicationBundle } from "./recipe-runner-tour-matching.js";
 import {
   mappedPreludeHost,
   mappedPreludeStartVisible,
   runMappedPrelude,
 } from "./recipe-runner-tour.js";
-
 import type { RecipeStep } from "./recipes.js";
-import { runIdentityIgnoreStep } from "./recipe-runner-qa-steps.js";
-import {
-  compareScreenIdentity,
-  observeScreenIdentity,
-  observeVisualScreenFingerprint,
-} from "../screen/screen-identity.js";
+import { observeVisualScreenFingerprint } from "../screen/screen-identity.js";
 import { writeFrameTree } from "../run/run-frame-tree.js";
 import { writeFramePng } from "../run/run-store.js";
 import { captureSettledRaster, type VisualCapturePolicy } from "../visual/visual-settling.js";
@@ -73,41 +54,23 @@ import {
   retainedScreenInspectionError,
   rethrowTerminalScreenRead,
   safeScreenReadCause,
-  type ScreenInspectionIssue,
 } from "./recipe-screen-inspection.js";
-import { parseAppMapTestExecutionIntentArtifact } from "../app-map/app-map-test-execution-intent.js";
-import {
-  frozenScreenIdentityObservations,
-  matchesRecordedUnmaskedScreen,
-} from "./recipe-screen-frozen-identity.js";
-import {
-  browserCheckRegionMismatch,
-  browserLabelMismatch,
-  retainScreenMismatch,
-} from "./recipe-screen-mismatch.js";
-import { nativeWorkspaceIdentityNodes } from "../screen/screen-identity-native-workspace.js";
-import { nativePendingModelSelection } from "./recipe-native-model-entry.js";
+import { browserLabelMismatch, retainScreenMismatch } from "./recipe-screen-mismatch.js";
 import {
   RecipeAssertionError,
   stillScreenTimeoutMessage,
   stillScreenUnchanged,
 } from "./recipe-wait-policy.js";
 import type { DestinationRepairHint } from "../app-map/repair-proposal.js";
-import {
-  getRecipeAndroidLocalization,
-  localizeExpectedObservation,
-  localizedScreenIdentityMatches,
-  type RecipeAndroidLocalization,
-} from "./recipe-localization.js";
+import { type RecipeAndroidLocalization } from "./recipe-localization.js";
 import {
   capturedReviewIdentities,
   captureReviewConfigurationFromJob,
-  expectScreenIdentityScope,
   observeStepIdentity,
   persistCaptureReviewPlannedSlots,
   reviewCapturePhase,
 } from "./recipe-runner-screen-review.js";
-
+import { prepareScreenIdentity, compareDestination } from "./recipe-destination-identity.js";
 const DEFAULT_EXPECT_TIMEOUT_MS = 5_000;
 const MAX_WAIT_MS = 15 * 60 * 1_000;
 
@@ -400,77 +363,183 @@ function ownsAndroidDestinationEvidence(
   );
 }
 
-export async function runExpectScreenStep(
-  device: Device,
-  step: Extract<RecipeStep, { kind: "expect-screen" }>,
-  ctx: RecipeStepContext,
-  dependencies: ExpectScreenDependencies = {},
-): Promise<void> {
-  const navigationStartedAt = now();
-  if (ctx.runtime) {
-    for (const region of step.ignoreRegions ?? []) {
-      runIdentityIgnoreStep(
-        {
-          kind: "identity-ignore",
-          region: { x: region.x, y: region.y, width: region.width, height: region.height },
-          ...(region.name ? { name: region.name } : {}),
-          ...(step.id ? { id: step.id } : {}),
-        },
-        ctx,
-        {
-          screenId: step.screenId,
-          ...(step.id ? { stepId: step.id, checkpointId: step.id } : {}),
-        },
-      );
-    }
-  }
-  const priorObservation = ctx.runtime?.observation;
-  if (ctx.runtime) {
-    ctx.runtime.observation = undefined;
-    markNavigationUnknown(ctx, `Verifying destination ${step.screenTitle}.`);
-  }
-  const identityOptions = recipeScreenIdentityOptions(
-    ctx,
-    step.ignoreRegions,
-    expectScreenIdentityScope(ctx, step),
-  );
-  const intent = identityOptions.policy?.nativeImagineWorkspace
-    ? ctx.job?.artifacts.map(parseAppMapTestExecutionIntentArtifact).find(Boolean)
-    : undefined;
-  const scopedIdentityOptions = {
-    ...identityOptions,
-    ...(intent && nativePendingModelSelection(intent.plan, step)
-      ? { nativeImaginePendingModel: true }
-      : {}),
-  };
-  const expected = expectedScreenFingerprints(step, scopedIdentityOptions);
-  const unmaskedExpected = new Set([
-    step.fingerprint,
-    ...(step.aliases ?? []),
-    ...(step.observations ?? []).map((observation) => observation.fingerprint),
-  ]);
-  const hostedObservations = reobserveScreenIdentities(step.observations, scopedIdentityOptions);
-  let frozenNativeWorkspace = false;
-  if (identityOptions.policy?.nativeImagineWorkspace) {
-    if (intent) {
-      const frozen = await frozenScreenIdentityObservations(
-        intent.plan,
-        step,
-        scopedIdentityOptions,
-      );
-      frozenNativeWorkspace = frozen.length > 0;
-      for (const observation of frozen) expected.add(observation.fingerprint);
-      hostedObservations.push(...frozen);
-    }
-  }
-  const compareObservations = hostedObservations.length
-    ? hostedObservations
-    : (step.observations ?? []);
+type ScreenStep = Extract<RecipeStep, { kind: "expect-screen" }>;
+type Attempt = Awaited<ReturnType<typeof observeDestinationAttempt>>;
+type Verification = {
+  device: Device;
+  step: ScreenStep;
+  ctx: RecipeStepContext;
+  dependencies: ExpectScreenDependencies;
+  navigationStartedAt: number;
+};
+
+function recoveryPolicy(step: ScreenStep) {
   const prelude = mappedPreludeHost(step);
   const recoveryMaxAttempts =
     step.recovery?.strategy === "back" ? (step.recovery.maxAttempts ?? 6) : 0;
-  let parentViewportRecoveryAttempts =
+  const parentViewportRecoveryAttempts =
     step.recovery?.strategy === "back" && step.recovery.restoreParentViewport === true ? 2 : 0;
+
+  return {
+    prelude,
+    recoveryMaxAttempts,
+    backAttempts: 0,
+    parentViewportRecoveryAttempts,
+    preludeRuns: 0,
+  };
+}
+
+async function recoverDestination(
+  run: Verification,
+  state: ReturnType<typeof recoveryPolicy>,
+): Promise<boolean> {
+  const { device, step, ctx } = run;
+  if (state.backAttempts > 0 && state.parentViewportRecoveryAttempts > 0) {
+    const attempt = 3 - state.parentViewportRecoveryAttempts;
+    state.parentViewportRecoveryAttempts -= 1;
+    ctx.log(`screen: restoring parent list viewport (${attempt})`);
+    try {
+      await scrollUp(device, 0.7);
+      await sleep(350, device);
+    } catch (error) {
+      rethrowIosMutationOutcomeUnknown(error);
+      // Explicit Back remains available when the adapter cannot scroll.
+    }
+    return true;
+  }
+  if (state.backAttempts < state.recoveryMaxAttempts) {
+    const attempt = ++state.backAttempts;
+    ctx.log(`screen: not ${step.screenTitle} yet — recovering with Back (${attempt})`);
+    try {
+      await pressLabel(device, "Back");
+    } catch (error) {
+      rethrowIosMutationOutcomeUnknown(error);
+      await pressKey(device, "back");
+    }
+    await sleep(350, device);
+    return true;
+  }
+
+  return false;
+}
+
+async function readVisualFingerprint(
+  run: Verification,
+  attempt: Attempt,
+  fingerprint: string,
+  plan: IdentityPlan,
+) {
+  const { ctx, step, device } = run;
+  const { nodes, observedAt, inspection } = attempt;
+  const { scopedIdentityOptions } = plan;
+  let visualFingerprint: string | undefined;
+  try {
+    if (attempt.screenshot) {
+      visualFingerprint =
+        attempt.screenshot.screenMatch?.visualFingerprint ??
+        observeVisualScreenFingerprint(Buffer.from(attempt.screenshot.base64, "base64"));
+    } else if (ctx.observeVisualFingerprint) {
+      visualFingerprint = await ctx.observeVisualFingerprint();
+    } else {
+      attempt.screenshot = await (run.dependencies.captureScreenshot ?? captureScreenshot)({
+        device,
+        caption: `Verify ${step.screenTitle}`,
+        ephemeral: true,
+        includeScreenMatch: false,
+      });
+      visualFingerprint = observeVisualScreenFingerprint(
+        Buffer.from(attempt.screenshot.base64, "base64"),
+      );
+    }
+  } catch (error) {
+    rethrowTerminalScreenRead(error);
+    const cause = safeScreenReadCause(error);
+    retainScreenMismatch(ctx, step, { nodes, observedAt, fingerprint }, scopedIdentityOptions);
+    throw retainedScreenInspectionError(
+      ctx,
+      step,
+      inspection ?? {
+        state: "failed-read",
+        stage: "raster-read",
+        readAttempts: 1,
+        cause,
+      },
+      inspection ? cause : undefined,
+    );
+  }
+
+  return visualFingerprint;
+}
+
+type IdentityPlan = Awaited<ReturnType<typeof prepareScreenIdentity>>;
+type Miss = {
+  attempt: Attempt;
+  fingerprint: string;
+  regionMismatch?: string;
+  visual: boolean;
+  stillScreenElapsedMs?: number;
+};
+
+function failDestination(
+  run: Verification,
+  plan: IdentityPlan,
+  miss: Miss,
+  timeout: number,
+): never {
+  const { step, ctx } = run;
+  const { attempt, fingerprint, regionMismatch, stillScreenElapsedMs } = miss;
+  const { nodes, observedAt, screenshot, inspection, rasterFailure } = attempt;
+  const chrome = describeSnapshotChrome(nodes);
+  const observedTitle = chrome.header ?? chrome.app ?? "unknown";
+  retainScreenMismatch(ctx, step, { nodes, observedAt, fingerprint }, plan.scopedIdentityOptions);
+  const hint: DestinationRepairHint = {
+    expectedScreenId: step.screenId,
+    expectedScreenTitle: step.screenTitle,
+    ...(step.fingerprint ? { expectedFingerprint: step.fingerprint } : {}),
+    ...(fingerprint ? { observedFingerprint: fingerprint } : {}),
+    observedScreenTitle: observedTitle,
+    resolutionMethod: miss.visual ? "a11y+visual" : "a11y",
+    evidence: {
+      ...(screenshot?.framePath ? { framePath: screenshot.framePath } : {}),
+      nodeCount: nodes.length,
+    },
+  };
+  (ctx.job?.artifacts ?? ctx.artifacts)?.push({
+    kind: "destination-repair-hint",
+    capturedAt: now(),
+    data: { schemaVersion: 1, ...hint },
+  });
+  if (inspection) throw retainedScreenInspectionError(ctx, step, inspection, rasterFailure);
+  if (step.returnRequirement) {
+    throw new Error(
+      `return-edge ${step.returnRequirement.connectionId}: reviewed inverse is required for ${step.returnRequirement.destinationScreenId} → ${step.returnRequirement.fromScreenId} (observed “${observedTitle}”; no Back was attempted)`,
+    );
+  }
+  const mismatch =
+    ctx.job?.targetContext?.kind === "browser" && step.evidenceSurface
+      ? browserLabelMismatch(ctx, step, nodes)
+      : undefined;
+  const Failure = step.evidenceSurface ? RecipeAssertionError : Error;
+  throw new Failure(
+    regionMismatch ??
+      mismatch ??
+      (stillScreenElapsedMs !== undefined
+        ? stillScreenTimeoutMessage({
+            kind: "expect-screen",
+            expected: step.screenTitle,
+            observed: observedTitle,
+            elapsedMs: stillScreenElapsedMs,
+            timeoutMs: timeout,
+            pixelsUnchanged: true,
+          })
+        : `expect-screen: on “${observedTitle}”, not “${step.screenTitle}”`),
+  );
+}
+
+async function waitForDestination(run: Verification, plan: IdentityPlan): Promise<Attempt> {
+  const { device, step, ctx, dependencies, navigationStartedAt } = run;
+  const state = recoveryPolicy(step);
+  const { prelude, recoveryMaxAttempts } = state;
   const timeout = Math.min(
     Math.max(
       step.timeoutMs ?? DEFAULT_EXPECT_TIMEOUT_MS,
@@ -479,30 +548,11 @@ export async function runExpectScreenStep(
     MAX_WAIT_MS,
   );
   const deadline = Date.now() + timeout;
-  let recoveryAttempts = recoveryMaxAttempts;
-  let observedTitle = "unknown";
-  let reached = false;
-  let verifiedNodes: SnapshotNode[] | undefined;
-  let verifiedObservedAt: number | undefined;
-  let verifiedScreenshot: Awaited<ReturnType<typeof captureScreenshot>> | undefined;
-  let firstAttempt = true;
-  let preludeRuns = 0;
-  // Retained from the final attempt so a terminal mismatch can describe what
-  // the device actually showed in its repair hint.
-  let mismatchObservedFingerprint: string | undefined;
-  let regionMismatch: string | undefined;
-  let mismatchNodes: SnapshotNode[] | undefined;
-  let mismatchObservedAt: number | undefined;
-  let mismatchNodeCount = 0;
-  let mismatchResolutionMethod = "a11y";
-  let inspection: ScreenInspectionIssue | undefined;
-  let rasterFailure: ScreenInspectionIssue["cause"];
+
   let lastMissVisualFingerprint: string | undefined;
-  let stillScreenElapsedMs: number | undefined;
+  let lastMiss: Miss;
+  let reusable = plan.priorObservation;
   do {
-    // A recovery mutation makes pixels from the preceding attempt stale.
-    const reusable = firstAttempt ? priorObservation : undefined;
-    firstAttempt = false;
     const captureDestinationScreenshot = dependencies.captureScreenshot ?? captureScreenshot;
     const attempt = await observeDestinationAttempt(
       device,
@@ -518,298 +568,110 @@ export async function runExpectScreenStep(
         : undefined,
       dependencies.observeSnapshot,
     );
-    verifiedScreenshot = reusable?.screenshot ?? attempt.screenshot;
-    const nodes = attempt.nodes;
-    inspection = attempt.inspection;
-    rasterFailure = attempt.rasterFailure;
-    const observedAt = attempt.observedAt;
-    const chrome = describeSnapshotChrome(nodes);
-    observedTitle = chrome.header ?? chrome.app ?? "unknown";
-    const observed = observeScreenIdentity(nodes, scopedIdentityOptions);
-    // Similarity ignores selected state. Imagine must prove exact retained
-    // chrome/composer state, including the selected Speed or Quality model.
-    const exactNativeWorkspace =
-      frozenNativeWorkspace ||
-      nativeWorkspaceIdentityNodes(nodes, identityOptions.policy) !== nodes;
-    // A geometric mask cannot be reapplied to compact taught observations:
-    // their rectangles are intentionally absent. Exact full semantic proof
-    // remains valid when its fingerprint was explicitly retained by the Test.
-    // Qualified Imagine workspaces keep their stricter selected-model policy.
-    const exactUnmaskedMatch = matchesRecordedUnmaskedScreen(
+
+    // Only the first read may reuse an observation. Recovery invalidates both planes.
+    if (reusable?.screenshot) attempt.screenshot = reusable.screenshot;
+    reusable = undefined;
+    const { nodes, inspection } = attempt;
+    const comparison = await compareDestination(
+      step,
+      ctx,
       nodes,
-      scopedIdentityOptions,
-      unmaskedExpected,
-      exactNativeWorkspace,
+      plan,
+      dependencies.getLocalization,
     );
-    const semanticMatch =
-      !exactNativeWorkspace &&
-      compareObservations.some(
-        (observation) => compareScreenIdentity(observed, observation).decision === "match",
-      );
-    const resilientMatch =
-      !exactNativeWorkspace &&
-      resilientScreenIdentityMatch(observed, compareObservations, ctx.job, {
-        screenTitle: step.screenTitle,
-      });
-    const handoffShellMatch =
-      !exactNativeWorkspace &&
-      Boolean(step.expectedApp) &&
-      foregroundApplicationBundle(nodes) === step.expectedApp &&
-      handoffShellIdentityMatch(observed, compareObservations);
-    let localizedSemanticMatch = false;
-    let hasLocalizedExpectation = false;
-    // The translated expectation retains the taught app's resource ownership.
-    // expectedApp is only populated for handoffs, so ordinary in-app screens
-    // must derive ownership from their retained resource identifiers.
-    if (
-      !exactNativeWorkspace &&
-      !exactUnmaskedMatch &&
-      !screenIdentityMatches(expected, observed.fingerprint) &&
-      (!step.expectedApp || foregroundApplicationBundle(nodes) === step.expectedApp)
-    ) {
-      const localization = await (dependencies.getLocalization ?? getRecipeAndroidLocalization)(
-        ctx,
-        nodes,
-      );
-      if (localization && (!step.expectedApp || localization.packageName === step.expectedApp)) {
-        // Freeze the observed app locale into the run evidence. Matrix inputs
-        // can omit it when the platform locale was selected outside Relay.
-        if (ctx.job) ctx.job.resolvedInputs.app_locale = localization.locale;
-        localizedSemanticMatch = (step.observations ?? []).some((observation) => {
-          const localized = localizeExpectedObservation(observation, localization, observed);
-          if (localized) hasLocalizedExpectation = true;
-          return (
-            localized !== undefined &&
-            (compareScreenIdentity(observed, localized).decision === "match" ||
-              localizedScreenIdentityMatches(observed, localized, observation, localization))
-          );
-        });
-        if (localizedSemanticMatch)
-          ctx.log(
-            `screen: verified ${step.screenTitle} using ${localization.locale} app resources`,
-          );
-      }
-    }
-    regionMismatch = browserCheckRegionMismatch(ctx, step, nodes);
-    if (
-      !regionMismatch &&
-      !inspection &&
-      (screenIdentityMatches(expected, observed.fingerprint) ||
-        exactUnmaskedMatch ||
-        (!hasLocalizedExpectation && semanticMatch) ||
-        localizedSemanticMatch ||
-        (!hasLocalizedExpectation && resilientMatch) ||
-        (!hasLocalizedExpectation && handoffShellMatch))
-    ) {
-      reached = true;
-      verifiedNodes = nodes;
-      verifiedObservedAt = observedAt;
-      break;
-    }
-    mismatchObservedFingerprint = observed.fingerprint;
-    mismatchNodes = nodes;
-    mismatchObservedAt = observedAt;
-    mismatchNodeCount = nodes.length;
+    const { fingerprint, regionMismatch, exactNativeWorkspace } = comparison;
+    const trustworthy = !inspection && !regionMismatch;
+    if (trustworthy && comparison.matched) return attempt;
+    lastMiss = { attempt, fingerprint, regionMismatch, visual: false };
     if (
       prelude.preludeSteps?.length &&
-      preludeRuns < 2 &&
+      state.preludeRuns < 2 &&
       mappedPreludeStartVisible(nodes, prelude)
     ) {
-      preludeRuns += 1;
+      state.preludeRuns += 1;
       ctx.log(`screen: opening “${step.screenTitle}” from the current app screen`);
       await runMappedPrelude(device, prelude.preludeSteps, ctx.log, "screen");
       continue;
     }
 
-    let visualFingerprint: string | undefined;
-    try {
-      if (verifiedScreenshot) {
-        visualFingerprint =
-          verifiedScreenshot.screenMatch?.visualFingerprint ??
-          observeVisualScreenFingerprint(Buffer.from(verifiedScreenshot.base64, "base64"));
-      } else if (ctx.observeVisualFingerprint) {
-        visualFingerprint = await ctx.observeVisualFingerprint();
-      } else {
-        verifiedScreenshot = await captureScreenshot({
-          device,
-          caption: `Verify ${step.screenTitle}`,
-          ephemeral: true,
-          includeScreenMatch: false,
-        });
-        visualFingerprint = observeVisualScreenFingerprint(
-          Buffer.from(verifiedScreenshot.base64, "base64"),
-        );
-      }
-    } catch (error) {
-      rethrowTerminalScreenRead(error);
-      const cause = safeScreenReadCause(error);
-      retainScreenMismatch(
-        ctx,
-        step,
-        { nodes, observedAt, fingerprint: observed.fingerprint },
-        scopedIdentityOptions,
-      );
-      throw retainedScreenInspectionError(
-        ctx,
-        step,
-        inspection ?? {
-          state: "failed-read",
-          stage: "raster-read",
-          readAttempts: 1,
-          cause,
-        },
-        inspection ? cause : undefined,
-      );
-    }
-    if (visualFingerprint) mismatchResolutionMethod = "a11y+visual";
+    const visualFingerprint = await readVisualFingerprint(run, attempt, fingerprint, plan);
+    lastMiss.visual = Boolean(visualFingerprint);
     if (
+      trustworthy &&
       !exactNativeWorkspace &&
-      !inspection &&
-      !regionMismatch &&
-      screenIdentityMatches(expected, observed.fingerprint, visualFingerprint)
-    ) {
-      reached = true;
-      verifiedNodes = nodes;
-      verifiedObservedAt = observedAt;
-      break;
-    }
-
-    if (recoveryAttempts < recoveryMaxAttempts && parentViewportRecoveryAttempts > 0) {
-      const attempt = 3 - parentViewportRecoveryAttempts;
-      parentViewportRecoveryAttempts -= 1;
-      ctx.log(`screen: restoring parent list viewport (${attempt})`);
-      try {
-        await scrollUp(device, 0.7);
-        await sleep(350, device);
-      } catch (error) {
-        rethrowIosMutationOutcomeUnknown(error);
-        // Explicit Back remains available when the adapter cannot scroll.
-      }
-      continue;
-    }
-    if (recoveryAttempts > 0) {
-      const attempt = recoveryMaxAttempts - recoveryAttempts + 1;
-      recoveryAttempts -= 1;
-      ctx.log(`screen: not ${step.screenTitle} yet — recovering with Back (${attempt})`);
-      try {
-        await pressLabel(device, "Back");
-      } catch (error) {
-        rethrowIosMutationOutcomeUnknown(error);
-        await pressKey(device, "back");
-      }
-      await sleep(350, device);
-      continue;
-    }
+      screenIdentityMatches(plan.expected, fingerprint, visualFingerprint)
+    )
+      return attempt;
+    if (await recoverDestination(run, state)) continue;
     if (visualFingerprint && stillScreenUnchanged(lastMissVisualFingerprint, visualFingerprint)) {
-      stillScreenElapsedMs = now() - navigationStartedAt;
+      lastMiss.stillScreenElapsedMs = now() - navigationStartedAt;
       ctx.log(
-        `screen: pixels unchanged while waiting for ${step.screenTitle} (${stillScreenElapsedMs}ms)`,
+        `screen: pixels unchanged while waiting for ${step.screenTitle} (${lastMiss.stillScreenElapsedMs}ms)`,
       );
     }
     lastMissVisualFingerprint = visualFingerprint ?? lastMissVisualFingerprint;
     if (Date.now() < deadline) await sleep(Math.min(400, deadline - Date.now()), device);
   } while (Date.now() < deadline);
 
-  if (!reached) {
-    retainScreenMismatch(
-      ctx,
-      step,
-      {
-        nodes: mismatchNodes,
-        observedAt: mismatchObservedAt,
-        fingerprint: mismatchObservedFingerprint,
-      },
-      scopedIdentityOptions,
-    );
-    const hint: DestinationRepairHint = {
-      expectedScreenId: step.screenId,
-      expectedScreenTitle: step.screenTitle,
-      ...(step.fingerprint ? { expectedFingerprint: step.fingerprint } : {}),
-      ...(mismatchObservedFingerprint ? { observedFingerprint: mismatchObservedFingerprint } : {}),
-      observedScreenTitle: observedTitle,
-      resolutionMethod: mismatchResolutionMethod,
-      evidence: {
-        ...(verifiedScreenshot?.framePath ? { framePath: verifiedScreenshot.framePath } : {}),
-        nodeCount: mismatchNodeCount,
-      },
-    };
-    (ctx.job?.artifacts ?? ctx.artifacts)?.push({
-      kind: "destination-repair-hint",
-      capturedAt: now(),
-      data: { schemaVersion: 1, ...hint },
-    });
-    if (inspection) throw retainedScreenInspectionError(ctx, step, inspection, rasterFailure);
-    if (step.returnRequirement) {
-      throw new Error(
-        `return-edge ${step.returnRequirement.connectionId}: reviewed inverse is required for ${step.returnRequirement.destinationScreenId} → ${step.returnRequirement.fromScreenId} (observed “${observedTitle}”; no Back was attempted)`,
+  return failDestination(run, plan, lastMiss, timeout);
+}
+
+async function stabilizeDestination(run: Verification, matched: Attempt): Promise<Attempt> {
+  const { device, step, ctx, dependencies, navigationStartedAt } = run;
+  if (!step.evidenceSurface) return matched;
+  const captureDestinationScreenshot = dependencies.captureScreenshot ?? captureScreenshot;
+  const stable = await awaitStableDestinationEvidence({
+    surface: step.evidenceSurface,
+    navigationStartedAt,
+    initial: {
+      nodes: matched.nodes,
+      ...(matched.screenshot ? { screenshot: matched.screenshot } : {}),
+    },
+    observe: async (includeRaster) => {
+      const observation = await observeDestinationAttempt(
+        device,
+        undefined,
+        includeRaster
+          ? () =>
+              captureDestinationScreenshot({
+                device,
+                caption: `Stabilize ${step.screenTitle}`,
+                ephemeral: true,
+                includeScreenMatch: false,
+              })
+          : undefined,
+        dependencies.observeSnapshot,
       );
-    }
-    const mismatch =
-      ctx.job?.targetContext?.kind === "browser" && step.evidenceSurface
-        ? browserLabelMismatch(ctx, step, mismatchNodes)
-        : undefined;
-    const Failure = step.evidenceSurface ? RecipeAssertionError : Error;
-    throw new Failure(
-      regionMismatch ??
-        mismatch ??
-        (stillScreenElapsedMs !== undefined
-          ? stillScreenTimeoutMessage({
-              kind: "expect-screen",
-              expected: step.screenTitle,
-              observed: observedTitle,
-              elapsedMs: stillScreenElapsedMs,
-              timeoutMs: timeout,
-              pixelsUnchanged: true,
-            })
-          : `expect-screen: on “${observedTitle}”, not “${step.screenTitle}”`),
-    );
-  }
-  if (step.evidenceSurface && verifiedNodes) {
-    const captureDestinationScreenshot = dependencies.captureScreenshot ?? captureScreenshot;
-    const stable = await awaitStableDestinationEvidence({
-      surface: step.evidenceSurface,
-      navigationStartedAt,
-      initial: {
-        nodes: verifiedNodes,
-        ...(verifiedScreenshot ? { screenshot: verifiedScreenshot } : {}),
-      },
-      observe: async (includeRaster) => {
-        const observation = await observeDestinationAttempt(
-          device,
-          undefined,
-          includeRaster
-            ? () =>
-                captureDestinationScreenshot({
-                  device,
-                  caption: `Stabilize ${step.screenTitle}`,
-                  ephemeral: true,
-                  includeScreenMatch: false,
-                })
-            : undefined,
-          dependencies.observeSnapshot,
+      if (observation.inspection)
+        throw retainedScreenInspectionError(
+          ctx,
+          step,
+          observation.inspection,
+          observation.rasterFailure,
         );
-        if (observation.inspection)
-          throw retainedScreenInspectionError(
-            ctx,
-            step,
-            observation.inspection,
-            observation.rasterFailure,
-          );
-        return {
-          nodes: observation.nodes,
-          ...(observation.screenshot ? { screenshot: observation.screenshot } : {}),
-        };
-      },
-      wait: (durationMs) => sleep(durationMs, device),
-    });
-    verifiedNodes = stable.nodes;
-    verifiedObservedAt = now();
-    verifiedScreenshot = stable.screenshot;
-    recordDestinationEvidenceTiming(ctx.job?.artifacts ?? ctx.artifacts, stable.timing, {
-      screenId: step.screenId,
-    });
-  }
-  if (verifiedNodes && ctx.runtime) {
+      return {
+        nodes: observation.nodes,
+        ...(observation.screenshot ? { screenshot: observation.screenshot } : {}),
+      };
+    },
+    wait: (durationMs) => sleep(durationMs, device),
+  });
+  recordDestinationEvidenceTiming(ctx.job?.artifacts ?? ctx.artifacts, stable.timing, {
+    screenId: step.screenId,
+  });
+
+  return { nodes: stable.nodes, screenshot: stable.screenshot, observedAt: now() };
+}
+
+function publishCheckpoint(run: Verification, verified: Attempt) {
+  const { ctx, step } = run;
+  const {
+    nodes: verifiedNodes,
+    observedAt: verifiedObservedAt,
+    screenshot: verifiedScreenshot,
+  } = verified;
+  if (ctx.runtime) {
     if (verifiedScreenshot) {
       const observed = observeStepIdentity(verifiedNodes, ctx, step);
       const visualFingerprint =
@@ -828,69 +690,89 @@ export async function runExpectScreenStep(
       screenId: step.screenId,
       screenTitle: step.screenTitle,
       nodes: verifiedNodes,
-      observedAt: verifiedObservedAt ?? now(),
+      observedAt: verifiedObservedAt,
       verifiedAt: now(),
       ...(verifiedScreenshot ? { screenshot: verifiedScreenshot } : {}),
     };
     ctx.runtime.observation = checkpoint;
     proveNavigationScreen(ctx, checkpoint);
   }
-  if (verifiedNodes && step.repairCheckpoint && ctx.job) {
-    const proofScreenshot = await captureScreenshot({
-      jobId: ctx.job.id,
-      device,
-      caption: `repair-checkpoint:${step.repairCheckpoint.sourceCheckId}:${step.screenId}`,
-      semanticNodes: verifiedNodes,
-      includeScreenMatch: true,
-    }).catch(() => undefined);
-    const observed = observeStepIdentity(verifiedNodes, ctx, step);
-    const capturedAt = now();
-    ctx.job.artifacts.push({
-      kind: "campaign-repair-checkpoint-proof",
-      capturedAt,
-      data: {
-        schemaVersion: 1,
-        tokenId: `${ctx.job.id}:${step.repairCheckpoint.sourceRunId}:${step.repairCheckpoint.sourceCheckId}`,
-        source: structuredClone(step.repairCheckpoint),
-        expected: {
-          screenId: step.screenId,
-          screenTitle: step.screenTitle,
-          fingerprint: step.fingerprint,
-          aliases: [...(step.aliases ?? [])],
-          observations: structuredClone(step.observations ?? []),
-          ...(step.expectedApp ? { expectedApp: step.expectedApp } : {}),
-        },
-        observed: {
-          observedAt: verifiedObservedAt ?? capturedAt,
-          verifiedAt: capturedAt,
-          screenIdentity: observed,
-          chrome: describeSnapshotChrome(verifiedNodes),
-          accessibility: { available: true, nodeCount: verifiedNodes.length },
-          nodes: structuredClone(verifiedNodes),
-          ...(proofScreenshot
-            ? {
-                screenshot: {
-                  ...(proofScreenshot.framePath ? { framePath: proofScreenshot.framePath } : {}),
-                  ...(proofScreenshot.path ? { path: proofScreenshot.path } : {}),
-                  ...(proofScreenshot.width ? { width: proofScreenshot.width } : {}),
-                  ...(proofScreenshot.height ? { height: proofScreenshot.height } : {}),
-                  ...(proofScreenshot.screenMatch
-                    ? { screenMatch: structuredClone(proofScreenshot.screenMatch) }
-                    : {}),
-                },
-              }
-            : {}),
-        },
+}
+
+async function retainRepairProof(run: Verification, verified: Attempt) {
+  const { ctx, step, device } = run;
+  const { nodes: verifiedNodes, observedAt: verifiedObservedAt } = verified;
+  if (!step.repairCheckpoint || !ctx.job) return;
+  const proofScreenshot = await captureScreenshot({
+    jobId: ctx.job.id,
+    device,
+    caption: `repair-checkpoint:${step.repairCheckpoint.sourceCheckId}:${step.screenId}`,
+    semanticNodes: verifiedNodes,
+    includeScreenMatch: true,
+  }).catch(() => undefined);
+  const observed = observeStepIdentity(verifiedNodes, ctx, step);
+  const capturedAt = now();
+  ctx.job.artifacts.push({
+    kind: "campaign-repair-checkpoint-proof",
+    capturedAt,
+    data: {
+      schemaVersion: 1,
+      tokenId: `${ctx.job.id}:${step.repairCheckpoint.sourceRunId}:${step.repairCheckpoint.sourceCheckId}`,
+      source: structuredClone(step.repairCheckpoint),
+      expected: {
+        screenId: step.screenId,
+        screenTitle: step.screenTitle,
+        fingerprint: step.fingerprint,
+        aliases: [...(step.aliases ?? [])],
+        observations: structuredClone(step.observations ?? []),
+        ...(step.expectedApp ? { expectedApp: step.expectedApp } : {}),
       },
-    });
-    ctx.log(`repair checkpoint: verified ${step.screenTitle} from fresh device evidence`);
-  }
+      observed: {
+        observedAt: verifiedObservedAt,
+        verifiedAt: capturedAt,
+        screenIdentity: observed,
+        chrome: describeSnapshotChrome(verifiedNodes),
+        accessibility: { available: true, nodeCount: verifiedNodes.length },
+        nodes: structuredClone(verifiedNodes),
+        ...(proofScreenshot
+          ? {
+              screenshot: {
+                ...(proofScreenshot.framePath ? { framePath: proofScreenshot.framePath } : {}),
+                ...(proofScreenshot.path ? { path: proofScreenshot.path } : {}),
+                ...(proofScreenshot.width ? { width: proofScreenshot.width } : {}),
+                ...(proofScreenshot.height ? { height: proofScreenshot.height } : {}),
+                ...(proofScreenshot.screenMatch
+                  ? { screenMatch: structuredClone(proofScreenshot.screenMatch) }
+                  : {}),
+              },
+            }
+          : {}),
+      },
+    },
+  });
+  ctx.log(`repair checkpoint: verified ${step.screenTitle} from fresh device evidence`);
+}
+
+export async function runExpectScreenStep(
+  device: Device,
+  step: Extract<RecipeStep, { kind: "expect-screen" }>,
+  ctx: RecipeStepContext,
+  dependencies: ExpectScreenDependencies = {},
+): Promise<void> {
+  const navigationStartedAt = now();
+
+  const run = { device, step, ctx, dependencies, navigationStartedAt };
+  const plan = await prepareScreenIdentity(step, ctx);
+  const matched = await waitForDestination(run, plan);
+  const verified = await stabilizeDestination(run, matched);
+  publishCheckpoint(run, verified);
+  await retainRepairProof(run, verified);
   ctx.log(`screen: reached ${step.screenTitle}`);
   // The landing is proven; the destination survey only widens its evidence.
   await runDestinationEvidenceSurvey(
     step,
     ctx,
-    { nodes: verifiedNodes, screenshot: verifiedScreenshot },
+    { nodes: verified.nodes, screenshot: verified.screenshot },
     { captureSurvey: dependencies.captureSurvey },
   );
 }

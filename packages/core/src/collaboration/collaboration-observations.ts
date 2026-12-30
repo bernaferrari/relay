@@ -1,5 +1,5 @@
 import type { AppMap } from "@relay/protocol";
-import { validateAppMap } from "../app-map/app-map.js";
+import { validateAppMap } from "../app-map/validation.js";
 import { appMapKey } from "./collaboration-app-map-key.js";
 import { withControlStore, type ControlStore } from "./collaboration-store.js";
 

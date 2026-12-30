@@ -10,7 +10,7 @@ import type { Device } from "../device/device.js";
 import {
   pressNamedControl as nativePressNamedControl,
   rememberTargetApplication,
-} from "../device/device.js";
+} from "../device/device-api.js";
 import {
   canVerifyIosScreenChange,
   interact,

@@ -26,7 +26,7 @@ export {
   iosInspectionErrorMessage,
 } from "./workspace-inspection-errors.js";
 import { now, publish } from "../collaboration/events.js";
-import { attachJobFrame, getActiveJob } from "../session/session.js";
+import { attachJobFrame, getActiveJob } from "../session/live-jobs.js";
 import {
   observeScreenIdentityForHost,
   observeVisualScreenFingerprint,

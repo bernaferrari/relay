@@ -491,6 +491,17 @@ function installedPackageDigest(stdout: string): `sha256:${string}` | undefined 
   return digest ? `sha256:${digest}` : undefined;
 }
 
+const INSUFFICIENT_EVIDENCE = "PROOF_INSUFFICIENT_EVIDENCE";
+
+export class InsufficientProofEvidenceError extends Error {
+  readonly code = INSUFFICIENT_EVIDENCE;
+
+  constructor(reason: string) {
+    super(`${INSUFFICIENT_EVIDENCE}: ${reason}`);
+    this.name = "InsufficientProofEvidenceError";
+  }
+}
+
 /** Verify that the bytes currently installed on a target are the exact
  * artifact selected by an executable Proof. This is intentionally separate
  * from manual install/launch: a Proof cannot trust a package merely because
@@ -514,8 +525,8 @@ export async function prepareRegisteredBuildForProof(input: {
     );
   }
   if (input.build.platform === "ios" && !/simulator/i.test(input.targetKind ?? "")) {
-    throw new Error(
-      "PROOF_INSUFFICIENT_EVIDENCE: physical iOS Proof execution requires an exact IPA installer",
+    throw new InsufficientProofEvidenceError(
+      "physical iOS Proof execution requires an exact IPA installer",
     );
   }
   if (input.build.status !== "ready") throw new Error("Proof build must be ready");
@@ -523,7 +534,7 @@ export async function prepareRegisteredBuildForProof(input: {
     throw new Error("Proof build sourceSha does not match the exact requested revision");
   }
   if (!input.build.sourceSha256 || !HEX_SHA256.test(input.build.sourceSha256)) {
-    throw new Error("PROOF_INSUFFICIENT_EVIDENCE: Proof build requires a verified sourceSha256");
+    throw new InsufficientProofEvidenceError("Proof build requires a verified sourceSha256");
   }
   const preflight = await preflightRegisteredBuild(input.build, {
     target: input.target,
@@ -549,7 +560,7 @@ export async function prepareRegisteredBuildForProof(input: {
   }
   const applicationId = input.build.applicationId?.trim();
   if (!applicationId || !preflight.applicationId || applicationId !== preflight.applicationId) {
-    throw new Error("PROOF_INSUFFICIENT_EVIDENCE: artifact application identity is not verified");
+    throw new InsufficientProofEvidenceError("artifact application identity is not verified");
   }
   let install: ProofBuildProvenanceReceipt["install"] = "not-requested";
   if (input.install) {
@@ -562,8 +573,8 @@ export async function prepareRegisteredBuildForProof(input: {
     install = "installed";
   }
   if (input.target.platform !== "android") {
-    throw new Error(
-      "PROOF_INSUFFICIENT_EVIDENCE: exact installed iOS application observation is unavailable",
+    throw new InsufficientProofEvidenceError(
+      "exact installed iOS application observation is unavailable",
     );
   }
   const pathResult = await run("adb", [
@@ -576,13 +587,11 @@ export async function prepareRegisteredBuildForProof(input: {
   ]);
   const packagePaths = installedPackagePaths(String(pathResult.stdout ?? ""));
   if (!packagePaths.length) {
-    throw new Error(
-      "PROOF_INSUFFICIENT_EVIDENCE: exact application is not installed on the target",
-    );
+    throw new InsufficientProofEvidenceError("exact application is not installed on the target");
   }
   if (packagePaths.length !== 1 || !packagePaths[0]!.endsWith("/base.apk")) {
-    throw new Error(
-      "PROOF_INSUFFICIENT_EVIDENCE: split or non-base Android installation requires complete split-artifact verification",
+    throw new InsufficientProofEvidenceError(
+      "split or non-base Android installation requires complete split-artifact verification",
     );
   }
   const packagePath = packagePaths[0]!;
@@ -596,9 +605,7 @@ export async function prepareRegisteredBuildForProof(input: {
   const observedDigest = installedPackageDigest(String(digestResult.stdout ?? ""));
   const expectedInstalledDigest = `sha256:${input.build.sourceSha256.toLowerCase()}` as const;
   if (!observedDigest || observedDigest !== expectedInstalledDigest) {
-    throw new Error(
-      "PROOF_INSUFFICIENT_EVIDENCE: installed application bytes are stale or unverified",
-    );
+    throw new InsufficientProofEvidenceError("installed application bytes are stale or unverified");
   }
   let launch: ProofBuildProvenanceReceipt["launch"] = "not-requested";
   if (input.launch) {

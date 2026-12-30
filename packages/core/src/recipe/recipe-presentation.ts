@@ -109,20 +109,14 @@ export function describeRecipeStep(step: RecipeStep): string {
         : `Pause: ${step.message}`;
     case "review":
       return `Needs review · ${step.capability}`;
-    case "screenshot":
-      return step.review?.mode === "later"
-        ? step.caption
-          ? `Capture for review · ${step.caption}`
-          : "Capture for review"
-        : step.caption
-          ? `Screenshot · ${step.caption}`
-          : "Screenshot";
+    case "screenshot": {
+      const title = step.review?.mode === "later" ? "Capture for review" : "Screenshot";
+      return step.caption ? `${title} · ${step.caption}` : title;
+    }
     case "capture-surface":
       return `Capture full surface · ${step.screenTitle}`;
     case "tour":
-      return step.originTitle
-        ? `Tour ${step.originTitle} rows${step.depth ? ` depth ${step.depth}` : ""}`
-        : `Tour visible rows${step.depth ? ` depth ${step.depth}` : ""}`;
+      return `Tour ${step.originTitle || "visible"} rows${step.depth ? ` depth ${step.depth}` : ""}`;
     case "flow":
       return `Flow: ${step.flow}`;
     case "module":
@@ -142,24 +136,77 @@ export function describeRecipeStep(step: RecipeStep): string {
         : step.expect !== undefined
           ? "Check clipboard text"
           : "Read clipboard text";
-    case "app":
-      if (step.action === "set-locale") return `Set ${step.app} language to ${step.locale}`;
-      if (step.action === "switcher") return "Open app switcher";
-      if (step.action === "inspect") return `Record installed version of ${step.app}`;
-      if (step.action === "assert-installed")
-        return `Check ${step.app} is installed${step.version ? ` (${step.version})` : ""}`;
-      if (step.action === "assert-not-installed") return `Check ${step.app} is not installed`;
-      if (step.action === "install" || step.action === "update")
-        return `${step.action === "install" ? "Install" : "Update"} ${step.app} from APK`;
-      if (step.action === "uninstall") return `Uninstall ${step.app}`;
-      if (step.action === "background") return `Background ${step.app ?? "app"}`;
+    default:
+      return describeDeviceStep(step);
+  }
+}
+
+type AppStep = Extract<RecipeStep, { kind: "app" }>;
+
+function describeAppStep(step: AppStep): string {
+  switch (step.action) {
+    case "set-locale":
+      return `Set ${step.app} language to ${step.locale}`;
+    case "switcher":
+      return "Open app switcher";
+    case "inspect":
+      return `Record installed version of ${step.app}`;
+    case "assert-installed":
+      return `Check ${step.app} is installed${step.version ? ` (${step.version})` : ""}`;
+    case "assert-not-installed":
+      return `Check ${step.app} is not installed`;
+    case "install":
+    case "update":
+      return `${step.action === "install" ? "Install" : "Update"} ${step.app} from APK`;
+    case "uninstall":
+      return `Uninstall ${step.app}`;
+    case "background":
+      return `Background ${step.app ?? "app"}`;
+    case "open":
+    case "close":
       return `${step.action === "open" ? "Open" : "Close"} ${step.app ?? step.url ?? "app"}`;
+  }
+}
+
+const deviceActions = {
+  "keyboard-dismiss": "Dismiss keyboard",
+  "keyboard-enter": "Press keyboard Enter",
+  lock: "Lock device",
+  unlock: "Unlock device",
+} satisfies Record<Extract<RecipeStep, { kind: "device" }>["action"], string>;
+
+function unsupportedStep(step: never): never {
+  const kind = (step as { kind?: string }).kind ?? "unknown";
+  throw new Error(`unsupported execution step: ${kind}`);
+}
+
+function describeDeviceStep(
+  step: Extract<
+    RecipeStep,
+    {
+      kind:
+        | "app"
+        | "device"
+        | "rotate"
+        | "settings"
+        | "location"
+        | "permission"
+        | "alert"
+        | "network"
+        | "logs"
+        | "offline"
+        | "download"
+        | "media-check"
+        | "audio-record"
+        | "upload";
+    }
+  >,
+): string {
+  switch (step.kind) {
+    case "app":
+      return describeAppStep(step);
     case "device":
-      return step.action === "keyboard-dismiss"
-        ? "Dismiss keyboard"
-        : step.action === "keyboard-enter"
-          ? "Press keyboard Enter"
-          : `${step.action === "lock" ? "Lock" : "Unlock"} device`;
+      return deviceActions[step.action];
     case "rotate":
       return `Rotate ${step.orientation}`;
     case "settings":
@@ -188,10 +235,8 @@ export function describeRecipeStep(step: RecipeStep): string {
       return step.target
         ? `Upload ${step.file} to ${describeTarget(step.target)}`
         : `Upload ${step.file}`;
-    default: {
-      const kind = (step as { kind?: string }).kind ?? "unknown";
-      throw new Error(`unsupported execution step: ${kind}`);
-    }
+    default:
+      return unsupportedStep(step);
   }
 }
 
@@ -199,39 +244,50 @@ export function describeRecipeStep(step: RecipeStep): string {
 export function glyphsForStep(step: RecipeStep): Glyph[] {
   switch (step.kind) {
     case "tap":
-      return ["tap"];
-    case "type":
-      return ["type"];
-    case "scroll":
-    case "reveal":
-      return ["swipe"];
-    case "swipe":
-      return ["swipe"];
-    case "drag":
-      return ["swipe"];
+    case "key":
     case "hover":
     case "select":
     case "switch-tab":
+    case "app":
+    case "device":
+    case "rotate":
+    case "settings":
+    case "location":
+    case "permission":
+    case "alert":
+    case "offline":
       return ["tap"];
+    case "type":
     case "press-key":
+    case "clipboard":
       return ["type"];
+    case "scroll":
+    case "reveal":
+    case "swipe":
+    case "drag":
+      return ["swipe"];
     case "upload-file":
+    case "extract":
+    case "flow":
+    case "download":
+    case "media-check":
+    case "audio-record":
+    case "network":
+    case "logs":
+    case "upload":
       return ["store"];
-    case "key":
-      return ["tap"];
     case "sleep":
-      return ["wait"];
     case "wait-for":
+    case "pause":
+    case "review":
       return ["wait"];
     case "wait-response":
       return ["ai", "wait"];
     case "expect":
     case "expect-set":
-      return ["ok"];
     case "expect-screen":
+    case "identity-ignore":
       return ["ok"];
-    case "extract":
-      return ["store"];
     case "assert-content":
     case "assert-layout":
     case "evaluate-semantic":
@@ -241,19 +297,12 @@ export function glyphsForStep(step: RecipeStep): Glyph[] {
       return ["ai", "tap"];
     case "inbox":
       return step.action === "open-link" ? ["tap"] : ["ai", "tap"];
-    case "identity-ignore":
-      return ["ok"];
-    case "pause":
-    case "review":
-      return ["wait"];
     case "screenshot":
       return ["shot"];
     case "capture-surface":
       return ["swipe", "shot", "store"];
     case "tour":
       return ["tap", "shot"];
-    case "flow":
-      return ["store"];
     case "module":
       return ["re", "store"];
     case "branch":
@@ -262,29 +311,7 @@ export function glyphsForStep(step: RecipeStep): Glyph[] {
       return ["re", "wait"];
     case "script":
       return ["type", "store"];
-    case "clipboard":
-      return ["type"];
-    case "app":
-      return ["tap"];
-    case "device":
-    case "rotate":
-    case "settings":
-    case "location":
-    case "permission":
-    case "alert":
-      return ["tap"];
-    case "download":
-    case "media-check":
-    case "audio-record":
-    case "network":
-    case "logs":
-    case "upload":
-      return ["store"];
-    case "offline":
-      return ["tap"];
-    default: {
-      const kind = (step as { kind?: string }).kind ?? "unknown";
-      throw new Error(`unsupported execution step: ${kind}`);
-    }
+    default:
+      return unsupportedStep(step);
   }
 }

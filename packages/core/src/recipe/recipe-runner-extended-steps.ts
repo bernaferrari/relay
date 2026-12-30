@@ -8,7 +8,7 @@ import {
   sleep,
   snapshot,
   typeText,
-} from "../device/device.js";
+} from "../device/device-api.js";
 import { cooperativeCheckpoint } from "../execution/control.js";
 import { now } from "../collaboration/events.js";
 import {

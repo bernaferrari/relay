@@ -4,8 +4,7 @@ import { deviceTestDouble } from "@relay/core/testing";
 import type { Device } from "./device.js";
 
 // @ts-expect-error The dispatcher-private transport is not part of the public device entrypoint.
-type DispatcherTransport = import("./device.js").DeviceTransport;
-void (undefined as unknown as DispatcherTransport);
+export type DispatcherTransport = import("@relay/core/device").DeviceTransport;
 
 /**
  * Compile-time contract: a workflow gets observation plus the canonical helper
@@ -13,7 +12,7 @@ void (undefined as unknown as DispatcherTransport);
  * runtime test so `tsc --noEmit` guards the capability split in every package
  * typecheck.
  */
-function workflowCannotBypassDispatcher(device: Device): void {
+export function workflowCannotBypassDispatcher(device: Device): void {
   void device.interactions.find({ action: "exists", query: "Settings" });
 
   // @ts-expect-error raw physical press is intentionally absent from Device.
@@ -25,8 +24,6 @@ function workflowCannotBypassDispatcher(device: Device): void {
   // @ts-expect-error `find` is observation-only; find-click is a physical input.
   void device.interactions.find({ action: "click", query: "Settings" });
 }
-
-void workflowCannotBypassDispatcher;
 
 test("test doubles expose a separate observation facade and keep their raw spy explicit", () => {
   const nativePress = async () => ({ ok: true });

@@ -207,3 +207,16 @@ test("validation saved paths accept only deterministic expect evidence", () => {
     /at most 40 steps/,
   );
 });
+
+test("manual bindings validate their resolution status separately from the pause payload", () => {
+  const binding = { status: "resolved", kind: "pause", message: "Open the cart" } as const;
+  const step = { id: "cart", kind: "manual", intent: "Open the cart", binding } as const;
+  assertScenarioTest(scenario([step]), "test");
+  assert.throws(
+    () =>
+      assertScenarioTest(scenario([{ ...step, binding: { ...binding, timeoutMs: 1 } }]), "test"),
+    /pause\.timeoutMs/u,
+  );
+  const typo = { ...step, binding: { ...binding, timeotMs: 1000 } };
+  assert.throws(() => assertScenarioTest(scenario([typo]), "test"), /unknown field timeotMs/u);
+});

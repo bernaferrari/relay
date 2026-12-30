@@ -8,6 +8,7 @@ import { join } from "node:path";
 
 import test from "node:test";
 import {
+  InsufficientProofEvidenceError,
   installRegisteredBuild,
   launchRegisteredBuild,
   prepareRegisteredBuildForProof,
@@ -175,7 +176,7 @@ test("prepares an Android Proof only when the installed APK bytes are exact", as
           return { stdout: "" };
         },
       }),
-      /stale or unverified/,
+      { code: "PROOF_INSUFFICIENT_EVIDENCE", message: /stale or unverified/ },
     );
     await assert.rejects(
       prepareRegisteredBuildForProof({
@@ -255,7 +256,12 @@ test("keeps physical iOS Proof execution explicitly insufficient", async () => {
       sourceSha: "2".repeat(40),
       artifactDigest: `sha256:${"0".repeat(64)}`,
     }),
-    /PROOF_INSUFFICIENT_EVIDENCE.*physical iOS/,
+    (error: unknown) => {
+      assert.ok(error instanceof InsufficientProofEvidenceError);
+      assert.equal(error.code, "PROOF_INSUFFICIENT_EVIDENCE");
+      assert.match(error.message, /PROOF_INSUFFICIENT_EVIDENCE.*physical iOS/);
+      return true;
+    },
   );
 });
 

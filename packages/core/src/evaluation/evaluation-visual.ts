@@ -1,3 +1,4 @@
+import { RunFailure } from "../run/run-failure.js";
 import type { SemanticEvaluationResult, VisualEvaluationRequest } from "@relay/protocol";
 import { z } from "zod";
 import { normalizeEvaluationResult } from "./evaluation.js";
@@ -88,7 +89,7 @@ async function evaluateViaModel(
     return costUsd === undefined ? result : { ...result, costUsd };
   } catch (error) {
     const message = error instanceof Error ? error.message : "request failed";
-    throw new Error(`visual judge unavailable: ${message}`);
+    throw new RunFailure("judge-unavailable", `visual judge unavailable: ${message}`);
   }
 }
 
@@ -106,5 +107,8 @@ export async function evaluateVisual(
       explicitProvider ? (providerId as RelayModelProvider) : undefined,
     );
   }
-  throw new Error(`visual judge unavailable: provider is not configured (${providerId})`);
+  throw new RunFailure(
+    "judge-unavailable",
+    `visual judge unavailable: provider is not configured (${providerId})`,
+  );
 }

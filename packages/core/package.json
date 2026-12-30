@@ -6,7 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./browser-execution-identity": "./src/browser/browser-execution-identity.ts",
-    "./device": "./src/device/device.ts",
+    "./device": "./src/device/device-api.ts",
     "./testing": "./src/testing.ts",
     "./actions": "./src/execution/actions.ts",
     "./recipe-validation": "./src/recipe/recipe-validation.ts",

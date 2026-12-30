@@ -11,7 +11,7 @@ import {
   runIosMutationOnce,
   snapshot,
   type Device,
-} from "../device/device.js";
+} from "../device/device-api.js";
 import { unknownErrorMessage } from "./ios-runner-listener-command.js";
 import { recordIosVideo } from "./ios-device-adapter.js";
 import { IosSnapshotStaleAfterInputError } from "./ios-snapshot-flight.js";

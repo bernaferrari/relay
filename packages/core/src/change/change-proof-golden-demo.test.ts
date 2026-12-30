@@ -1,12 +1,10 @@
+import { recordChangeVerificationDecision } from "./record-change-decision.js";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import {
-  providerCheckForStoredChangeProof,
-  recordChangeVerificationDecision,
-} from "./change-proof-decision.js";
+import { providerCheckForStoredChangeProof } from "./change-proof-decision.js";
 import {
   CHANGE_PROOF_GOLDEN_DEMO,
   goldenDemoReadyProof,

@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { LabSms, StepTarget } from "@relay/protocol";
 import type { LabLease } from "@relay/qa-lab";
-import { pressNamedControl, replaceText, snapshot, type Device } from "../device/device.js";
+import { pressNamedControl, replaceText, snapshot, type Device } from "../device/device-api.js";
 import { isEditableNode } from "../device/text-entry-focus.js";
 import { cooperativeCheckpoint } from "../execution/control.js";
 import { nodeMatchesTarget } from "./recipe-target-match.js";

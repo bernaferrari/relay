@@ -21,7 +21,7 @@ import {
   rememberedTargetApplication,
   snapshot,
   type SnapshotNode,
-} from "../device/device.js";
+} from "../device/device-api.js";
 import { identifierPresentViaLiveIosRunnerListener } from "../ios/ios-runner-listener-command.js";
 import { iosSemanticTargetPresent } from "../ios/ios-target-presence.js";
 import { resolveNamedControlOutcome } from "../device/device-target-resolution.js";

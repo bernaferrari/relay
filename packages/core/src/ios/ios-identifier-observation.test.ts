@@ -6,7 +6,7 @@ import test from "node:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pressNamedControl, rememberTargetApplication, type Device } from "../device/device.js";
+import { pressNamedControl, rememberTargetApplication, type Device } from "../device/device-api.js";
 import { runWithTargetContext } from "../target/target-context.js";
 import {
   setLiveIosRunnerCommandPostForTests as setNativePost,

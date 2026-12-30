@@ -1,3 +1,4 @@
+import { RunFailure } from "../run/run-failure.js";
 import type { StepTarget } from "@relay/protocol";
 import type { SnapshotNode } from "../device/device.js";
 import { nodeMatchesTarget } from "./recipe-target-match.js";
@@ -23,14 +24,14 @@ export type NonOverlappingLayoutResult = {
   overlap: null;
 };
 
-export class LayoutAssertionError extends Error {
+export class LayoutAssertionError extends RunFailure {
   constructor(
     readonly code: LayoutAssertionFailureCode,
     message: string,
     readonly target?: StepTarget,
     readonly bounds?: LayoutBounds,
   ) {
-    super(message);
+    super(code === "overlap" ? "deterministic-assertion" : "locator-failed", message);
     this.name = "LayoutAssertionError";
   }
 }

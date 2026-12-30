@@ -1,26 +1,15 @@
+/** Recipe execution dispatch. Cancellation always escapes strategy fallbacks. */
 import { runDownloadStep } from "../media/media-download.js";
 import { runMediaCheckStep } from "../media/media-check.js";
 import { runAudioRecordStep } from "./recipe-audio-output.js";
-import { unknownText } from "../unknown-text.js";
-/** Recipe execution glue; cancellation always escapes strategy fallbacks. */
 import type { Device } from "../device/device.js";
 import {
-  DEFAULT_EXPECT_TIMEOUT_MS,
-  MAX_WAIT_MS,
-  clipboardExpectationError,
   conditionalTargetPresent,
   isCancel,
   isAccessibilityTreeUnreadable,
-  readInput,
   resolvePointForDevice,
-  runVariableScript,
-  targetPresent,
 } from "./recipe-runner-support.js";
 import { waitForResponseCompletion } from "./recipe-response-completion.js";
-import {
-  observeRecipeResponse,
-  requireCurrentActionResponseBoundary,
-} from "./recipe-response-observation.js";
 import {
   describeCoverageStepReason,
   inspectSetupSkip,
@@ -37,78 +26,22 @@ import {
   boundCoverageExpectScreen,
   rejectForbiddenCoverageEffect,
 } from "../campaign/campaign-recovery-effects.js";
-import { contentAssertionPassed } from "../evaluation/content-assertion-match.js";
-import {
-  conversationProvenanceFromArtifacts,
-  extractCurrentActionAssistantTurn,
-  extractJoinedTargetText,
-} from "./recipe-extract.js";
-export { isRightToLeftRun, resolveRecipeStep } from "./recipe-runner-support.js";
-export type { RecipeStepContext } from "./recipe-runner-context.js";
-export { DEFAULT_HUMAN_CHECKPOINT_TIMEOUT_MS } from "./recipe-runner-readiness.js";
-import {
-  awaitAndroidSemanticReadiness,
-  isAndroidSemanticReadinessTarget,
-} from "./recipe-runner-readiness.js";
-import {
-  pressKey,
-  sleep,
-  swipeGesture,
-  base,
-  clipboardWrite,
-  clipboardRead,
-  clipboardPaste,
-  clipboardCopy,
-  changeAndroidAppBuild,
-  closeApp,
-  inspectAndroidApp,
-  setAndroidAppLocale,
-  openUrl,
-  openAppSwitcher,
-  rotateDevice,
-  keyboardAction,
-  alertAction,
-  updateSetting,
-  captureNetwork,
-  manageLogs,
-  setAndroidLockState,
-  snapshot,
-} from "../device/device.js";
-import { openAppAndVerifyForeground } from "./recipe-runner-app.js";
-import { appStepExpectedLabels } from "../semantic/semantic-readiness.js";
-import { cooperativeCheckpoint } from "../execution/control.js";
+import { pressKey, sleep, swipeGesture } from "../device/device.js";
 import { now } from "../collaboration/events.js";
-import { runAction, isActionId } from "../execution/actions.js";
-import { captureReviewEnterModule, captureReviewEnterRepeat } from "@relay/protocol";
-import { describeTarget, type RecipeStep } from "./recipes.js";
-import { evaluateSemantic } from "../evaluation/evaluation.js";
-import { setAndroidMobileData } from "../android/android-mobile-data.js";
+import type { RecipeStep } from "@relay/protocol";
+import { describeTarget } from "./recipe-presentation.js";
 import { assertRecipeStepPlatformSupport } from "./recipe-platform-support.js";
 import {
-  captureStillScreenFingerprint,
-  waitForTargetVisible,
-} from "../device/still-screen-wait.js";
-import {
-  boundRecipeWaitMs,
-  RECIPE_TRANSIENT_PRESENCE_DRAIN_MS,
-  RECIPE_TRANSIENT_PRESENCE_SLEEP_MS,
-} from "./recipe-wait-policy.js";
-import { isIosRunnerPresenceDrainError } from "../ios/ios-runtime-recovery.js";
-import {
-  runAppBackgroundStep,
   runEvaluateVisualStep,
   runIdentityIgnoreStep,
-  runJudgeConsensus,
   runOfflineStep,
   runUploadStep,
 } from "./recipe-runner-qa-steps.js";
-import { labelsForIdentifierPrefix, labelsForScope } from "./recipe-target-match.js";
-import { runExpectStep } from "./recipe-runner-expect.js";
+import { runExpectStep, runWaitForStep, runExpectSetStep } from "./recipe-runner-expect.js";
 import { runLayoutAssertionStep } from "./recipe-runner-layout-assertion.js";
 import { runTourStep } from "./recipe-runner-tour.js";
 import { captureRecipeScreenshot, runExpectScreenStep } from "./recipe-runner-screen.js";
 import { runCampaignCheck } from "./recipe-runner-campaign-checks.js";
-import { runReusableRecipe } from "./recipe-runner-reusable.js";
 import {
   runCaptureSurfaceStep,
   runScrollOrRevealStep,
@@ -121,6 +54,14 @@ import { runPauseStep } from "./recipe-runner-pause.js";
 import { runActStep } from "./recipe-runner-act.js";
 import { runRecipeActuationStep } from "./recipe-runner-actuation.js";
 import { runInboxStep } from "./recipe-runner-inbox.js";
+
+import { runAppStep, runDeviceStep, runClipboardStep } from "./recipe-runner-device.js";
+import { runControlStep } from "./recipe-runner-control.js";
+import { runContentStep } from "./recipe-runner-content.js";
+
+export { isRightToLeftRun, resolveRecipeStep } from "./recipe-runner-support.js";
+export type { RecipeStepContext } from "./recipe-runner-context.js";
+export { DEFAULT_HUMAN_CHECKPOINT_TIMEOUT_MS } from "./recipe-runner-readiness.js";
 export { refMatchesRecordedTarget, screenIdentityMatches } from "./recipe-target-match.js";
 
 async function runRequiredRecipeStep(
@@ -129,6 +70,7 @@ async function runRequiredRecipeStep(
   ctx: RecipeStepContext,
 ): Promise<void> {
   const { log, job } = ctx;
+  const runChild = (concrete: RecipeStep) => runRecipeStep(device, concrete, ctx);
   rejectForbiddenCoverageEffect(step, ctx);
   assertRecipeStepPlatformSupport(step);
   if (stepBreaksVerifiedScreen(step)) invalidateVerifiedScreen(ctx);
@@ -163,8 +105,7 @@ async function runRequiredRecipeStep(
     }
     case "scroll":
     case "reveal":
-      await runScrollOrRevealStep(device, step, ctx);
-      break;
+      return runScrollOrRevealStep(device, step, ctx);
     case "swipe": {
       invalidateVerifiedScreen(ctx);
       const { from, to, durationMs } = step;
@@ -186,8 +127,7 @@ async function runRequiredRecipeStep(
     case "drag":
     case "upload-file":
     case "switch-tab":
-      await runRecipeActuationStep(device, step, ctx);
-      break;
+      return runRecipeActuationStep(device, step, ctx);
     case "sleep":
       invalidateVerifiedScreen(ctx);
       await sleep(step.ms, device);
@@ -214,73 +154,15 @@ async function runRequiredRecipeStep(
       break;
     }
     case "tour":
-      await runTourStep(device, step, log, job);
-      break;
-    case "wait-for": {
-      const target = step.target;
-      if (!target.identifier && !target.ref && !target.label && !target.text) {
-        throw new Error(`wait-for: target has no identifier/ref/label/text`);
-      }
-      await waitForTargetVisible({
-        present: () => targetPresent(device, target, ctx.recordingIosAppBundleId),
-        captureFingerprint: () => captureStillScreenFingerprint(device),
-        sleep: (ms) => sleep(ms, device),
-        timeoutMs: boundRecipeWaitMs(step.timeoutMs),
-        kind: "wait-for",
-        expected: describeTarget(target),
-        log: ctx.log,
-        isTransientPresenceError: isIosRunnerPresenceDrainError,
-        transientBudgetMs: RECIPE_TRANSIENT_PRESENCE_DRAIN_MS,
-        transientSleepMs: RECIPE_TRANSIENT_PRESENCE_SLEEP_MS,
-      });
-      break;
-    }
+      return runTourStep(device, step, log, job);
+    case "wait-for":
+      return runWaitForStep(device, step, ctx);
     case "wait-response":
-      await waitForResponseCompletion(device, step, ctx);
-      break;
+      return waitForResponseCompletion(device, step, ctx);
     case "expect":
-      await runExpectStep(device, step, ctx);
-      break;
-    case "expect-set": {
-      const timeout = Math.min(step.timeoutMs ?? DEFAULT_EXPECT_TIMEOUT_MS, MAX_WAIT_MS);
-      const deadline = Date.now() + timeout;
-      const expected = [...new Set(step.labels)].sort((a, b) => a.localeCompare(b));
-      const allowExtras = step.extras === "allow";
-      let observed: string[] = [];
-      let attempt = 0;
-      while (attempt === 0 || Date.now() <= deadline) {
-        attempt += 1;
-        await cooperativeCheckpoint();
-        const nodes = await snapshot(device);
-        observed = step.scope
-          ? labelsForScope(nodes, step.scope)
-          : labelsForIdentifierPrefix(nodes, step.identifierPrefix ?? "");
-        const missing = expected.filter((label) => !observed.includes(label));
-        const unexpected = observed.filter((label) => !expected.includes(label));
-        if (missing.length === 0 && (allowExtras || unexpected.length === 0)) break;
-        if (Date.now() >= deadline) break;
-        await sleep(Math.max(0, Math.min(400, deadline - Date.now())), device);
-      }
-      const missing = expected.filter((label) => !observed.includes(label));
-      const unexpected = observed.filter((label) => !expected.includes(label));
-      if (missing.length > 0 || (!allowExtras && unexpected.length > 0)) {
-        const missing = expected.filter((label) => !observed.includes(label));
-        const unexpected = observed.filter((label) => !expected.includes(label));
-        const scopeDescription = step.scope
-          ? "within " + describeTarget(step.scope)
-          : "under " + (step.identifierPrefix ?? "");
-        throw new Error(
-          "expect-set: options did not match " +
-            scopeDescription +
-            " (missing: " +
-            (missing.length ? missing.join(", ") : "none") +
-            "; unexpected: " +
-            (allowExtras || unexpected.length === 0 ? "none" : unexpected.join(", ")) +
-            ")",
-        );
-      }
-      break;
-    }
+      return runExpectStep(device, step, ctx);
+    case "expect-set":
+      return runExpectSetStep(device, step);
     case "assert-layout": {
       await runLayoutAssertionStep(device, step, {
         log,
@@ -289,442 +171,47 @@ async function runRequiredRecipeStep(
       break;
     }
     case "expect-screen": {
-      await runExpectScreenStep(device, boundCoverageExpectScreen(step, ctx), ctx);
-      break;
+      return runExpectScreenStep(device, boundCoverageExpectScreen(step, ctx), ctx);
     }
-    case "extract": {
-      const variables = job?.resolvedInputs ?? ctx.variables;
-      if (!variables) throw new Error("extract: no execution context");
-      if (step.role === "assistant") await requireCurrentActionResponseBoundary(ctx);
-      const observation = await observeRecipeResponse(device, ctx);
-      const { nodes } = observation;
-      const assistant =
-        step.role === "assistant"
-          ? extractCurrentActionAssistantTurn(
-              nodes,
-              step.target,
-              ctx.runtime?.responseBoundary,
-              Boolean(observation.nativeApplication),
-            )
-          : undefined;
-      const text = assistant?.text ?? extractJoinedTargetText(nodes, step.target);
-      variables[step.as] = text;
-      (job?.artifacts ?? ctx.artifacts)?.push({
-        kind: "conversation-turn",
-        capturedAt: now(),
-        data: {
-          role: step.role ?? "assistant",
-          capturedAt: now(),
-          source: "accessibility",
-          blocks: [{ type: "text", text }],
-          variable: step.as,
-          ...(assistant
-            ? {
-                responseId: assistant.responseId,
-                initiatingActionId: assistant.initiatingActionId,
-                observation: assistant.observation,
-                target: assistant.target,
-              }
-            : {}),
-        },
-      });
-      log(`extract: saved ${step.as} (${text.length} characters)`);
-      break;
-    }
-    case "assert-content": {
-      const actual = readInput(ctx, step.input);
-      const passed = contentAssertionPassed(actual, step.expected, step.match, step.field);
-      const provenance = conversationProvenanceFromArtifacts(job?.artifacts ?? ctx.artifacts);
-      (job?.artifacts ?? ctx.artifacts)?.push({
-        kind: "content-assertion",
-        capturedAt: now(),
-        data: {
-          input: step.input,
-          expected: step.expected,
-          match: step.match,
-          passed,
-          ...provenance,
-        },
-      });
-      if (!passed) {
-        throw new Error(
-          `content assertion: ${step.input} did not satisfy ${step.match} ${JSON.stringify(step.expected)}`,
-        );
-      }
-      log(`content assertion: passed (${step.match})`);
-      break;
-    }
-    case "evaluate-semantic": {
-      const input = readInput(ctx, step.input);
-      await runJudgeConsensus(
-        (provider, model) =>
-          evaluateSemantic({
-            input,
-            criteria: step.criteria,
-            threshold: step.threshold,
-            provider,
-            model,
-          }),
-        step,
-        ctx,
-        "semantic-evaluation",
-        "semantic assertion",
-      );
-      break;
-    }
+    case "extract":
+    case "assert-content":
+    case "evaluate-semantic":
+      return runContentStep(device, step, ctx);
     case "evaluate-visual":
-      await runEvaluateVisualStep(device, step, ctx, (concrete) =>
-        runRecipeStep(device, concrete, ctx),
-      );
-      break;
+      return runEvaluateVisualStep(device, step, ctx, runChild);
     case "act":
-      await runActStep(device, step, ctx, (concrete) => runRecipeStep(device, concrete, ctx));
-      break;
+      return runActStep(device, step, ctx, runChild);
     case "inbox":
-      await runInboxStep(device, step, ctx, (concrete) => runRecipeStep(device, concrete, ctx));
-      break;
+      return runInboxStep(device, step, ctx, runChild);
     case "identity-ignore":
       runIdentityIgnoreStep(step, ctx);
       break;
     case "offline":
-      await runOfflineStep(device, step, ctx);
-      break;
+      return runOfflineStep(device, step, ctx);
     case "download":
-      await runDownloadStep(device, step, ctx);
-      break;
+      return runDownloadStep(device, step, ctx);
     case "media-check":
-      await runMediaCheckStep(step, ctx);
-      break;
+      return runMediaCheckStep(step, ctx);
     case "audio-record":
-      await runAudioRecordStep(device, step, ctx);
-      break;
+      return runAudioRecordStep(device, step, ctx);
     case "upload":
-      await runUploadStep(device, step, ctx);
-      break;
+      return runUploadStep(device, step, ctx);
     case "pause": {
-      await runPauseStep(device, step, ctx, runRecipeStep);
-      break;
+      return runPauseStep(device, step, ctx, runRecipeStep);
     }
-    case "review": {
-      if (!job) throw new Error("review: no job to annotate");
-      const context = job.operationContext;
-      const review = {
-        schemaVersion: 1 as const,
-        status: "pending" as const,
-        capability: step.capability,
-        reason: step.reason,
-        requestedAt: now(),
-        ...(context ? { requestedBy: { id: context.actorId, kind: context.actorKind } } : {}),
-      };
-      job.review = review;
-      job.artifacts.push({ kind: "review-required", capturedAt: review.requestedAt, data: review });
-      log(`? needs review · ${step.capability}: ${step.reason}`);
-      break;
-    }
-    case "flow": {
-      if (!isActionId(step.flow)) {
-        throw new Error(`flow step references unknown action: ${unknownText(step.flow)}`);
-      }
-      const result = await runAction(device, step.flow, { onLog: log });
-      if (!result.ok) throw new Error(result.error);
-      break;
-    }
-    case "module": {
-      await runReusableRecipe(
-        device,
-        step.recipeId,
-        { ...ctx, captureReview: captureReviewEnterModule(ctx.captureReview, step.recipeId) },
-        runRecipeStep,
-        step.bindings,
-      );
-      break;
-    }
-    case "branch": {
-      const key = step.input.replace(/^\{\{\s*|\s*\}\}$/g, "");
-      const actual = job?.resolvedInputs[key];
-      const matched =
-        step.operator === "exists"
-          ? actual !== undefined && actual.length > 0
-          : step.operator === "equals"
-            ? actual === step.expected
-            : step.operator === "not-equals"
-              ? actual !== step.expected
-              : actual?.includes(step.expected ?? "") === true;
-      const recipeId = matched ? step.thenRecipeId : step.elseRecipeId;
-      job?.artifacts.push({
-        kind: "branch-decision",
-        capturedAt: now(),
-        data: { input: key, operator: step.operator, expected: step.expected, matched, recipeId },
-      });
-      log(
-        `branch: ${matched ? "matched" : "otherwise"}${recipeId ? ` → ${recipeId}` : " → continue"}`,
-      );
-      if (recipeId) {
-        await runReusableRecipe(
-          device,
-          recipeId,
-          { ...ctx, captureReview: captureReviewEnterModule(ctx.captureReview, recipeId) },
-          runRecipeStep,
-        );
-      }
-      break;
-    }
-    case "repeat": {
-      for (let iteration = 0; iteration < step.count; iteration += 1) {
-        await cooperativeCheckpoint(job?.id);
-        if (job) job.resolvedInputs.iteration = String(iteration + 1);
-        log(`repeat: ${iteration + 1}/${step.count}`);
-        await runReusableRecipe(
-          device,
-          step.recipeId,
-          {
-            ...ctx,
-            captureReview: captureReviewEnterRepeat(ctx.captureReview, step.recipeId, iteration),
-          },
-          runRecipeStep,
-        );
-      }
-      job?.artifacts.push({
-        kind: "loop",
-        capturedAt: now(),
-        data: { recipeId: step.recipeId, count: step.count },
-      });
-      break;
-    }
-    case "script": {
-      const before = { ...job?.resolvedInputs };
-      runVariableScript(step.source, ctx);
-      job?.artifacts.push({
-        kind: "variable-script",
-        capturedAt: now(),
-        data: { source: step.source, before, after: { ...job?.resolvedInputs } },
-      });
-      log("script: variables transformed safely");
-      break;
-    }
-    case "clipboard": {
-      if (step.action === "write") {
-        await clipboardWrite(device, step.text ?? "");
-      } else if (step.action === "paste") {
-        // Omitting text means "paste what the previous copy/read left in the
-        // system clipboard". This mirrors a human copy → paste gesture and
-        // keeps the YAML readable; explicit text remains the atomic,
-        // cross-platform path for generated values.
-        const text = step.text ?? (await clipboardRead(device));
-        await clipboardPaste(device, text, step.target!);
-        log(`clipboard: pasted ${text.length} character(s) through the system menu`);
-      } else if (step.action === "copy") {
-        const value = await clipboardCopy(device, step.target!, step.expect);
-        log(`clipboard: copied ${value.length} character(s) through the system menu`);
-        if (step.expect !== undefined) {
-          const ok =
-            step.match === "contains" ? value.includes(step.expect) : value === step.expect;
-          if (!ok) throw clipboardExpectationError(value, step.expect, step.match);
-        }
-      } else {
-        const value = await clipboardRead(device);
-        log(`clipboard: read ${value.length} character(s)`);
-        if (step.expect !== undefined) {
-          const ok =
-            step.match === "contains" ? value.includes(step.expect) : value === step.expect;
-          if (!ok) {
-            throw clipboardExpectationError(value, step.expect, step.match);
-          }
-        }
-      }
-      break;
-    }
-    case "app": {
-      if (step.action === "background") {
-        await runAppBackgroundStep(device, step, ctx);
-        break;
-      }
-      if (step.action === "switcher") {
-        await openAppSwitcher(device);
-        break;
-      }
-      if (step.action === "close") {
-        await closeApp(device, step.app);
-        break;
-      }
-      if (step.action === "open") {
-        if (step.url) await openUrl(device, step.url);
-        else
-          await openAppAndVerifyForeground(
-            device,
-            step.app!,
-            step.relaunch === undefined ? undefined : { relaunch: step.relaunch },
-            log,
-          );
-        const expectedLabels = appStepExpectedLabels(step);
-        if (expectedLabels.length && isAndroidSemanticReadinessTarget()) {
-          await awaitAndroidSemanticReadiness(device, expectedLabels, ctx);
-          log(`semantic readiness: ${expectedLabels.join(", ")}`);
-        }
-        break;
-      }
-      if (step.action === "set-locale") {
-        await setAndroidAppLocale(step.app!, step.locale!);
-        log(`app locale: ${step.app} → ${step.locale}`);
-        break;
-      }
-      const build =
-        step.action === "install" || step.action === "update" || step.action === "uninstall"
-          ? await changeAndroidAppBuild({
-              action: step.action,
-              packageName: step.app!,
-              artifact: step.artifact,
-            })
-          : await inspectAndroidApp(step.app!);
-      const expected = step.version;
-      const versionMatches =
-        expected === undefined
-          ? undefined
-          : step.versionMatch === "contains"
-            ? build.versionName?.includes(expected) === true
-            : build.versionName === expected;
-
-      job?.artifacts.push({
-        kind: "app-build",
-        capturedAt: now(),
-        data: {
-          action: step.action,
-          ...build,
-          ...(expected !== undefined
-            ? {
-                expectedVersion: expected,
-                versionMatch: step.versionMatch ?? "exact",
-                versionMatches,
-              }
-            : {}),
-          ...(step.artifact ? { artifact: step.artifact } : {}),
-        },
-      });
-      if (build.versionName) {
-        if (job) {
-          job.appVersion = build.versionName;
-          job.resolvedInputs[step.as ?? "app_version"] = build.versionName;
-        }
-      }
-      log(
-        `app build: ${build.packageName} · ${build.installed ? (build.versionName ?? "installed (version unavailable)") : "not installed"}`,
-      );
-      if (step.action === "assert-installed" && !build.installed) {
-        throw new Error(`app build: ${step.app} is not installed`);
-      }
-      if (step.action === "assert-not-installed" && build.installed) {
-        throw new Error(
-          `app build: ${step.app} is installed (${build.versionName ?? "version unavailable"})`,
-        );
-      }
-      if (expected !== undefined && versionMatches === false) {
-        throw new Error(
-          `app build: ${step.app} version ${JSON.stringify(build.versionName ?? "unknown")} does not ${step.versionMatch === "contains" ? "contain" : "equal"} ${JSON.stringify(expected)}`,
-        );
-      }
-      break;
-    }
-    case "device":
-      if (step.action === "lock" || step.action === "unlock")
-        await setAndroidLockState(step.action);
-      else await keyboardAction(device, step.action === "keyboard-dismiss" ? "dismiss" : "enter");
-      break;
-    case "rotate":
-      // The confirmed rotation advances the iOS input fence, which re-keys
-      // runtimeBoundsCache; no explicit invalidation is needed here.
-      await rotateDevice(device, step.orientation);
-      break;
-    case "settings": {
-      if (step.setting === "mobile-data") {
-        if (step.state !== "on" && step.state !== "off") {
-          throw new Error('settings mobile-data requires state: "on" | "off"');
-        }
-        await setAndroidMobileData(step.state);
-        job?.artifacts.push({
-          kind: "device-setting",
-          capturedAt: now(),
-          data: { setting: "mobile-data", state: step.state },
-        });
-        break;
-      }
-      const common = { ...base(), setting: step.setting };
-      const result =
-        step.setting === "appearance"
-          ? await updateSetting(device, {
-              ...common,
-              setting: "appearance",
-              state: step.state as "light" | "dark" | "toggle",
-            })
-          : await updateSetting(device, {
-              ...common,
-              setting: step.setting as "wifi" | "airplane" | "location" | "animations",
-              state: step.state as "on" | "off",
-            });
-      job?.artifacts.push({ kind: "device-setting", capturedAt: now(), data: result });
-      break;
-    }
-    case "location": {
-      const result = await updateSetting(device, {
-        ...base(),
-        setting: "location",
-        state: "set",
-        latitude: step.latitude,
-        longitude: step.longitude,
-      });
-      job?.artifacts.push({ kind: "location", capturedAt: now(), data: result });
-      break;
-    }
-    case "permission": {
-      const result = await updateSetting(
-        device,
-        step.permission === "photos"
-          ? {
-              ...base(),
-              setting: "permission" as const,
-              state: step.action,
-              permission: "photos" as const,
-              // agent-device versions since the mode-aware permission form require
-              // an explicit photos mode; the modeless recipe step predates it and
-              // always meant full access.
-              mode: "full" as const,
-            }
-          : {
-              ...base(),
-              setting: "permission" as const,
-              state: step.action,
-              permission: step.permission,
-            },
-      );
-      job?.artifacts.push({ kind: "permission", capturedAt: now(), data: result });
-      break;
-    }
-    case "alert": {
-      const result = await alertAction(device, step.action, step.timeoutMs);
-      job?.artifacts.push({ kind: "alert", capturedAt: now(), data: result });
-      break;
-    }
-    case "network": {
-      const include = step.include ?? "summary";
-      if (
-        (include === "body" || include === "all") &&
-        !ctx.job?.evidencePolicy?.sensitive["network-body"]
-      ) {
-        throw new Error("network body capture requires consent in Settings → Privacy & evidence");
-      }
-      const result = await captureNetwork(device, {
-        action: step.action,
-        include,
-        limit: step.limit,
-      });
-      job?.artifacts.push({ kind: "network", capturedAt: now(), data: result });
-      log(`network: captured ${include}`);
-      break;
-    }
-    case "logs": {
-      const result = await manageLogs(device, { action: step.action, message: step.message });
-      job?.artifacts.push({ kind: "device-log", capturedAt: now(), data: result });
-      break;
-    }
+    case "review":
+    case "flow":
+    case "module":
+    case "branch":
+    case "repeat":
+    case "script":
+      return runControlStep(device, step, ctx, runRecipeStep);
+    case "clipboard":
+      return runClipboardStep(device, step, ctx);
+    case "app":
+      return runAppStep(device, step, ctx);
+    default:
+      return runDeviceStep(device, step, ctx);
   }
 }
 

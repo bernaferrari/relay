@@ -1,3 +1,5 @@
+import { RecipeAssertionError } from "./recipe-wait-policy.js";
+import { RunFailure } from "../run/run-failure.js";
 import { currentRunMediaFile } from "./recipe-media-files.js";
 import { resolveManagedFixtureFile } from "../workspace/managed-fixtures.js";
 import { readFile, copyFile } from "node:fs/promises";
@@ -47,10 +49,10 @@ function judgeReasonMessage(reason: unknown): string {
 
 function throwJudgeOutcome(reason: unknown, prefix: string): never {
   const summary = judgeReasonMessage(reason);
-  if (/judge unavailable/i.test(summary)) {
-    throw reason instanceof Error ? reason : new Error(summary);
-  }
-  throw new Error(`judge uncertain: ${prefix}: ${summary}`);
+  if (reason instanceof RunFailure || isCancel(reason)) throw reason;
+  throw new RunFailure("judge-unavailable", `judge uncertain: ${prefix}: ${summary}`, {
+    cause: reason,
+  });
 }
 
 export async function runJudgeConsensus(
@@ -79,7 +81,7 @@ export async function runJudgeConsensus(
         (item.data as { passed?: boolean }).passed === false,
     )
   ) {
-    throw new Error("deterministic content assertion already failed");
+    throw new RecipeAssertionError("deterministic content assertion already failed");
   }
   if (
     prior.some(
@@ -91,7 +93,7 @@ export async function runJudgeConsensus(
         (item.data as { observation?: string }).observation !== "completed",
     )
   ) {
-    throw new Error("deterministic content assertion already failed");
+    throw new RecipeAssertionError("deterministic content assertion already failed");
   }
   if (!step.requireAgreement) {
     const result = await evaluate(step.provider, step.model);
@@ -101,9 +103,7 @@ export async function runJudgeConsensus(
       data: result,
     });
     logEvaluation(log, artifactKind, result);
-    if (result.status === "uncertain") throw new Error(`judge uncertain: ${result.summary}`);
-    if (result.status === "fail") throw new Error(`${failPrefix}: ${result.summary}`);
-    return;
+    return enforceJudgeResult(result, artifactKind, failPrefix);
   }
   const [firstOutcome, secondOutcome] = await Promise.allSettled([
     evaluate(step.provider, step.model),
@@ -150,12 +150,26 @@ export async function runJudgeConsensus(
     data: { status: agreed ? result.status : "uncertain", agreed, first: result, second },
   });
   if (!agreed) {
-    throw new Error(
+    throw new RunFailure(
+      "judge-uncertain",
       `judge uncertain: judges disagree (${result.provider}: ${result.status}; ${second.provider}: ${second.status})`,
     );
   }
-  if (result.status === "uncertain") throw new Error(`judge uncertain: ${result.summary}`);
-  if (result.status === "fail") throw new Error(`${failPrefix}: ${result.summary}`);
+  enforceJudgeResult(result, artifactKind, failPrefix);
+}
+
+function enforceJudgeResult(
+  result: SemanticEvaluationResult,
+  kind: "semantic-evaluation" | "visual-evaluation",
+  prefix: string,
+) {
+  if (result.status === "uncertain")
+    throw new RunFailure("judge-uncertain", `judge uncertain: ${result.summary}`);
+  if (result.status === "fail")
+    throw new RunFailure(
+      kind === "visual-evaluation" ? "visual-assertion" : "semantic-assertion",
+      `${prefix}: ${result.summary}`,
+    );
 }
 
 export function runIdentityIgnoreStep(
@@ -260,7 +274,7 @@ export async function runEvaluateVisualStep(
       if (isCancel(error)) throw error;
       // `expect` only rewrites its condition budget exhaustion into this
       // assertion shape. Snapshot, transport, and device failures propagate.
-      if (!(error instanceof Error) || !error.message.startsWith("expect: ")) throw error;
+      if (!(error instanceof RecipeAssertionError)) throw error;
       recordDecision({ action: "cache-miss", reason: error.message });
     }
   }
@@ -281,7 +295,7 @@ export async function runEvaluateVisualStep(
       for (const concrete of resolved.steps) await runConcrete(structuredClone(concrete));
     } catch (error) {
       if (isCancel(error)) throw error;
-      if (!(error instanceof Error) || !error.message.startsWith("expect: ")) throw error;
+      if (!(error instanceof RecipeAssertionError)) throw error;
       evidenceHeld = false;
     }
     if (evidenceHeld) {

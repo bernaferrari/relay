@@ -19,7 +19,7 @@ import {
   actionSpecSchema,
   assertionSpecSchema,
   targetProfileSchema,
-} from "./app-map-document-schema.js";
+} from "./app-map-action-schema.js";
 
 const id = z.string().min(1);
 const at = z.number();
@@ -88,7 +88,7 @@ export const routineSchema = z
     name: z.string(),
     description: z.string().optional(),
     parameters: z.array(recipeParameterSchema),
-    actions: z.array(z.lazy(() => actionSpecSchema)),
+    actions: z.array(actionSpecSchema),
     requirementAction: z.enum(["capture-view", "test-action"]).optional(),
     effects: routineEffectsOutputSchema.optional(),
   })
@@ -134,7 +134,7 @@ export const targetResultReferenceSchema = z
   .object({
     ...appMapEntityShape,
     runId: id,
-    targetProfile: z.lazy(() => targetProfileSchema),
+    targetProfile: targetProfileSchema,
     outcome: z.enum(["passed", "product-failure", "harness-failure", "uncertain", "cancelled"]),
     connectionId: id.optional(),
     connectionObservations: z.array(connectionExecutionObservationSchema).optional(),
@@ -257,7 +257,7 @@ export const appMapScenarioTestStepUnion = z.lazy(() =>
           z.union([
             resolved({
               kind: z.literal("assertion"),
-              assertion: z.lazy(() => assertionSpecSchema),
+              assertion: assertionSpecSchema,
             }),
             resolved({ kind: z.literal("recipe-step"), step: validationRecipeStep }),
           ]),

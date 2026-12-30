@@ -1,3 +1,4 @@
+import { recordChangeVerificationDecision } from "./record-change-decision.js";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -13,7 +14,6 @@ import {
   decideChangeVerification,
   providerCheckForChangeProof,
   providerCheckForStoredChangeProof,
-  recordChangeVerificationDecision,
 } from "./change-proof-decision.js";
 import {
   advanceChangeVerification,

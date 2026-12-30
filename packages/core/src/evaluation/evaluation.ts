@@ -1,3 +1,4 @@
+import { RunFailure } from "../run/run-failure.js";
 import type { SemanticEvaluationRequest, SemanticEvaluationResult } from "@relay/protocol";
 import { z } from "zod";
 import { openRouterCostUsd, type OpenRouterAiSdkOptions } from "../openrouter/openrouter-ai-sdk.js";
@@ -187,7 +188,10 @@ function registerBuiltins(): void {
           body: JSON.stringify({ ...input, prompt: promptFor(input) }),
         });
         if (!response.ok)
-          throw new Error(`semantic judge unavailable: local provider returned ${response.status}`);
+          throw new RunFailure(
+            "judge-unavailable",
+            `semantic judge unavailable: local provider returned ${response.status}`,
+          );
         return normalizeEvaluationResult(await response.json(), input, "local", model);
       },
     });
@@ -219,7 +223,10 @@ export async function evaluateSemantic(
         })
       : undefined);
   if (!provider)
-    throw new Error(`semantic judge unavailable: provider is not configured (${providerId})`);
+    throw new RunFailure(
+      "judge-unavailable",
+      `semantic judge unavailable: provider is not configured (${providerId})`,
+    );
   const result = await provider.evaluate(input);
   // Every provider result — builtin or custom — passes the same policy gate.
   // Registration alone never grants authority to declare an unearned pass.
@@ -281,7 +288,7 @@ export function createModelEvaluationProvider(
         return costUsd === undefined ? result : { ...result, costUsd };
       } catch (error) {
         const message = error instanceof Error ? error.message : "request failed";
-        throw new Error(`semantic judge unavailable: ${message}`);
+        throw new RunFailure("judge-unavailable", `semantic judge unavailable: ${message}`);
       }
     },
   };

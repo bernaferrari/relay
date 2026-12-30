@@ -11,7 +11,8 @@ import type {
   StepTarget,
 } from "@relay/protocol";
 import { destEndCoverageForRequirement, leftoverSkipAllowedForCoverage } from "@relay/protocol";
-import { createHash } from "node:crypto";
+import { compiledAppMapStepId } from "./compiled-step-id.js";
+export { compiledAppMapStepId } from "./compiled-step-id.js";
 import { validateAppMap } from "./validation.js";
 import { observeScreenIdentityForHost } from "../screen/screen-identity.js";
 import type { SnapshotNode } from "../device/device.js";
@@ -46,16 +47,6 @@ function fail(code: AppMapCompileErrorCode, message: string): never {
 
 function recipeId(map: AppMap, kind: "flow" | "connection" | "routine", id: string): string {
   return `app-map:${map.id}:${kind}:${id}:r${map.revision}`;
-}
-
-/** Generated step identities share the public Recipe validation membrane.
- * Preserve readable IDs when they fit and collapse long App Map entity IDs
- * to a stable digest instead of emitting a plan that cannot be executed. */
-export function compiledAppMapStepId(prefix: string, sourceId: string): string {
-  const candidate = `${prefix}-${sourceId}`;
-  if (/^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/u.test(candidate)) return candidate;
-  const digest = createHash("sha256").update(sourceId, "utf8").digest("hex").slice(0, 24);
-  return `${prefix}-${digest}`;
 }
 
 function routineCompiler(map: AppMap, recipes: Record<string, AppMapCompiledRecipe>) {

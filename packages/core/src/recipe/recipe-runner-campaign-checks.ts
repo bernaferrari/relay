@@ -1,3 +1,5 @@
+import { RunFailure, type RunFailureKind } from "../run/run-failure.js";
+import { unknownErrorText } from "../unknown-text.js";
 import type { Device } from "../device/device.js";
 import {
   armCompensatingCleanup,
@@ -7,14 +9,15 @@ import {
 } from "../execution/control.js";
 import { now } from "../collaboration/events.js";
 import {
-  IosMutationRejectedError,
-  isTerminalIosMutationError,
-} from "../ios/ios-mutation-policy.js";
-import { isTerminalInputError } from "../device/input-not-dispatched.js";
-import type { RecipeStep } from "./recipes.js";
+  runCampaignCleanup,
+  prohibitsCleanup,
+  type CleanupOutcome,
+  type CampaignExecution,
+} from "./recipe-runner-campaign-cleanup.js";
+import type { RecipeStep } from "@relay/protocol";
 import type { RecipeStepContext } from "./recipe-runner-context.js";
 import {
-  currentVerifiedScreen,
+  type RecipeRuntimeState,
   markNavigationUnknown,
   proveNavigationDestination,
 } from "./recipe-runner-context.js";
@@ -34,15 +37,6 @@ import {
   describeCoverageStepReasons,
 } from "./coverage-step-outcome.js";
 
-function unknownErrorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  if (typeof error === "string") return error;
-  if (typeof error === "number" || typeof error === "boolean" || typeof error === "bigint") {
-    return String(error);
-  }
-  return JSON.stringify(error) ?? "Unknown error";
-}
-
 function coverageResultFields(ctx: RecipeStepContext, coverageArtifactStart: number) {
   const coverageOutcomes = coverageOutcomesFromArtifacts(
     ctx.job?.artifacts.slice(coverageArtifactStart) ?? [],
@@ -54,145 +48,130 @@ function coverageResultFields(ctx: RecipeStepContext, coverageArtifactStart: num
   };
 }
 
-function freshCleanupTerminalObservation(
-  ctx: RecipeStepContext,
-  terminalScreenId: string,
-  cleanupStartedAt: number,
+type CheckRun = CampaignExecution & {
+  runtime: RecipeRuntimeState;
+  groups: NonNullable<RecipeRuntimeState["campaignRecoveryGroups"]>;
+  transitionProofs: NonNullable<RecipeRuntimeState["campaignTransitionProofs"]>;
+};
+
+function blockCheck(
+  { ctx, check, startedAt }: CheckRun,
+  dependencyReason: string,
+  connectionId?: string,
 ) {
-  const observation = currentVerifiedScreen(ctx.runtime);
-  return observation &&
-    observation.screenId === terminalScreenId &&
-    observation.observedAt >= cleanupStartedAt &&
-    observation.verifiedAt >= cleanupStartedAt
-    ? observation
-    : undefined;
+  const finishedAt = now();
+  ctx.job?.artifacts.push({
+    kind: "campaign-check-result",
+    capturedAt: finishedAt,
+    data: {
+      ...check,
+      status: "blocked",
+      error: `Blocked: ${dependencyReason}`,
+      dependencyReason,
+      ...(connectionId ? { dependencyTransitionId: connectionId } : {}),
+      startedAt,
+      finishedAt,
+    },
+  });
+  ctx.log(
+    `check blocked: ${check.title} — ${connectionId ? `transition ${connectionId} circuit is open` : dependencyReason}`,
+  );
 }
 
-export async function runCampaignCheck(
-  device: Device,
-  step: RecipeStep & { check: NonNullable<RecipeStep["check"]> },
-  ctx: RecipeStepContext,
-  execute: (recipeId?: string, bindings?: Record<string, string>) => Promise<void>,
-  options: { allowDefer?: boolean } = {},
-): Promise<void> {
-  const startedAt = now();
-  (ctx.runtime ??= {}).campaignCoverageStarted = true;
-  const recovery = step.check.recovery;
-  const groups = (ctx.runtime.campaignRecoveryGroups ??= {});
-  const transitionProofs = (ctx.runtime.campaignTransitionProofs ??= {});
-  const transitionDependencies = step.check.transitionDependencies ?? [];
-  const openDependency = transitionDependencies.find(
-    (dependency) => transitionProofs[dependency.connectionId]?.status === "open",
+function deferCheck(
+  { runtime, check, ctx, startedAt }: CheckRun,
+  message: string,
+  deferredAt: number,
+  details: {
+    dependencyTransitionId?: string;
+    primaryError?: string;
+    cleanupError?: string;
+    failureKind?: RunFailureKind;
+  },
+) {
+  (runtime.deferredCampaignChecks ??= []).push({
+    check: structuredClone(check),
+    error: message,
+    ...(details.failureKind ? { failureKind: details.failureKind } : {}),
+    startedAt,
+    deferredAt,
+  });
+  ctx.job?.artifacts.push({
+    kind: "campaign-check-deferred",
+    capturedAt: deferredAt,
+    data: { ...check, status: "deferred", error: message, ...details },
+  });
+  ctx.log(`check deferred: ${check.title} — ${message}`);
+}
+
+async function openCircuit(
+  { device, check, ctx, transitionProofs, groups }: CheckRun,
+  connectionId: string,
+  reason: string,
+  at: number,
+  suppressed = false,
+) {
+  await captureCampaignRecoveryIntervention(device, check, ctx, connectionId, reason);
+  transitionProofs[connectionId] = { status: "open", checkId: check.id, updatedAt: at, reason };
+  if (check.recovery) groups[check.recovery.groupId] = { status: "blocked", reason };
+  ctx.job?.artifacts.push({
+    kind: "campaign-transition-circuit",
+    capturedAt: at,
+    data: {
+      schemaVersion: 1,
+      connectionId,
+      checkId: check.id,
+      status: "open",
+      reason,
+      openedAt: at,
+      ...(suppressed ? { recoverySuppressed: true } : {}),
+    },
+  });
+}
+
+type CheckPath = "primary" | "recovery" | "blocked" | "deferred";
+
+async function selectCheckPath(run: CheckRun): Promise<CheckPath> {
+  const { ctx, check, device, startedAt, runtime, groups, transitionProofs } = run;
+  const { recovery, transitionDependencies = [] } = check;
+  const open = transitionDependencies.find(
+    (d) => transitionProofs[d.connectionId]?.status === "open",
   );
-  if (openDependency) {
-    const finishedAt = now();
-    const circuit = transitionProofs[openDependency.connectionId]!;
-    const dependencyReason = circuit.reason ?? "Shared transition confirmation failed.";
-    ctx.job?.artifacts.push({
-      kind: "campaign-check-result",
-      capturedAt: finishedAt,
-      data: {
-        ...step.check,
-        status: "blocked",
-        error: `Blocked: ${dependencyReason}`,
-        dependencyReason,
-        dependencyTransitionId: openDependency.connectionId,
-        startedAt,
-        finishedAt,
-      },
-    });
-    ctx.log(
-      `check blocked: ${step.check.title} — transition ${openDependency.connectionId} circuit is open`,
+  if (open) {
+    blockCheck(
+      run,
+      transitionProofs[open.connectionId]?.reason ?? "Shared transition confirmation failed.",
+      open.connectionId,
     );
-    return;
+    return "blocked";
   }
   const group = recovery ? groups[recovery.groupId] : undefined;
   if (group?.status === "blocked") {
-    const finishedAt = now();
-    const dependencyReason = group.reason ?? "Shared origin recovery failed.";
-    ctx.job?.artifacts.push({
-      kind: "campaign-check-result",
-      capturedAt: finishedAt,
-      data: {
-        ...step.check,
-        status: "blocked",
-        error: `Blocked: ${dependencyReason}`,
-        dependencyReason,
-        startedAt,
-        finishedAt,
-      },
-    });
-    ctx.log(`check blocked: ${step.check.title} — ${dependencyReason}`);
-    return;
+    blockCheck(run, group.reason ?? "Shared origin recovery failed.");
+    return "blocked";
   }
-  let primaryError: unknown;
-  let cleanupError: unknown;
-  let targetUnavailableError: unknown;
-  const recordTargetUnavailable = (error: unknown, phase: "primary" | "cleanup"): void => {
-    if (targetUnavailableError) return;
-    targetUnavailableError = error;
-    const capturedAt = now();
-    const message = error instanceof Error ? error.message : String(error);
-    ctx.job?.artifacts.push({
-      kind: "target-transport-failure",
-      capturedAt,
-      data: {
-        schemaVersion: 1,
-        checkId: step.check.id,
-        checkTitle: step.check.title,
-        phase,
-        status: "target-unavailable",
-        error: message,
-        stoppedMutations: true,
-      },
-    });
-    ctx.job?.artifacts.push({
-      kind: "campaign-check-result",
-      capturedAt,
-      data: {
-        ...step.check,
-        status: "interrupted",
-        error: message,
-        interruption: "target-unavailable",
-        phase,
-        ...(phase === "cleanup" && primaryError
-          ? {
-              primaryError: unknownErrorMessage(primaryError),
-            }
-          : {}),
-        startedAt,
-        finishedAt: capturedAt,
-      },
-    });
-    ctx.log(
-      `target unavailable: ${step.check.title} — stopping the run without further device actions`,
-    );
-  };
   const transitionToConfirm = transitionDependencies.find(
     (dependency) => transitionProofs[dependency.connectionId]?.status === "needs-confirmation",
   );
-  const leafTransitionId = transitionDependencies.at(-1)?.connectionId ?? recovery?.transitionId;
   const ancestorNeedingConfirmation = transitionDependencies
     .slice(0, -1)
     .find(
       (dependency) => transitionProofs[dependency.connectionId]?.status === "needs-confirmation",
     );
-  const cursor = ctx.runtime.navigationCursor;
+  const cursor = runtime.navigationCursor;
   const cursorMismatch =
     cursor?.status === "proven" &&
-    step.check.warmSourceScreenId !== undefined &&
-    cursor.screenId !== step.check.warmSourceScreenId;
+    check.warmSourceScreenId !== undefined &&
+    cursor.screenId !== check.warmSourceScreenId;
   const cursorUnproven = cursor !== undefined && cursor.status !== "proven";
   // A source-confirming leaf may repair an unknown in-app cursor, but it can
   // never cross an external handoff. The runner has no proof that the frozen
   // in-app source recipe even owns the foreground application in that state.
   const cursorIsExternalHandoff = cursor?.status === "external-handoff";
-  const canonicalLeafIsSafe = independentlySourceProvenLeafRecipe(step.check, ctx);
+  const canonicalLeafIsSafe = independentlySourceProvenLeafRecipe(check, ctx);
   if ((cursorUnproven || cursorMismatch) && (!canonicalLeafIsSafe || cursorIsExternalHandoff)) {
     const expected =
-      step.check.warmSourceScreenId ??
-      transitionDependencies[0]?.originScreenId ??
-      "an authored origin";
+      check.warmSourceScreenId ?? transitionDependencies[0]?.originScreenId ?? "an authored origin";
     const observed =
       cursor?.status === "proven"
         ? cursor.screenId
@@ -203,483 +182,221 @@ export async function runCampaignCheck(
             : "unproven";
     await blockUnprovenCampaignMutation(
       device,
-      step.check,
+      check,
       ctx,
       startedAt,
       `Expected ${expected}; runtime cursor is ${observed}. No frozen independently source-proven canonical leaf edge is available.`,
     );
   }
+
   const useCanonicalRecovery = Boolean(
     recovery &&
     canonicalLeafIsSafe &&
-    ((!ancestorNeedingConfirmation &&
-      (ctx.runtime?.navigationCursor?.status === "unknown" ||
-        (ctx.runtime?.navigationCursor?.status === "proven" &&
-          step.check.warmSourceScreenId !== undefined &&
-          ctx.runtime.navigationCursor.screenId !== step.check.warmSourceScreenId))) ||
-      (recovery.transitionId
-        ? transitionToConfirm?.connectionId === recovery.transitionId
-        : false)),
+    ((!ancestorNeedingConfirmation && (cursor?.status === "unknown" || cursorMismatch)) ||
+      (recovery.transitionId && transitionToConfirm?.connectionId === recovery.transitionId)),
   );
   if (ancestorNeedingConfirmation && !useCanonicalRecovery) {
-    const finishedAt = now();
-    const message = `Parent transition ${ancestorNeedingConfirmation.connectionId} still needs confirmation.`;
-    (ctx.runtime.deferredCampaignChecks ??= []).push({
-      check: structuredClone(step.check),
-      error: message,
-      startedAt,
-      deferredAt: finishedAt,
-    });
-    ctx.job?.artifacts.push({
-      kind: "campaign-check-deferred",
-      capturedAt: finishedAt,
-      data: {
-        ...step.check,
-        status: "deferred",
-        error: message,
-        dependencyTransitionId: ancestorNeedingConfirmation.connectionId,
-      },
-    });
-    ctx.log(`check deferred: ${step.check.title} — ${message}`);
-    return;
+    const dependencyTransitionId = ancestorNeedingConfirmation.connectionId;
+    deferCheck(
+      run,
+      `Parent transition ${dependencyTransitionId} still needs confirmation.`,
+      now(),
+      { dependencyTransitionId },
+    );
+    return "deferred";
   }
-  if (recovery && useCanonicalRecovery && recovery.mode !== "warm-transition") {
-    const finishedAt = now();
-    const transitionId =
-      transitionToConfirm?.connectionId ?? recovery.transitionId ?? recovery.groupId;
-    const reason =
-      transitionProofs[transitionId]?.reason ??
-      "The transition origin is unproven and only a cold recovery is available.";
-    await captureCampaignRecoveryIntervention(device, step.check, ctx, transitionId, reason);
-    transitionProofs[transitionId] = {
-      status: "open",
-      checkId: step.check.id,
+  if (!recovery || !useCanonicalRecovery) return "primary";
+  if (recovery.mode === "warm-transition") return "recovery";
+  const transitionId =
+    transitionToConfirm?.connectionId ?? recovery.transitionId ?? recovery.groupId;
+  const reason =
+    transitionProofs[transitionId]?.reason ??
+    "The transition origin is unproven and only a cold recovery is available.";
+  await openCircuit(run, transitionId, reason, now(), true);
+  blockCheck(run, reason, transitionId);
+  return "blocked";
+}
+
+function recordTargetUnavailable(
+  { ctx, check, startedAt }: CheckRun,
+  error: unknown,
+  phase: "primary" | "cleanup",
+  primaryError?: unknown,
+): never {
+  const capturedAt = now();
+  const message = unknownErrorText(error);
+  ctx.job?.artifacts.push({
+    kind: "target-transport-failure",
+    capturedAt,
+    data: {
+      schemaVersion: 1,
+      checkId: check.id,
+      checkTitle: check.title,
+      phase,
+      status: "target-unavailable",
+      error: message,
+      stoppedMutations: true,
+    },
+  });
+  ctx.job?.artifacts.push({
+    kind: "campaign-check-result",
+    capturedAt,
+    data: {
+      ...check,
+      status: "interrupted",
+      error: message,
+      interruption: "target-unavailable",
+      phase,
+      ...(phase === "cleanup" && primaryError
+        ? {
+            primaryError: unknownErrorText(primaryError),
+          }
+        : {}),
+      startedAt,
+      finishedAt: capturedAt,
+    },
+  });
+  ctx.log(`target unavailable: ${check.title} — stopping the run without further device actions`);
+
+  finalizeDeferredCampaignChecks(ctx);
+  throw error;
+}
+
+async function recordCancellation(
+  run: CheckRun,
+  primaryError: unknown,
+  cleanup: CleanupOutcome,
+): Promise<never> {
+  const { device, check, ctx, startedAt, cancellationCleanupJobId } = run;
+  const cleanupError = cleanup.error;
+  const finishedAt = now();
+  if (cleanup.status !== "passed") {
+    markNavigationUnknown(
+      ctx,
+      cleanupError
+        ? `Cancelled primary; cleanup failed: ${unknownErrorText(cleanupError)}`
+        : `Cancelled primary; cleanup ${check.cleanup ? "did not prove its terminal" : "was not configured"}.`,
+    );
+  }
+  if (cleanupError) {
+    await runWithCancellationShield(cancellationCleanupJobId, () =>
+      captureCampaignFailureEvidence(
+        device,
+        check,
+        ctx,
+        startedAt,
+        `Cancelled primary; cleanup failed: ${unknownErrorText(cleanupError)}`,
+        "cleanup",
+      ),
+    );
+  }
+  ctx.job?.artifacts.push({
+    kind: "campaign-check-result",
+    capturedAt: finishedAt,
+    data: {
+      ...check,
+      status: "cancelled",
+      primaryError: unknownErrorText(primaryError),
+      ...(cleanupError
+        ? {
+            cleanupError: unknownErrorText(cleanupError),
+          }
+        : {}),
+      cleanupStatus: cleanup.status,
+      startedAt,
+      finishedAt,
+    },
+  });
+
+  throw primaryError;
+}
+
+function passCheck(
+  run: CheckRun,
+  path: CheckPath,
+  cleanup: CleanupOutcome,
+  coverageArtifactStart: number,
+) {
+  const { ctx, check, groups, transitionProofs, startedAt } = run;
+  const { recovery, transitionDependencies = [] } = check;
+  const finishedAt = now();
+  if (recovery) groups[recovery.groupId] = { status: "healthy" };
+  // A canonical recovery executes one independently compiled edge. It may
+  // prove that edge, but it cannot retroactively prove unexecuted ancestors
+  // merely because the leaf destination was reached.
+  const provenDependencies =
+    path === "recovery" && recovery?.transitionId
+      ? transitionDependencies.filter(
+          (dependency) => dependency.connectionId === recovery.transitionId,
+        )
+      : transitionDependencies;
+  for (const dependency of provenDependencies) {
+    if (transitionProofs[dependency.connectionId]?.status === "verified") continue;
+    transitionProofs[dependency.connectionId] = {
+      status: "verified",
+      checkId: check.id,
       updatedAt: finishedAt,
-      reason,
     };
-    groups[recovery.groupId] = { status: "blocked", reason };
     ctx.job?.artifacts.push({
-      kind: "campaign-transition-circuit",
+      kind: "campaign-transition-proof",
       capturedAt: finishedAt,
       data: {
         schemaVersion: 1,
-        connectionId: transitionId,
-        checkId: step.check.id,
-        status: "open",
-        reason,
-        openedAt: finishedAt,
-        recoverySuppressed: true,
-      },
-    });
-    ctx.job?.artifacts.push({
-      kind: "campaign-check-result",
-      capturedAt: finishedAt,
-      data: {
-        ...step.check,
-        status: "blocked",
-        error: `Blocked: ${reason}`,
-        dependencyReason: reason,
-        dependencyTransitionId: transitionId,
-        startedAt,
-        finishedAt,
-      },
-    });
-    return;
-  }
-  let cleanupPassed = false;
-  let cleanupOutcome: "passed" | "failed" | "skipped" | "cancelled" | "interrupted" | undefined;
-  const cancellationCleanupJobId =
-    step.check.cleanup?.onCancel === "run-if-controllable"
-      ? (ctx.job?.id ?? getExecutingJobId())
-      : undefined;
-  armCompensatingCleanup(cancellationCleanupJobId);
-  const coverageArtifactStart = ctx.job?.artifacts.length ?? 0;
-  try {
-    if (useCanonicalRecovery) {
-      ctx.log(`check recovery: ${step.check.title} — one canonical path`);
-    }
-    await execute(useCanonicalRecovery ? recovery?.recipeId : undefined);
-  } catch (error) {
-    primaryError = error;
-    markNavigationUnknown(
-      ctx,
-      error instanceof Error ? error.message : `Campaign check ${step.check.id} failed.`,
-    );
-    if (isTerminalIosMutationError(error) || isTerminalInputError(error)) {
-      // Terminal native failures prohibit recovery input, whether the gesture
-      // was refused or its outcome is unknown. Evidence remains read-only.
-      const message = error.message;
-      await captureCampaignFailureEvidence(device, step.check, ctx, startedAt, message, "primary");
-      throw error;
-    }
-    if (isCampaignPrerequisiteError(error)) {
-      await captureCampaignFailureEvidence(
-        device,
-        step.check,
-        ctx,
-        startedAt,
-        error.message,
-        "primary",
-      );
-      retainFailedCampaignPrerequisite(ctx, step.check, startedAt, error, "primary");
-      disarmCompensatingCleanup(cancellationCleanupJobId);
-      throw error;
-    }
-    if (isTargetUnavailableError(error)) {
-      recordTargetUnavailable(error, "primary");
-    } else if (!isCancel(error)) {
-      const message = error instanceof Error ? error.message : String(error);
-      await captureCampaignFailureEvidence(device, step.check, ctx, startedAt, message, "primary");
-    }
-  } finally {
-    const cleanup = step.check.cleanup;
-    if (
-      isTerminalIosMutationError(primaryError) ||
-      isTerminalInputError(primaryError) ||
-      isCampaignPrerequisiteError(primaryError)
-    ) {
-      cleanupOutcome = "skipped";
-      const capturedAt = now();
-      if (cleanup) {
-        ctx.job?.artifacts.push({
-          kind: "campaign-check-cleanup",
-          capturedAt,
-          data: {
-            checkId: step.check.id,
-            recipeId: cleanup.recipeId,
-            terminalScreenId: cleanup.terminalScreenId,
-            status: "skipped",
-            reason: isCampaignPrerequisiteError(primaryError)
-              ? "Screen identity is unproven; cleanup cannot replace the failed prerequisite."
-              : primaryError instanceof IosMutationRejectedError
-                ? "The native selector was rejected before input; cleanup cannot replace the refused action."
-                : "Native input could not be safely verified; no cleanup command is safe.",
-            startedAt: capturedAt,
-            finishedAt: capturedAt,
-          },
-        });
-      }
-      ctx.log(
-        `check cleanup skipped: ${step.check.title} — ${
-          isCampaignPrerequisiteError(primaryError)
-            ? "screen identity unproven"
-            : "terminal native input failure"
-        }`,
-      );
-    } else if (cleanup && targetUnavailableError) {
-      cleanupOutcome = "skipped";
-      const capturedAt = now();
-      ctx.job?.artifacts.push({
-        kind: "campaign-check-cleanup",
-        capturedAt,
-        data: {
-          checkId: step.check.id,
-          recipeId: cleanup.recipeId,
-          terminalScreenId: cleanup.terminalScreenId,
-          status: "skipped",
-          reason: "The target disappeared; no further device mutations are safe.",
-          startedAt: capturedAt,
-          finishedAt: capturedAt,
-        },
-      });
-      ctx.log(`check cleanup skipped: ${step.check.title} — target unavailable`);
-    } else if (cleanup) {
-      const cleanupStartedAt = now();
-      // A cleanup recipe must establish its own terminal observation. Do not
-      // let a checkpoint from the primary path satisfy the cleanup merely
-      // because it happens to name the configured terminal screen.
-      if (ctx.runtime) {
-        ctx.runtime.observation = undefined;
-        markNavigationUnknown(
-          ctx,
-          `Cleanup ${cleanup.recipeId} requires a fresh terminal observation.`,
-        );
-      }
-      if (primaryError && isCancel(primaryError) && cleanup.onCancel === "skip") {
-        cleanupOutcome = "skipped";
-        ctx.job?.artifacts.push({
-          kind: "campaign-check-cleanup",
-          capturedAt: cleanupStartedAt,
-          data: {
-            checkId: step.check.id,
-            recipeId: cleanup.recipeId,
-            terminalScreenId: cleanup.terminalScreenId,
-            status: "skipped",
-            reason: "The frozen cleanup policy skips cancellation.",
-            startedAt: cleanupStartedAt,
-            finishedAt: cleanupStartedAt,
-          },
-        });
-        ctx.log(`check cleanup skipped: ${step.check.title} — authored cancellation policy`);
-      } else {
-        try {
-          const runCleanup = () => execute(cleanup.recipeId, cleanup.bindings);
-          await (primaryError && isCancel(primaryError)
-            ? runWithCancellationShield(cancellationCleanupJobId, runCleanup)
-            : runCleanup());
-          const terminalObservation = freshCleanupTerminalObservation(
-            ctx,
-            cleanup.terminalScreenId,
-            cleanupStartedAt,
-          );
-          const finishedAt = now();
-          if (!terminalObservation) {
-            const observed = currentVerifiedScreen(ctx.runtime);
-            const reason = observed
-              ? `Cleanup did not prove terminal screen ${cleanup.terminalScreenId}; fresh observation was ${observed.screenId}.`
-              : `Cleanup did not produce a fresh post-cleanup observation for terminal screen ${cleanup.terminalScreenId}.`;
-            cleanupError = new Error(reason);
-            cleanupOutcome = "failed";
-            ctx.job?.artifacts.push({
-              kind: "campaign-check-cleanup",
-              capturedAt: finishedAt,
-              data: {
-                checkId: step.check.id,
-                recipeId: cleanup.recipeId,
-                terminalScreenId: cleanup.terminalScreenId,
-                status: "failed",
-                error: reason,
-                ...(observed ? { observedScreenId: observed.screenId } : {}),
-                startedAt: cleanupStartedAt,
-                finishedAt,
-              },
-            });
-            ctx.log(`check cleanup failed: ${step.check.title} — ${reason}`);
-          } else {
-            cleanupPassed = true;
-            cleanupOutcome = "passed";
-            ctx.job?.artifacts.push({
-              kind: "campaign-check-cleanup",
-              capturedAt: finishedAt,
-              data: {
-                checkId: step.check.id,
-                recipeId: cleanup.recipeId,
-                terminalScreenId: cleanup.terminalScreenId,
-                status: "passed",
-                observedScreenId: terminalObservation.screenId,
-                observedAt: terminalObservation.observedAt,
-                verifiedAt: terminalObservation.verifiedAt,
-                startedAt: cleanupStartedAt,
-                finishedAt,
-              },
-            });
-            ctx.log(`check cleanup passed: ${step.check.title}`);
-          }
-        } catch (error) {
-          cleanupError = error;
-          const finishedAt = now();
-          if (
-            isTerminalIosMutationError(error) ||
-            isTerminalInputError(error) ||
-            isCampaignPrerequisiteError(error)
-          ) {
-            // A terminal cleanup failure cannot begin a sibling check.
-            cleanupOutcome =
-              error instanceof IosMutationRejectedError || isCampaignPrerequisiteError(error)
-                ? "failed"
-                : "interrupted";
-            ctx.job?.artifacts.push({
-              kind: "campaign-check-cleanup",
-              capturedAt: finishedAt,
-              data: {
-                checkId: step.check.id,
-                recipeId: cleanup.recipeId,
-                terminalScreenId: cleanup.terminalScreenId,
-                status: cleanupOutcome,
-                error: error.message,
-                reason: isCampaignPrerequisiteError(error)
-                  ? "Cleanup screen identity is unproven; no dependent check can use it."
-                  : error instanceof IosMutationRejectedError
-                    ? "The native cleanup selector was rejected before input; no further command is permitted."
-                    : "An iOS cleanup mutation has an unknown outcome; no further command is safe.",
-                startedAt: cleanupStartedAt,
-                finishedAt,
-              },
-            });
-            await captureCampaignFailureEvidence(
-              device,
-              step.check,
-              ctx,
-              startedAt,
-              error.message,
-              "cleanup",
-            );
-            if (isCampaignPrerequisiteError(error))
-              retainFailedCampaignPrerequisite(ctx, step.check, startedAt, error, "cleanup");
-            // eslint-disable-next-line no-unsafe-finally -- terminal cleanup failure cannot start a dependent check.
-            throw error;
-          }
-          if (isTargetUnavailableError(error)) recordTargetUnavailable(error, "cleanup");
-          cleanupOutcome = isCancel(error)
-            ? "cancelled"
-            : isTargetUnavailableError(error)
-              ? "interrupted"
-              : "failed";
-          ctx.job?.artifacts.push({
-            kind: "campaign-check-cleanup",
-            capturedAt: finishedAt,
-            data: {
-              checkId: step.check.id,
-              recipeId: cleanup.recipeId,
-              terminalScreenId: cleanup.terminalScreenId,
-              status: isCancel(error)
-                ? "cancelled"
-                : isTargetUnavailableError(error)
-                  ? "interrupted"
-                  : "failed",
-              error: error instanceof Error ? error.message : String(error),
-              startedAt: cleanupStartedAt,
-              finishedAt,
-            },
-          });
-          const cleanupStatus = isCancel(error)
-            ? "cancelled"
-            : isTargetUnavailableError(error)
-              ? "interrupted"
-              : "failed";
-          ctx.log(
-            `check cleanup ${cleanupStatus}: ${step.check.title} — ${error instanceof Error ? error.message : String(error)}`,
-          );
-        }
-      }
-    }
-  }
-
-  if (targetUnavailableError) {
-    // Preserve product outcomes collected before the disconnect. They remain
-    // independently repairable, while the job itself ends as infrastructure.
-    finalizeDeferredCampaignChecks(ctx);
-    disarmCompensatingCleanup(cancellationCleanupJobId);
-    throw targetUnavailableError;
-  }
-  if (primaryError && isCancel(primaryError)) {
-    const finishedAt = now();
-    if (cleanupPassed && step.check.cleanup) {
-      // The fresh checkpoint established by cleanup is the navigation proof;
-      // retain it so later consumers cannot mistake a projected destination
-      // for an observed screen.
-    } else {
-      markNavigationUnknown(
-        ctx,
-        cleanupError
-          ? `Cancelled primary; cleanup failed: ${unknownErrorMessage(cleanupError)}`
-          : `Cancelled primary; cleanup ${step.check.cleanup ? "did not prove its terminal" : "was not configured"}.`,
-      );
-    }
-    if (cleanupError) {
-      await runWithCancellationShield(cancellationCleanupJobId, () =>
-        captureCampaignFailureEvidence(
-          device,
-          step.check,
-          ctx,
-          startedAt,
-          `Cancelled primary; cleanup failed: ${unknownErrorMessage(cleanupError)}`,
-          "cleanup",
-        ),
-      );
-    }
-    ctx.job?.artifacts.push({
-      kind: "campaign-check-result",
-      capturedAt: finishedAt,
-      data: {
-        ...step.check,
-        status: "cancelled",
-        primaryError: unknownErrorMessage(primaryError),
-        ...(cleanupError
-          ? {
-              cleanupError: unknownErrorMessage(cleanupError),
-            }
-          : {}),
-        cleanupStatus: cleanupOutcome ?? "not-configured",
-        startedAt,
-        finishedAt,
-      },
-    });
-    disarmCompensatingCleanup(cancellationCleanupJobId);
-    throw primaryError;
-  }
-  if (cleanupError && isCancel(cleanupError)) {
-    disarmCompensatingCleanup(cancellationCleanupJobId);
-    throw cleanupError;
-  }
-  if (!primaryError && !cleanupError) {
-    const finishedAt = now();
-    if (recovery) groups[recovery.groupId] = { status: "healthy" };
-    // A canonical recovery executes one independently compiled edge. It may
-    // prove that edge, but it cannot retroactively prove unexecuted ancestors
-    // merely because the leaf destination was reached.
-    const provenDependencies =
-      useCanonicalRecovery && recovery?.transitionId
-        ? transitionDependencies.filter(
-            (dependency) => dependency.connectionId === recovery.transitionId,
-          )
-        : transitionDependencies;
-    for (const dependency of provenDependencies) {
-      if (transitionProofs[dependency.connectionId]?.status === "verified") continue;
-      transitionProofs[dependency.connectionId] = {
+        tokenId: `${ctx.job.id}:${dependency.connectionId}`,
+        connectionId: dependency.connectionId,
+        originScreenId: dependency.originScreenId,
+        destination: structuredClone(dependency.destination),
+        ...(dependency.expectedApp ? { expectedApp: dependency.expectedApp } : {}),
+        checkId: check.id,
         status: "verified",
-        checkId: step.check.id,
-        updatedAt: finishedAt,
-      };
-      ctx.job?.artifacts.push({
-        kind: "campaign-transition-proof",
-        capturedAt: finishedAt,
-        data: {
-          schemaVersion: 1,
-          tokenId: `${ctx.job.id}:${dependency.connectionId}`,
-          connectionId: dependency.connectionId,
-          originScreenId: dependency.originScreenId,
-          destination: structuredClone(dependency.destination),
-          ...(dependency.expectedApp ? { expectedApp: dependency.expectedApp } : {}),
-          checkId: step.check.id,
-          status: "verified",
-          verifiedAt: finishedAt,
-        },
-      });
-    }
-    const terminalDestination = transitionDependencies.at(-1)?.destination;
-    const terminalScreenId =
-      cleanupPassed && step.check.cleanup
-        ? step.check.cleanup.terminalScreenId
-        : terminalDestination?.kind === "screen"
-          ? terminalDestination.screenId
-          : undefined;
-    if (cleanupPassed && step.check.cleanup) {
-      // The fresh checkpoint established by cleanup is already the proof;
-      // retain its observation for subsequent warm-path decisions.
-    } else if (terminalScreenId) {
-      proveNavigationDestination(ctx, {
-        screenId: terminalScreenId,
-        source: cleanupPassed ? "cleanup" : "transition",
-        at: finishedAt,
-        ...(cleanupPassed
-          ? {}
-          : {
-              token: `${ctx.job?.id ?? "local"}:${transitionDependencies.at(-1)!.connectionId}`,
-            }),
-      });
-    }
-    const coverage = coverageResultFields(ctx, coverageArtifactStart);
-    ctx.job?.artifacts.push({
-      kind: "campaign-check-result",
-      capturedAt: finishedAt,
-      data: {
-        ...step.check,
-        status: "passed",
-        startedAt,
-        finishedAt,
-        ...coverage,
+        verifiedAt: finishedAt,
       },
     });
-    ctx.log(
-      `check passed: ${step.check.title}${coverage.coverageNote ? ` — ${coverage.coverageNote}` : ""}`,
-    );
-    disarmCompensatingCleanup(cancellationCleanupJobId);
-    return;
   }
 
-  const primaryMessage = primaryError ? unknownErrorMessage(primaryError) : undefined;
-  const cleanupMessage = cleanupError ? unknownErrorMessage(cleanupError) : undefined;
+  // Cleanup already proved its own terminal observation. Never overwrite it with a projected destination.
+  const last = transitionDependencies.at(-1);
+  if (cleanup.status !== "passed" && last?.destination.kind === "screen") {
+    proveNavigationDestination(ctx, {
+      screenId: last.destination.screenId,
+      source: "transition",
+      at: finishedAt,
+      token: `${ctx.job?.id ?? "local"}:${last.connectionId}`,
+    });
+  }
+  const coverage = coverageResultFields(ctx, coverageArtifactStart);
+  ctx.job?.artifacts.push({
+    kind: "campaign-check-result",
+    capturedAt: finishedAt,
+    data: {
+      ...check,
+      status: "passed",
+      startedAt,
+      finishedAt,
+      ...coverage,
+    },
+  });
+  ctx.log(
+    `check passed: ${check.title}${coverage.coverageNote ? ` — ${coverage.coverageNote}` : ""}`,
+  );
+}
+
+async function failCheck(
+  run: CheckRun,
+  path: CheckPath,
+  primaryError: unknown,
+  cleanup: CleanupOutcome,
+  coverageArtifactStart: number,
+  allowDefer: boolean,
+) {
+  const { ctx, device, check, transitionProofs, groups, startedAt } = run;
+  const { recovery, transitionDependencies = [] } = check;
+  const leafTransitionId = transitionDependencies.at(-1)?.connectionId ?? recovery?.transitionId;
+  const cleanupError = cleanup.error;
+  const cause = cleanup.status === "failed" ? cleanupError : primaryError;
+  const diagnosis = cause instanceof RunFailure ? { failureKind: cause.failureKind } : {};
+  const primaryMessage = primaryError !== undefined ? unknownErrorText(primaryError) : undefined;
+  const cleanupMessage = cleanup.status === "failed" ? unknownErrorText(cleanupError) : undefined;
   const message =
     primaryMessage && cleanupMessage
       ? `Primary failed: ${primaryMessage}; cleanup failed: ${cleanupMessage}`
@@ -689,67 +406,34 @@ export async function runCampaignCheck(
   const finishedAt = now();
   // A successful cleanup proves its explicit terminal screen. Otherwise the
   // current device state stays unknown and no later warm path may trust it.
-  if (cleanupPassed && step.check.cleanup) {
-    // The fresh checkpoint established by cleanup is already the proof.
-  } else {
-    markNavigationUnknown(ctx, message);
-  }
-  if (cleanupError) {
-    await captureCampaignFailureEvidence(device, step.check, ctx, startedAt, message, "cleanup");
+
+  if (cleanup.status !== "passed") markNavigationUnknown(ctx, message);
+  if (cleanup.status === "failed") {
+    await captureCampaignFailureEvidence(device, check, ctx, startedAt, message, "cleanup");
   }
   // A failed browser assertion is the verdict for this Test. Deferring it
   // would run a subsequent step from an unproven screen and turn a product
   // failure into an unrelated request for manual recovery.
   const failedBrowserAssertion =
     primaryError instanceof RecipeAssertionError &&
-    !cleanupError &&
+    cleanup.status !== "failed" &&
     ctx.job?.targetContext?.kind === "browser" &&
     ctx.job.artifacts.some((item) => item.kind === "app-map-test-plan");
   const failedConfirmationTransitionId =
-    useCanonicalRecovery && recovery?.transitionId ? recovery.transitionId : undefined;
+    path === "recovery" && recovery?.transitionId ? recovery.transitionId : undefined;
   if (failedConfirmationTransitionId && !failedBrowserAssertion) {
-    await captureCampaignRecoveryIntervention(
-      device,
-      step.check,
-      ctx,
-      failedConfirmationTransitionId,
-      message,
-    );
-    transitionProofs[failedConfirmationTransitionId] = {
-      status: "open",
-      checkId: step.check.id,
-      updatedAt: finishedAt,
-      reason: message,
-    };
-    groups[recovery!.groupId] = { status: "blocked", reason: message };
-    ctx.job?.artifacts.push({
-      kind: "campaign-transition-circuit",
-      capturedAt: finishedAt,
-      data: {
-        schemaVersion: 1,
-        connectionId: failedConfirmationTransitionId,
-        checkId: step.check.id,
-        status: "open",
-        reason: message,
-        openedAt: finishedAt,
-      },
-    });
+    await openCircuit(run, failedConfirmationTransitionId, message, finishedAt);
     ctx.log(
       `transition circuit opened: ${failedConfirmationTransitionId} — canonical confirmation failed`,
     );
   }
-  if (
-    recovery &&
-    options.allowDefer !== false &&
-    !failedConfirmationTransitionId &&
-    !failedBrowserAssertion
-  ) {
+  if (recovery && allowDefer && !failedConfirmationTransitionId && !failedBrowserAssertion) {
     if (leafTransitionId) {
       const currentProof = transitionProofs[leafTransitionId];
       if (currentProof?.status !== "verified") {
         transitionProofs[leafTransitionId] = {
           status: "needs-confirmation",
-          checkId: step.check.id,
+          checkId: check.id,
           updatedAt: finishedAt,
           reason: message,
         };
@@ -759,7 +443,7 @@ export async function runCampaignCheck(
           data: {
             schemaVersion: 1,
             connectionId: leafTransitionId,
-            checkId: step.check.id,
+            checkId: check.id,
             status: "needs-confirmation",
             reason: message,
             updatedAt: finishedAt,
@@ -767,25 +451,12 @@ export async function runCampaignCheck(
         });
       }
     }
-    (ctx.runtime!.deferredCampaignChecks ??= []).push({
-      check: structuredClone(step.check),
-      error: message,
-      startedAt,
-      deferredAt: finishedAt,
+
+    deferCheck(run, message, finishedAt, {
+      ...diagnosis,
+      ...(primaryMessage ? { primaryError: primaryMessage } : {}),
+      ...(cleanupMessage ? { cleanupError: cleanupMessage } : {}),
     });
-    ctx.job?.artifacts.push({
-      kind: "campaign-check-deferred",
-      capturedAt: finishedAt,
-      data: {
-        ...step.check,
-        status: "deferred",
-        error: message,
-        ...(primaryMessage ? { primaryError: primaryMessage } : {}),
-        ...(cleanupMessage ? { cleanupError: cleanupMessage } : {}),
-      },
-    });
-    ctx.log(`check deferred: ${step.check.title} — ${message}`);
-    disarmCompensatingCleanup(cancellationCleanupJobId);
     return;
   }
   if (recovery && !failedConfirmationTransitionId) {
@@ -796,8 +467,9 @@ export async function runCampaignCheck(
     kind: "campaign-check-result",
     capturedAt: finishedAt,
     data: {
-      ...step.check,
+      ...check,
       status: "failed",
+      ...diagnosis,
       error: message,
       ...(primaryMessage ? { primaryError: primaryMessage } : {}),
       ...(cleanupMessage ? { cleanupError: cleanupMessage } : {}),
@@ -807,10 +479,86 @@ export async function runCampaignCheck(
     },
   });
   ctx.log(
-    `check failed: ${step.check.title} — ${message}${coverage.coverageNote ? ` — ${coverage.coverageNote}` : ""}`,
+    `check failed: ${check.title} — ${message}${coverage.coverageNote ? ` — ${coverage.coverageNote}` : ""}`,
   );
-  disarmCompensatingCleanup(cancellationCleanupJobId);
   if (failedBrowserAssertion) throw primaryError;
+}
+
+async function executeCheck(run: CheckRun, path: CheckPath, allowDefer: boolean) {
+  const { ctx, device, check, startedAt, execute } = run;
+  const coverageArtifactStart = ctx.job?.artifacts.length ?? 0;
+  let primaryError: unknown;
+  let cleanup: CleanupOutcome;
+  try {
+    if (path === "recovery") ctx.log(`check recovery: ${check.title} — one canonical path`);
+    await execute(path === "recovery" ? check.recovery?.recipeId : undefined);
+  } catch (error) {
+    primaryError = error ?? new Error("Campaign check failed without an error");
+    markNavigationUnknown(
+      ctx,
+      error instanceof Error ? error.message : `Campaign check ${check.id} failed.`,
+    );
+    if (prohibitsCleanup(error)) {
+      await captureCampaignFailureEvidence(device, check, ctx, startedAt, error.message, "primary");
+      if (isCampaignPrerequisiteError(error))
+        retainFailedCampaignPrerequisite(ctx, check, startedAt, error, "primary");
+      throw error;
+    }
+    if (!isTargetUnavailableError(error) && !isCancel(error)) {
+      await captureCampaignFailureEvidence(
+        device,
+        check,
+        ctx,
+        startedAt,
+        unknownErrorText(error),
+        "primary",
+      );
+    }
+  } finally {
+    cleanup = await runCampaignCleanup(run, primaryError);
+  }
+  if (isTargetUnavailableError(primaryError)) recordTargetUnavailable(run, primaryError, "primary");
+  if (cleanup.status === "interrupted")
+    recordTargetUnavailable(run, cleanup.error, "cleanup", primaryError);
+  if (isCancel(primaryError)) return recordCancellation(run, primaryError, cleanup);
+  if (cleanup.status === "cancelled") throw cleanup.error;
+  if (primaryError === undefined && cleanup.status !== "failed")
+    return passCheck(run, path, cleanup, coverageArtifactStart);
+  await failCheck(run, path, primaryError, cleanup, coverageArtifactStart, allowDefer);
+}
+
+export async function runCampaignCheck(
+  device: Device,
+  step: RecipeStep & { check: NonNullable<RecipeStep["check"]> },
+  ctx: RecipeStepContext,
+  execute: (recipeId?: string, bindings?: Record<string, string>) => Promise<void>,
+  options: { allowDefer?: boolean } = {},
+): Promise<void> {
+  const runtime: RecipeRuntimeState = (ctx.runtime ??= {});
+  runtime.campaignCoverageStarted = true;
+  const { check } = step;
+  const run: CheckRun = {
+    device,
+    ctx,
+    check,
+    runtime,
+    execute,
+    startedAt: now(),
+    groups: (runtime.campaignRecoveryGroups ??= {}),
+    transitionProofs: (runtime.campaignTransitionProofs ??= {}),
+    cancellationCleanupJobId:
+      check.cleanup?.onCancel === "run-if-controllable"
+        ? (ctx.job?.id ?? getExecutingJobId())
+        : undefined,
+  };
+  const path = await selectCheckPath(run);
+  if (path === "blocked" || path === "deferred") return;
+  armCompensatingCleanup(run.cancellationCleanupJobId);
+  try {
+    await executeCheck(run, path, options.allowDefer !== false);
+  } finally {
+    disarmCompensatingCleanup(run.cancellationCleanupJobId);
+  }
 }
 
 /** Finish the coverage pass without moving the device again. The original
@@ -830,6 +578,7 @@ export function finalizeDeferredCampaignChecks(ctx: RecipeStepContext): void {
         ...deferred.check,
         status: "failed",
         error: deferred.error,
+        ...(deferred.failureKind ? { failureKind: deferred.failureKind } : {}),
         startedAt: deferred.startedAt,
         finishedAt: deferred.deferredAt,
         selectiveRepair: {

@@ -1,3 +1,4 @@
+import { RunFailure } from "../run/run-failure.js";
 /** Test-run sessions with action traces, heal retries, and disk persistence. */
 import { now, publish } from "../collaboration/events.js";
 import { unknownErrorText } from "../unknown-text.js";
@@ -5,14 +6,8 @@ import { unknownErrorText } from "../unknown-text.js";
 import { resetDeviceClient, type Device } from "../device/device.js";
 import { closeBrowserTarget } from "../browser/browser-target.js";
 import { runWithTargetContext } from "../target/target-context.js";
-import type { Glyph, TraceFrameRef, TraceStep } from "../trace/trace.js";
-import {
-  persistRun,
-  runsRoot,
-  writeFramePng,
-  ensureRunDir,
-  type PersistedRun,
-} from "../run/run-store.js";
+import type { TraceStep } from "../trace/trace.js";
+import { persistRun, runsRoot, ensureRunDir, type PersistedRun } from "../run/run-store.js";
 import {
   compensatingCleanupIsArmed,
   JobCancelledError,
@@ -44,18 +39,19 @@ import {
   requireOperationContext,
   runWithOperationContext,
 } from "../execution/operation-context.js";
-import { redactText, visualEvidenceAllowed } from "../evidence/redaction.js";
+import { redactText } from "../evidence/redaction.js";
 import { projectPersistedAppMapRun } from "../app-map/app-map-run-history.js";
 import { applyCaptureReferences } from "../capture/capture-references.js";
 import { captureReviewQueueForRun } from "../capture/capture-review-queue.js";
-import { JobRegistry } from "../job/job-registry.js";
+import { jobRegistry, getActiveJobs, getActiveJob } from "./live-jobs.js";
+export { listJobs, getJob, getActiveJobs, getActiveJob, attachJobFrame } from "./live-jobs.js";
 import { sessionPhoneLease } from "./session-verification-phones.js";
 import { releaseTargetControl, reserveTargetControl } from "../target/target-control.js";
 import {
   acquireSessionUnsignedBrowserOverlap,
   classifySessionError,
   createJobLeaseValidator,
-  failedCampaignChecks,
+  campaignFailure,
   finalizeCancelledJob,
 } from "./session-job-support.js";
 import type { EnqueueJobInput, RetryEnqueueOptions, TestJob } from "./session-contract.js";
@@ -127,8 +123,6 @@ export { summarizeJob } from "./session-summary.js";
 export { captureAutomaticState } from "./session-automatic-evidence.js";
 export { replayInputFromPersistedRun } from "./session-job-factory.js";
 
-const MAX_JOBS = 100;
-const jobRegistry = new JobRegistry<TestJob>(MAX_JOBS);
 const jobCompletions = new WeakMap<TestJob, { promise: Promise<void>; resolve: () => void }>();
 const activeJobIds = new Set<string>();
 const scheduler = new TargetWorkerScheduler();
@@ -140,13 +134,6 @@ function isJobCancellation(error: unknown): boolean {
   );
 }
 
-export function listJobs(limit = 50): TestJob[] {
-  return jobRegistry.list(limit);
-}
-
-export function getJob(id: string): TestJob | undefined {
-  return jobRegistry.get(id);
-}
 /** Wait for terminal persistence and lifecycle cleanup, not merely terminal status. */
 export async function waitForJobCompletion(id: string): Promise<TestJob> {
   const job = jobRegistry.get(id);
@@ -163,18 +150,6 @@ export const shutdownSessionExecution = (timeoutMs?: number) =>
     { activeJobs: getActiveJobs, cancelJob, waitForCompletion: waitForJobCompletion },
     { timeoutMs },
   );
-
-export function getActiveJobs(): TestJob[] {
-  return jobRegistry
-    .listAll()
-    .filter((job) => ["queued", "running", "paused"].includes(job.status));
-}
-
-export function getActiveJob(targetId?: string): TestJob | null {
-  const occupying = getActiveJobs();
-  if (!targetId) return occupying.find((job) => job.status === "running") ?? occupying[0] ?? null;
-  return occupying.find((job) => (job.browserTargetId ?? job.serial) === targetId) ?? null;
-}
 
 export const listTargetWorkers = (): TargetWorkerStatus[] => scheduler.statuses();
 
@@ -274,7 +249,9 @@ export function prepareJobBatch(inputs: readonly SessionBatchInput[]): DeferredS
                 onDispatchFailure: (error) =>
                   finishPreExecutionFailure(
                     job,
-                    `Durable worker dispatch failed: ${error instanceof Error ? error.message : String(error)}`,
+                    new Error(`Durable worker dispatch failed: ${unknownErrorText(error)}`, {
+                      cause: error,
+                    }),
                     isJobCancellation(error),
                   ),
                 onDurabilityFailure: (error) =>
@@ -342,7 +319,7 @@ const commitTerminalRun = async (job: TestJob, log: (line: string) => void) => {
  * a durable-dispatch failure without sending another input to the target. */
 async function finishPreExecutionFailure(
   job: TestJob,
-  error: string,
+  error: Error,
   cancelled = false,
 ): Promise<void> {
   job.startedAt = now();
@@ -352,10 +329,10 @@ async function finishPreExecutionFailure(
   } else {
     job.finishedAt = job.startedAt;
     job.status = "error";
-    job.error = error;
-    job.errorCode = classifySessionError(job.error);
+    job.error = error.message;
+    job.errorCode = classifySessionError(job.error, error);
     job.logs.push(`==> FAIL: ${job.error}`);
-    setOutcome(job);
+    setOutcome(job, error);
     await commitTerminalRun(job, (line) => job.logs.push(line));
     publish({
       type: "job.finished",
@@ -521,7 +498,10 @@ async function executeJob(id: string, workerInstanceId?: string): Promise<void> 
   } catch (error) {
     if (jobRegistry.get(id)?.status === "cancelled") return;
     if (error instanceof AccountNeedsReloginError) {
-      await finishPreExecutionFailure(job, error.message);
+      await finishPreExecutionFailure(
+        job,
+        new RunFailure("account-unavailable", error.message, { cause: error }),
+      );
       return;
     }
     throw error;
@@ -537,7 +517,10 @@ async function executeJob(id: string, workerInstanceId?: string): Promise<void> 
   if (executionIntent.status === "review-required") {
     await finishPreExecutionFailure(
       job,
-      `App Map Test execution needs review: ${executionIntent.reason}`,
+      new RunFailure(
+        "review-required",
+        `App Map Test execution needs review: ${executionIntent.reason}`,
+      ),
     );
     return;
   }
@@ -599,9 +582,10 @@ async function executeJobOnTarget(
         job.finishedAt = job.startedAt;
         job.status = "error";
         job.error = message;
-        job.errorCode = classifySessionError(message);
+        const failure = new RunFailure("lease-unavailable", message, { cause: error });
+        job.errorCode = classifySessionError(message, failure);
         job.logs.push(`==> FAIL: ${message}`);
-        setOutcome(job);
+        setOutcome(job, failure);
         publish({
           type: "job.finished",
           at: job.finishedAt,
@@ -674,7 +658,8 @@ async function executeJobOnTarget(
     await cooperativeCheckpoint(id);
 
     if ((job.serial || job.browserTargetId) && target.deviceAvailable === false) {
-      throw new Error(
+      throw new RunFailure(
+        "target-unavailable",
         job.targetKind === "browser"
           ? `managed browser missing: ${job.browserTargetId}`
           : `device missing: ${job.serial} is no longer connected`,
@@ -714,14 +699,8 @@ async function executeJobOnTarget(
       await runRecipeSteps(job, device, pushLog, (step) => {
         currentRecipeStep = step;
       });
-      const failedChecks = failedCampaignChecks(job);
-      if (failedChecks.length) {
-        throw new Error(
-          `${failedChecks.length} campaign ${failedChecks.length === 1 ? "check" : "checks"} failed: ${failedChecks
-            .map((check) => `${check.title}: ${check.error}`)
-            .join("; ")}`,
-        );
-      }
+      const failure = campaignFailure(job);
+      if (failure) throw failure;
       if (pendingCancel) throw pendingCancel;
       phoneLease?.assertActive();
     } finally {
@@ -809,8 +788,8 @@ async function executeJobOnTarget(
     job.finishedAt = now();
     job.status = "error";
     job.error = message;
-    job.errorCode = classifySessionError(message);
-    setOutcome(job);
+    job.errorCode = classifySessionError(message, err);
+    setOutcome(job, err);
     for (const s of job.steps) {
       if (s.status === "running" || !s.finishedAt) finishStep(s, "error");
     }
@@ -851,37 +830,6 @@ async function executeJobOnTarget(
       jobRegistry.pruneTerminalHistory();
     }
   }
-}
-
-/** Attach a live screenshot (base64) to the active or given job + primary step. */
-export async function attachJobFrame(opts: {
-  jobId?: string;
-  base64: string;
-  caption: string;
-  mime?: string;
-}): Promise<TraceFrameRef | null> {
-  if (!visualEvidenceAllowed()) return null;
-  const job = opts.jobId ? jobRegistry.get(opts.jobId) : getActiveJob();
-  if (!job) return null;
-  const frame = await writeFramePng(job, opts.base64, opts.caption);
-  const step = job.steps[job.steps.length - 1];
-  if (step) {
-    step.frames.push({ ...frame, base64: undefined });
-    if (!step.glyphs.includes("shot")) {
-      step.glyphs = [...step.glyphs, "shot" as Glyph].slice(0, 6);
-    }
-    const previous = step.actions?.at(-1);
-    if (previous?.kind !== "shot" || frame.capturedAt - previous.at >= 250) {
-      step.actions = [...(step.actions ?? []), { kind: "shot" as Glyph, at: frame.capturedAt }];
-    }
-  }
-  publish({
-    type: "job.frame",
-    at: frame.capturedAt,
-    jobId: job.id,
-    frame: { ...frame },
-  });
-  return frame;
 }
 
 export async function runJobSync(input: EnqueueJobInput): Promise<TestJob> {

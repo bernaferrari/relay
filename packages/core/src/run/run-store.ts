@@ -2,7 +2,8 @@
  * Persist runs to disk — mirrors qa-viewer runs/<ts>_<flow>_<device>/ layout.
  */
 
-import { mkdir, writeFile, readdir, stat, rename, unlink } from "node:fs/promises";
+import { collectReportRuns, committedRuns, type ReportRunQuery } from "./run-store-list.js";
+import { mkdir, writeFile, readdir, rename, unlink } from "node:fs/promises";
 import { join, isAbsolute, relative, sep } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import type { TestJob } from "../session/session.js";
@@ -554,31 +555,20 @@ export async function listPersistedRuns(
   actionPrefix?: string,
   batchId?: string,
 ): Promise<PersistedRun[]> {
-  const root = runsRoot();
-  let entries: string[] = [];
-  try {
-    entries = await readdir(root);
-  } catch {
-    return [];
-  }
   const runs: PersistedRun[] = [];
-  for (const name of entries.sort().reverse()) {
+  if (limit <= 0) return runs;
+  for await (const run of committedRuns(runsRoot(), readCompletedRun)) {
+    if (actionPrefix && (typeof run.action !== "string" || !run.action.startsWith(actionPrefix)))
+      continue;
+    if (batchId && run.batchId !== batchId) continue;
+    runs.push(run);
     if (runs.length >= limit) break;
-    const dir = join(root, name);
-    try {
-      const st = await stat(dir);
-      if (!st.isDirectory()) continue;
-      const parsed = await readCompletedRun(dir);
-      if (!parsed) continue;
-      if (actionPrefix && !parsed.action.startsWith(actionPrefix)) continue;
-      if (batchId && parsed.batchId !== batchId) continue;
-      parsed.dir = dir;
-      runs.push(parsed);
-    } catch {
-      /* skip incomplete */
-    }
   }
   return runs;
+}
+
+export function listPersistedReportRuns(query: ReportRunQuery): Promise<PersistedRun[]> {
+  return collectReportRuns(committedRuns(runsRoot(), readCompletedRun), query);
 }
 
 export async function listRunSummaries(limit = 40, appMapId?: string): Promise<RunSummary[]> {

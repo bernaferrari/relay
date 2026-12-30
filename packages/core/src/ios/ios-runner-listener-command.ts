@@ -1,3 +1,5 @@
+import { unknownErrorMessage } from "../unknown-text.js";
+export { unknownErrorMessage } from "../unknown-text.js";
 import { encodeIosRunnerCommand, decodeIosRunnerReply } from "./ios-runner-listener-http.js";
 /**
  * Talk to a LISTENER_READY testCommand runner over usbmux without taking
@@ -25,7 +27,7 @@ import {
 } from "../device/device-target-resolution.js";
 import { probeLiveIosRunnerListener, type LiveIosRunnerListener } from "./ios-runner-listener.js";
 import type { TargetContext } from "../target/target-context.js";
-import { rememberedTargetApplication } from "../device/device.js";
+import { rememberedTargetApplication } from "../device/device-target-applications.js";
 import {
   adoptedIosMutationFailure,
   postSupervisedAdoptedIosMutation,
@@ -89,18 +91,6 @@ export function isIosSessionMissingSnapshotError(error: unknown): boolean {
 }
 
 /** Runner failures arrive as `{message, code}` objects. `String(error)` is `[object Object]`. */
-export function unknownErrorMessage(error: unknown, fallback = "unknown error"): string {
-  if (error instanceof Error && error.message.trim()) return error.message;
-  if (typeof error === "string" && error.trim()) return error;
-  if (error && typeof error === "object") {
-    const record = error as { message?: unknown; code?: unknown; error?: unknown };
-    if (typeof record.message === "string" && record.message.trim()) return record.message;
-    if (typeof record.error === "string" && record.error.trim()) return record.error;
-    if (typeof record.code === "string" && record.code.trim()) return record.code;
-  }
-  return fallback;
-}
-
 function liveIosRunnerFailureMessage(result: LiveIosRunnerCommandResult, fallback: string): string {
   return unknownErrorMessage(result.error, unknownErrorMessage(result.data?.message, fallback));
 }

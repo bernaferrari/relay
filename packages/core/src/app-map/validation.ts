@@ -17,9 +17,7 @@ import {
   assertMapGroup,
   assertProposal,
   assertRoutine,
-  assertRun,
   assertScreen,
-  assertTargetResult,
   assertVariant,
   finiteTimestamp,
   identifier,
@@ -28,6 +26,7 @@ import {
   requiredText,
   safeInteger,
 } from "./validation-shapes.js";
+import { assertRun, assertTargetResult } from "./run-result-validation.js";
 import {
   assertLogicalProductState,
   assertProductActionIntent,

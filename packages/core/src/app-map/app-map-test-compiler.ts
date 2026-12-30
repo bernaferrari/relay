@@ -10,22 +10,10 @@ import type {
 } from "@relay/protocol";
 import { stepRunsFromText } from "@relay/protocol";
 import { assertScenarioTest } from "./test-intent-validation.js";
-import {
-  compileAppMapConnection,
-  compileAppMapFlow,
-  compileAppMapRoutine,
-  destEndConnectionsForRequirement,
-} from "./app-map-compiler.js";
-import {
-  compiledFlowGraphFromLiveCheckpoint,
-  warmCompiledFlowGraphFromSharedPrefix,
-} from "./app-map-itinerary.js";
+import { compileAppMapRoutine, destEndConnectionsForRequirement } from "./app-map-compiler.js";
 import { frozenColdCoverageEffects } from "../campaign/campaign-recovery-effects.js";
 import { validateAppMap } from "./validation.js";
-import { scrollSurfaceDocumentOriginPlan } from "./app-map-scroll-surface-baseline.js";
-
 import { attachMappedInboundPrelude } from "./app-map-test-inbound-prelude.js";
-import { leftoverWarmConfirmationSteps } from "../app-map/leftover-origin-recovery.js";
 import {
   assessIntraTestStartingState,
   assessTransitionDeclaredSource,
@@ -44,7 +32,6 @@ import { compiledTestClaimedAbsentControl } from "./app-map-unrecorded-claimed-c
 import {
   asRecipe,
   assertNetworkStubsCompileOnPlatform,
-  DESTINATION_SURVEY_MAX_SCROLLS,
   destEndCaptureScreenshot,
   fail,
   MAX_COMPILED_STEPS,
@@ -55,6 +42,9 @@ import {
 import { compileAppMapTestPlan } from "./app-map-test-plan.js";
 import { compileTextStep } from "./compile-text-step.js";
 import { testInstructionDisplayTitle } from "../recorded/recorded-control-label.js";
+import type { TargetProfile } from "@relay/protocol";
+import { createTestCapturePlanner } from "./app-map-test-capture-planner.js";
+import { planInstruction, addInstructionRecovery } from "./app-map-test-instruction.js";
 
 export { appMapTestReturnRepairEndpoints } from "./app-map-test-return-repair.js";
 export { proposeAppMapTestExecutionSchedule } from "./app-map-test-schedule.js";
@@ -110,6 +100,75 @@ export function compileAppMapScenarioTest(
       `Test ${test.id} does not belong to App Map ${map.id}`,
     );
   }
+  const { graph, rootRecipeId, provenance, omittedSteps, navigationDiagnostics, destEndRecipeIds } =
+    compileGraph(map, test, options, selectedRouteTargetProfile);
+  const networkStubs = parseRecipeNetworkStubs(test.stubs, `Test ${test.id} stubs`);
+  if (networkStubs?.length) graph[rootRecipeId]!.stubs = networkStubs;
+  if (options.entryCheckpointScreenId && !graph[rootRecipeId]?.steps.length) {
+    throw new AppMapTestCompileError(
+      "missing-reference",
+      test.id,
+      test.steps[0]?.id ?? test.id,
+      `Test ${test.name} has no executable path through checkpoint ${options.entryCheckpointScreenId}`,
+    );
+  }
+  if (navigationDiagnostics.length) {
+    const first = navigationDiagnostics[0]!;
+    throw new AppMapTestCompileError(
+      "unresolved-navigation",
+      test.id,
+      first.testStepId,
+      `Test ${test.name} is not ready: ${navigationDiagnostics.length} reviewed return ${navigationDiagnostics.length === 1 ? "transition is" : "transitions are"} missing. ${first.suggestion}`,
+      navigationDiagnostics,
+    );
+  }
+  attachMappedInboundPrelude(map, graph, rootRecipeId);
+
+  if (selectedRouteTargetProfile) {
+    const platformBlocker = compiledGraphPlatformBlocker(
+      graph,
+      selectedRouteTargetProfile.platform,
+    );
+    if (platformBlocker) {
+      throw new AppMapTestCompileError(
+        "unsupported-platform",
+        test.id,
+        test.steps[0]?.id ?? test.id,
+        platformBlocker.reason,
+      );
+    }
+  }
+
+  const root = graph[rootRecipeId]!;
+  const claimedAbsent = compiledTestClaimedAbsentControl(test, graph);
+  if (claimedAbsent) {
+    throw new AppMapTestCompileError(
+      "unresolved-step",
+      test.id,
+      claimedAbsent.stepId,
+      claimedAbsent.reason,
+    );
+  }
+  const plan = compileAppMapTestPlan({
+    map,
+    authoredTest,
+    test,
+    selectedRouteVariant,
+    selectedRouteTargetProfile,
+    runtimeTargetProfile: options.runtimeTargetProfile,
+    entryCheckpointScreenId: options.entryCheckpointScreenId,
+    startupMode: options.startupMode,
+    graph,
+    root,
+    rootRecipeId,
+    provenance,
+    destEndRecipeIds,
+    omittedSteps,
+  });
+  return { root, graph, plan };
+}
+
+function createTestGraph(map: AppMap, test: AppMapScenarioTest, options: AppMapTestCompileOptions) {
   const compileMap = {
     ...map,
     connections: destEndConnectionsForRequirement(map.connections, test.requirementAction),
@@ -120,164 +179,14 @@ export function compileAppMapScenarioTest(
   const omittedSteps: NonNullable<AppMapCompiledTest["omittedSteps"]> = [];
   const navigationDiagnostics: AppMapTestCompileDiagnostic[] = [];
   const navigationDiagnosticKeys = new Set<string>();
-  const scheduledLogicalSurfaces = new Set<string>();
-  const scheduledScreenCaptures = new Set<string>();
-  const scheduledDestinationSurveys = new Set<string>();
-  const forceRecaptureSurfaceScreenIds = new Set(options.forceRecaptureSurfaceScreenIds ?? []);
-  // An `every-screen` capture policy already promises a full survey of every
-  // surface the Test reaches, so a run may force a fresh survey without an
-  // explicit per-screen binding. Narrower policies still require one, because
-  // the binding names the baseline that a forced recapture replaces.
-  const captureCoversEveryScreen = test.capture?.mode === "every-screen";
-  for (const screenId of forceRecaptureSurfaceScreenIds) {
-    const binding = test.surfaceBindings?.find(
-      (candidate) => candidate.screenId === screenId && candidate.captureMode === "full-surface",
-    );
-    if (!binding && !captureCoversEveryScreen) {
-      throw new AppMapTestCompileError(
-        "missing-reference",
-        test.id,
-        test.steps[0]?.id ?? test.id,
-        `Test ${test.id} has no full-surface binding for ${screenId}`,
-      );
+  const decorateRecipe = createTestCapturePlanner(map, test, options);
+  let compiledCount = 0;
+  function countSteps(amount: number, step: AppMapScenarioTestStep) {
+    compiledCount += amount;
+    if (compiledCount > MAX_COMPILED_STEPS) {
+      fail("compiled-step-limit", test, step, `Test exceeds ${MAX_COMPILED_STEPS} compiled steps`);
     }
   }
-  let compiledCount = 0;
-  const captureScreen = (screenId: string): RecipeStep | undefined => {
-    const capture = test.capture;
-    const mode = capture?.mode;
-    if (
-      mode !== "every-screen" &&
-      !(capture?.mode === "checkpoints" && capture.screenIds.includes(screenId))
-    ) {
-      return undefined;
-    }
-    // `every-screen` describes logical product states, not every traversal of
-    // an edge that happens to pass through the state. The destination
-    // expectation already retains its fresh raster/tree for the immediately
-    // following screenshot step, so one attachment is sufficient until an
-    // author explicitly adds a step-level capture.
-    if (scheduledScreenCaptures.has(screenId)) return undefined;
-    scheduledScreenCaptures.add(screenId);
-    return {
-      kind: "screenshot",
-      caption: `screen:${map.screens[screenId]?.title ?? screenId}`,
-    };
-  };
-  const captureLogicalSurface = (
-    screenId: string,
-    captureOptions: { schedule?: boolean } = { schedule: true },
-  ): RecipeStep | undefined => {
-    const schedule = captureOptions.schedule !== false;
-    if (schedule && scheduledLogicalSurfaces.has(screenId)) return undefined;
-    const binding = test.surfaceBindings?.find(
-      (candidate) => candidate.screenId === screenId && candidate.captureMode === "full-surface",
-    );
-    if (!binding?.surfaceId || !binding.baselineCaptureId) return undefined;
-    const variant = map.screenVariants[binding.variantId];
-    const baseline = variant?.scrollSurfaces?.find(
-      (surface) =>
-        surface.id === binding.surfaceId && surface.captureId === binding.baselineCaptureId,
-    );
-    if (!baseline) {
-      fail(
-        "missing-reference",
-        test,
-        test.steps[0]!,
-        `Test ${test.id} binds ${screenId} as full-surface but ${binding.surfaceId}/${binding.baselineCaptureId} is not on variant ${binding.variantId}`,
-      );
-    }
-    const baselineCompletedAndRestored =
-      baseline.status === "completed" &&
-      baseline.reason === "end-of-content" &&
-      baseline.restoredStartViewport &&
-      Boolean(baseline.composite);
-    const originPlan = baselineCompletedAndRestored
-      ? scrollSurfaceDocumentOriginPlan({
-          appMap: map,
-          screenId,
-          variantId: binding.variantId,
-          surface: baseline,
-          reviewedDocumentOrigins: options.reviewedDocumentOrigins,
-        })
-      : undefined;
-    const documentOrigin = originPlan?.documentOrigin;
-    const baselineTrust =
-      baselineCompletedAndRestored && documentOrigin ? "trusted" : "recapture-required";
-    const baselineTrustReason =
-      baselineTrust === "trusted"
-        ? undefined
-        : baselineCompletedAndRestored
-          ? "Baseline does not retain an independently proven frozen first viewport, so exact inverse restoration is required."
-          : `Baseline capture is ${baseline.status}/${baseline.reason}${baseline.restoredStartViewport ? "" : " and its starting viewport was not restored"}.`;
-    if (schedule) scheduledLogicalSurfaces.add(screenId);
-    return {
-      kind: "capture-surface",
-      screenId,
-      screenTitle: map.screens[screenId]?.title ?? screenId,
-      variantId: binding.variantId,
-      surfaceId: binding.surfaceId,
-      baselineCaptureId: binding.baselineCaptureId,
-      reason: binding.reason,
-      maxScrolls: Math.max(1, Math.min(12, baseline.viewports.length + 1)),
-      baselineTrust,
-      ...(baselineTrustReason ? { baselineTrustReason } : {}),
-      ...(documentOrigin ? { documentOrigin: structuredClone(documentOrigin) } : {}),
-      ...(originPlan?.documentOriginProof
-        ? { documentOriginProof: originPlan.documentOriginProof }
-        : {}),
-      ...(originPlan?.reviewedDocumentOrigin
-        ? { reviewedDocumentOrigin: originPlan.reviewedDocumentOrigin }
-        : {}),
-      ...(forceRecaptureSurfaceScreenIds.has(screenId) ? { forceRecapture: true } : {}),
-      baseline: {
-        ...(baseline.composite
-          ? {
-              compositeWidth: baseline.composite.width,
-              compositeHeight: baseline.composite.height,
-            }
-          : {}),
-        semanticNodeCount: baseline.mergedTree.nodeCount,
-      },
-    };
-  };
-  // DX 2026-08-22 (Data Controls locale QA): a Test that lands on a screen
-  // the map itself declares full-surface must not make the operator
-  // rediscover a destination survey with a bespoke script. The landing
-  // expectation owns one bounded evidence survey, so hidden copy reaches the
-  // run frames automatically. Evidence-policy gated: `every-screen` already
-  // promised a full survey of every surface the Test reaches, and a
-  // step-level capture is an explicit author request — no other mode gets
-  // surprise scrolls on a failures-only run.
-  const fullSurfaceVariantScreenIds = new Set(
-    Object.values(map.screenVariants)
-      .filter((variant) => variant.scrollCapturePolicy?.captureMode === "full-surface")
-      .map((variant) => variant.screenId),
-  );
-  const captureDestinationSurvey = (
-    screenId: string,
-    stepCapture: boolean,
-    captureOptions: { schedule?: boolean } = { schedule: true },
-  ):
-    | NonNullable<Extract<RecipeStep, { kind: "expect-screen" }>["destinationSurvey"]>
-    | undefined => {
-    const schedule = captureOptions.schedule !== false;
-    if (!captureCoversEveryScreen && stepCapture !== true) return undefined;
-    if (!fullSurfaceVariantScreenIds.has(screenId)) return undefined;
-    // A bound full-surface comparison already surveys this destination and
-    // owns its frames; never scroll the same screen twice in one landing.
-    const bound = test.surfaceBindings?.some(
-      (candidate) =>
-        candidate.screenId === screenId &&
-        candidate.captureMode === "full-surface" &&
-        Boolean(candidate.surfaceId && candidate.baselineCaptureId),
-    );
-    if (bound) return undefined;
-    if (schedule && scheduledDestinationSurveys.has(screenId)) return undefined;
-    if (schedule) scheduledDestinationSurveys.add(screenId);
-    return { maxScrolls: DESTINATION_SURVEY_MAX_SCROLLS };
-  };
-
   const importRecipes = (
     step: AppMapScenarioTestStep,
     recipes: Record<
@@ -339,10 +248,67 @@ export function compileAppMapScenarioTest(
           referencedEntityIds: references,
         });
       }
-      compiledCount += compiled.steps.length;
+      countSteps(compiled.steps.length, step);
     }
   };
 
+  function recordSteps(
+    id: string,
+    recipeSteps: RecipeStep[],
+    start: number,
+    step: AppMapScenarioTestStep,
+    referencedEntityIds: string[],
+  ) {
+    const fromText = step.binding.status === "unresolved";
+    for (let index = start; index < recipeSteps.length; index += 1) {
+      const recipeStep = recipeSteps[index]!;
+      recipeStep.id =
+        (!fromText && recipeStep.id?.trim()) || `relay-test-${step.id}-${index - start + 1}`;
+      provenance.push({
+        recipeId: id,
+        stepIndex: index,
+        recipeStepId: recipeStep.id,
+        testId: test.id,
+        testStepId: step.id,
+        bindingKind: step.binding.status === "unresolved" ? "recipe-step" : step.binding.kind,
+        referencedEntityIds,
+      });
+    }
+    countSteps(recipeSteps.length - start, step);
+  }
+
+  return {
+    compileMap,
+    graph,
+    provenance,
+    destEndRecipeIds,
+    omittedSteps,
+    navigationDiagnostics,
+    decorateRecipe,
+    importRecipes,
+    recordSteps,
+    countSteps,
+  };
+}
+
+function compileGraph(
+  map: AppMap,
+  test: AppMapScenarioTest,
+  options: AppMapTestCompileOptions,
+  selectedRouteTargetProfile: TargetProfile | undefined,
+) {
+  const {
+    compileMap,
+    graph,
+    provenance,
+    destEndRecipeIds,
+    omittedSteps,
+    navigationDiagnostics,
+    decorateRecipe,
+    importRecipes,
+    recordSteps,
+    countSteps,
+  } = createTestGraph(map, test, options);
   const compileSequence = (steps: AppMapScenarioTestStep[], suffix: string): string => {
     const id = recipeId(map, test, suffix);
     const recipeSteps: RecipeStep[] = [];
@@ -393,20 +359,7 @@ export function compileAppMapScenarioTest(
             ...(step.capture ? { review: { mode: "later" as const, lookFor: step.intent } } : {}),
           });
         }
-        for (let index = start; index < recipeSteps.length; index += 1) {
-          const recipeStep = recipeSteps[index]!;
-          recipeStep.id = `relay-test-${step.id}-${index - start + 1}`;
-          provenance.push({
-            recipeId: id,
-            stepIndex: index,
-            recipeStepId: recipeStep.id,
-            testId: test.id,
-            testStepId: step.id,
-            bindingKind: "recipe-step",
-            referencedEntityIds: [],
-          });
-        }
-        compiledCount += recipeSteps.length - start;
+        recordSteps(id, recipeSteps, start, step, []);
         previousInstructionPlan = undefined;
         previousTerminalScreenId = undefined;
         continue;
@@ -421,187 +374,42 @@ export function compileAppMapScenarioTest(
           if (pendingEntryCheckpointScreenId) campaignSetupSteps ??= [];
           else campaignSetupSteps ??= structuredClone(recipeSteps);
           const warmSourceScreenId = previousTerminalScreenId;
-          const connections = step.binding.connectionIds.map((connectionId) => {
-            const connection = map.connections[connectionId];
-            if (!connection)
-              fail("missing-reference", test, step, `Connection ${connectionId} does not exist`);
-            if (connection.state !== "ready")
-              fail("draft-connection", test, step, `Connection ${connectionId} is not ready`);
-            return connection;
+          const instruction = planInstruction({
+            map,
+            compileMap,
+            test,
+            step,
+            connectionIds: step.binding.connectionIds,
+            firstInRoot: suffix === "root" && start === 0,
+            pendingEntryCheckpointScreenId,
+            previousInstructionPlan,
+            previousTerminalScreenId,
           });
-          const firstConnection = connections[0]!;
-          const flowId = `relay-test-${test.id}-${step.id}`;
-          const plan = compileAppMapFlow(
-            {
-              ...compileMap,
-              flows: {
-                ...compileMap.flows,
-                [flowId]: {
-                  organizationId: map.organizationId,
-                  projectId: map.projectId,
-                  appMapId: map.id,
-                  id: flowId,
-                  name: step.intent,
-                  startScreenId: firstConnection.fromScreenId,
-                  connectionIds: [...step.binding.connectionIds],
-                  createdAt: test.createdAt,
-                  updatedAt: test.updatedAt,
-                },
-              },
-            },
-            flowId,
-          );
-          let instructionGraph = Object.fromEntries(
-            Object.values(plan.recipes).map((compiled) => [compiled.id, asRecipe(map, compiled)]),
-          );
-          if (pendingEntryCheckpointScreenId) {
-            const live = compiledFlowGraphFromLiveCheckpoint(
-              map,
-              instructionGraph,
-              plan,
-              pendingEntryCheckpointScreenId,
-            );
-            if (!live) {
-              // This instruction does not cross the requested checkpoint, so
-              // it belongs to cold setup and is omitted from this explicit
-              // warm execution plan.
-              continue;
-            }
-            instructionGraph = live;
-            previousTerminalScreenId = pendingEntryCheckpointScreenId;
-            pendingEntryCheckpointScreenId = undefined;
-          } else if (previousInstructionPlan) {
-            instructionGraph = warmCompiledFlowGraphFromSharedPrefix(
-              map,
-              instructionGraph,
-              plan,
-              previousInstructionPlan,
-              previousTerminalScreenId,
-            );
-          }
-          const transitionDependencies = connections.map((connection) => {
-            const destination = structuredClone(connection.destination);
-            const destinationScreen =
-              destination.kind === "screen" ? map.screens[destination.screenId] : undefined;
-            return {
-              connectionId: connection.id,
-              originScreenId: connection.fromScreenId,
-              destination,
-              ...(destinationScreen?.handoff?.ownerApp
-                ? { expectedApp: destinationScreen.handoff.ownerApp }
-                : {}),
-            };
-          });
-          const terminalConnectionId = plan.connections.at(-1)?.connectionId;
-          const decorateRecipe = (recipe: Recipe, recoveryAlternative = false): Recipe => ({
-            ...recipe,
-            steps: recipe.steps.flatMap((recipeStep) => {
-              if (recipeStep.kind !== "expect-screen") return [recipeStep];
-              const boundedExpectation = recipeStep.recovery
-                ? {
-                    ...recipeStep,
-                    recovery: { ...recipeStep.recovery, maxAttempts: 1 },
-                  }
-                : recipeStep;
-              const sourceExpectation =
-                recipeStep.id?.startsWith("relay-source-") === true ||
-                recipeStep.id?.endsWith(":warm") === true ||
-                recipeStep.recovery !== undefined;
-              // Source assertions guide navigation; they are not product
-              // evidence. Destination assertions remain mandatory and own
-              // the reviewable frame for every visited target.
-              const isTerminalDestination =
-                terminalConnectionId !== undefined &&
-                recipeStep.id === `relay-destination-${terminalConnectionId}`;
-              const isLiveEntry = recipeStep.id?.endsWith("-live-entry") === true;
-              const capture =
-                (sourceExpectation && !isLiveEntry) || (!isTerminalDestination && !isLiveEntry)
-                  ? undefined
-                  : captureScreen(recipeStep.screenId);
-              const logicalSurface =
-                terminalConnectionId &&
-                (recipeStep.id === `relay-destination-${terminalConnectionId}` || isLiveEntry)
-                  ? captureLogicalSurface(recipeStep.screenId, {
-                      schedule: !recoveryAlternative,
-                    })
-                  : undefined;
-              const destinationSurvey =
-                terminalConnectionId &&
-                (recipeStep.id === `relay-destination-${terminalConnectionId}` || isLiveEntry)
-                  ? captureDestinationSurvey(recipeStep.screenId, step.capture === true, {
-                      schedule: !recoveryAlternative,
-                    })
-                  : undefined;
-              return [
-                destinationSurvey
-                  ? { ...boundedExpectation, destinationSurvey }
-                  : boundedExpectation,
-                ...(capture ? [capture] : []),
-                ...(logicalSurface ? [logicalSurface] : []),
-              ];
-            }),
-          });
-          // The initial saved-origin check already proves the screen before a
-          // passive self-loop. Retain its destination check and capture, while
-          // preserving source proofs for every mutating or later transition.
-          if (suffix === "root" && start === 0 && plan.connections.length === 1) {
-            const connection = map.connections[plan.connections[0]!.connectionId];
-            const selfLoop =
-              connection?.destination.kind === "screen" &&
-              connection.fromScreenId === connection.destination.screenId &&
-              connection.actions.every((action) => action.kind === "passive");
-            const rootRecipe = instructionGraph[plan.rootRecipeId];
-            if (
-              selfLoop &&
-              rootRecipe?.steps[0]?.kind === "expect-screen" &&
-              rootRecipe.steps[0].id?.startsWith("relay-source-")
-            ) {
-              rootRecipe.steps = rootRecipe.steps.slice(1);
-            }
-          }
+          if (!instruction) continue;
+          pendingEntryCheckpointScreenId = undefined;
+          const {
+            connections,
+            plan,
+            instructionGraph,
+            transitionDependencies,
+            terminalConnectionId,
+          } = instruction;
           for (const [recipeKey, recipe] of Object.entries(instructionGraph)) {
-            instructionGraph[recipeKey] = decorateRecipe(recipe);
+            instructionGraph[recipeKey] = decorateRecipe(
+              recipe,
+              terminalConnectionId,
+              step.capture === true,
+            );
           }
-          let recoveryRecipeId: string | undefined;
-          let coldRecoveryRecipeId: string | undefined;
           const recoveryTransition = transitionDependencies.at(-1);
-          if (recoveryTransition) {
-            const connectionPlan = compileAppMapConnection(
-              compileMap,
-              recoveryTransition.connectionId,
-            );
-            for (const compiled of Object.values(connectionPlan.recipes)) {
-              instructionGraph[compiled.id] = asRecipe(map, compiled);
-            }
-            const connectionRoot = instructionGraph[connectionPlan.rootRecipeId]!;
-            recoveryRecipeId = `${id}:confirm:${recoveryTransition.connectionId}`;
-            const leftoverWarmSteps = leftoverWarmConfirmationSteps(
-              map,
-              recoveryTransition.originScreenId,
-            );
-            instructionGraph[recoveryRecipeId] = {
-              id: recoveryRecipeId,
-              title: `${connectionRoot.title} · warm transition confirmation`,
-              source: "custom",
-              steps: [...leftoverWarmSteps, ...structuredClone(connectionRoot.steps)],
-              createdAt: map.createdAt,
-              updatedAt: map.updatedAt,
-            };
-            if (campaignSetupSteps.length > 0) {
-              coldRecoveryRecipeId = `${id}:proposed-cold-recovery:${recoveryTransition.connectionId}`;
-              instructionGraph[coldRecoveryRecipeId] = {
-                id: coldRecoveryRecipeId,
-                title: `${connectionRoot.title} · proposed cold recovery`,
-                source: "custom",
-                steps: [
-                  ...structuredClone(campaignSetupSteps),
-                  ...structuredClone(connectionRoot.steps),
-                ],
-                createdAt: map.createdAt,
-                updatedAt: map.updatedAt,
-              };
-            }
-          }
+          const { recoveryRecipeId, coldRecoveryRecipeId } = addInstructionRecovery({
+            map,
+            compileMap,
+            instructionGraph,
+            id,
+            recoveryTransition,
+            campaignSetupSteps,
+          });
           if (connections.some((connection) => connection.destination.kind === "end")) {
             destEndRecipeIds.add(plan.rootRecipeId);
             for (const recipe of Object.values(instructionGraph)) {
@@ -779,40 +587,18 @@ export function compileAppMapScenarioTest(
             // reviewed sources; teach commits only after destination proof).
             // Capture-completed still never means accepted; the human review
             // decision is recorded separately on the exact evidence.
-            ...(step.binding.kind === "connections" &&
-            (step.capture === true ||
-              step.binding.connectionIds.some((id) => map.connections[id]?.recordingSource))
+            ...(step.binding.kind === "connections"
               ? { review: { mode: "later" as const, lookFor: step.intent } }
               : {}),
           });
         }
       }
-      for (let index = start; index < recipeSteps.length; index += 1) {
-        const recipeStep = recipeSteps[index]!;
-        recipeStep.id = recipeStep.id?.trim() || `relay-test-${step.id}-${index - start + 1}`;
-        provenance.push({
-          recipeId: id,
-          stepIndex: index,
-          recipeStepId: recipeStep.id,
-          testId: test.id,
-          testStepId: step.id,
-          bindingKind: step.binding.kind,
-          referencedEntityIds,
-        });
-      }
-      compiledCount += recipeSteps.length - start;
-      if (compiledCount > MAX_COMPILED_STEPS) {
-        fail(
-          "compiled-step-limit",
-          test,
-          step,
-          `Test exceeds ${MAX_COMPILED_STEPS} compiled steps`,
-        );
-      }
+      recordSteps(id, recipeSteps, start, step, referencedEntityIds);
     }
     if (suffix === "root" && test.capture?.mode === "final-screen" && recipeSteps.length) {
       recipeSteps.push({ kind: "screenshot", caption: `final:${test.name}` });
-      compiledCount += 1;
+      // This implicit closing frame has no authored step.
+      countSteps(1, steps[steps.length - 1]!);
     }
     graph[id] = {
       id,
@@ -826,68 +612,5 @@ export function compileAppMapScenarioTest(
   };
 
   const rootRecipeId = compileSequence(test.steps, "root");
-  const networkStubs = parseRecipeNetworkStubs(test.stubs, `Test ${test.id} stubs`);
-  if (networkStubs?.length) graph[rootRecipeId]!.stubs = networkStubs;
-  if (options.entryCheckpointScreenId && !graph[rootRecipeId]?.steps.length) {
-    throw new AppMapTestCompileError(
-      "missing-reference",
-      test.id,
-      test.steps[0]?.id ?? test.id,
-      `Test ${test.name} has no executable path through checkpoint ${options.entryCheckpointScreenId}`,
-    );
-  }
-  if (navigationDiagnostics.length) {
-    const first = navigationDiagnostics[0]!;
-    throw new AppMapTestCompileError(
-      "unresolved-navigation",
-      test.id,
-      first.testStepId,
-      `Test ${test.name} is not ready: ${navigationDiagnostics.length} reviewed return ${navigationDiagnostics.length === 1 ? "transition is" : "transitions are"} missing. ${first.suggestion}`,
-      navigationDiagnostics,
-    );
-  }
-  attachMappedInboundPrelude(map, graph, rootRecipeId);
-
-  if (selectedRouteTargetProfile) {
-    const platformBlocker = compiledGraphPlatformBlocker(
-      graph,
-      selectedRouteTargetProfile.platform,
-    );
-    if (platformBlocker) {
-      throw new AppMapTestCompileError(
-        "unsupported-platform",
-        test.id,
-        test.steps[0]?.id ?? test.id,
-        platformBlocker.reason,
-      );
-    }
-  }
-
-  const root = graph[rootRecipeId]!;
-  const claimedAbsent = compiledTestClaimedAbsentControl(test, graph);
-  if (claimedAbsent) {
-    throw new AppMapTestCompileError(
-      "unresolved-step",
-      test.id,
-      claimedAbsent.stepId,
-      claimedAbsent.reason,
-    );
-  }
-  const plan = compileAppMapTestPlan({
-    map,
-    authoredTest,
-    test,
-    selectedRouteVariant,
-    selectedRouteTargetProfile,
-    runtimeTargetProfile: options.runtimeTargetProfile,
-    entryCheckpointScreenId: options.entryCheckpointScreenId,
-    startupMode: options.startupMode,
-    graph,
-    root,
-    rootRecipeId,
-    provenance,
-    destEndRecipeIds,
-    omittedSteps,
-  });
-  return { root, graph, plan };
+  return { graph, rootRecipeId, provenance, omittedSteps, navigationDiagnostics, destEndRecipeIds };
 }

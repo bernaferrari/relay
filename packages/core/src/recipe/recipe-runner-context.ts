@@ -1,3 +1,4 @@
+import type { RunFailureKind } from "../run/run-failure.js";
 import type {
   NavigationProofCursor as PublicNavigationProofCursor,
   NavigationProofCursorArtifact,
@@ -61,6 +62,7 @@ export type RecipeRuntimeState = {
   deferredCampaignChecks?: Array<{
     check: NonNullable<RecipeStep["check"]>;
     error: string;
+    failureKind?: RunFailureKind;
     startedAt: number;
     deferredAt: number;
   }>;

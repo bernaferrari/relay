@@ -4,6 +4,7 @@ export {
 } from "./core-operation-output-schemas.js";
 export type { DestinationRepairProposalsArtifactData } from "./core-operation-output-schemas.js";
 export * from "./recipes.js";
+export { recipeStepSchema } from "./recipe/recipe-step-schema.js";
 export * from "./recipe/verification-phone.js";
 export * from "./recipe/recipe-platform-support.js";
 export * from "./recipe/recipe-network-stub.js";

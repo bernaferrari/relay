@@ -2,6 +2,7 @@
  * Campaign evidence and the navigation-proof firewall. These helpers only
  * observe or pause; the campaign executor owns every mutation and outcome.
  */
+import { RunFailure } from "../run/run-failure.js";
 import { setDurableSessionPaused } from "../session/session-durable-worker.js";
 import { describeSnapshotChrome, plainRunReason } from "@relay/protocol";
 import type { Device } from "../device/device.js";
@@ -253,13 +254,16 @@ export function independentlySourceProvenLeafRecipe(
   );
 }
 
-export class RecipeNavigationPrerequisiteError extends Error {
+export class RecipeNavigationPrerequisiteError extends RunFailure {
   constructor(
     readonly checkId: string,
     checkTitle: string,
     reason: string,
   ) {
-    super(`navigation-proof-unavailable: ${checkTitle.slice(0, 160)}; ${reason.slice(0, 1500)}`);
+    super(
+      "target-unproven",
+      `navigation-proof-unavailable: ${checkTitle.slice(0, 160)}; ${reason.slice(0, 1500)}`,
+    );
     this.name = "RecipeNavigationPrerequisiteError";
   }
 }

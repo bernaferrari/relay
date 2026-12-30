@@ -14,10 +14,10 @@ import {
 } from "./device.js";
 import {
   headingNodeFamilies,
-  preflightSemanticActivation,
   resolveNamedControlOutcome,
   resolveSnapshotTargetRevealDirection,
 } from "./device-target-resolution.js";
+import { preflightSemanticActivation } from "./semantic-activation-preflight.js";
 
 async function waitForCount(read: () => number, expected: number): Promise<void> {
   const deadline = Date.now() + 1_000;
@@ -1302,7 +1302,7 @@ test("a physical-iOS listener press from an old runner records unobserved rather
 });
 
 test("a daemon fill response records executor facts without upgrading absent geometry", async () => {
-  const { replaceText } = await import("./device.js");
+  const { replaceText } = await import("./device-api.js");
   const { runWithTargetContext } = await import("../target/target-context.js");
   const { activationTransportsSince, resetActivationTransportJournalsForTests } =
     await import("./device-activation-transport.js");

@@ -1,8 +1,4 @@
-/**
- * Text replacement entry points split out of device.ts.
- * Native text entry owns replacement and the physical iOS listener path.
- * The device facade supplies observation and target mutation plumbing.
- */
+/** Focus and replace text on the selected control. */
 import { getExecutingJobId } from "../execution/control.js";
 import { clearAndroidTextWithAdb, moveAndroidCaretToEnd } from "./device-mutation-adapter.js";
 import {
@@ -18,7 +14,6 @@ import {
 } from "./device-dispatch.js";
 import {
   iosSnapshotFallbackPoint,
-  pressNamedControl,
   pressPoint,
   snapshot,
   typeText,
@@ -35,10 +30,7 @@ import {
   selectedPlatform,
   targetIdentity,
 } from "../target/target-context.js";
-import { isPhysicalRunnerRoute, resolveAppleControlRoute } from "../apple/apple-control-route.js";
-import { probeLiveIosRunnerListener } from "../ios/ios-runner-listener.js";
-import { typeViaLiveIosRunnerListener } from "../ios/ios-runner-listener-command.js";
-import { rememberedTargetApplication } from "./device-target-applications.js";
+import { pressNamedControl } from "./device-resolved-control.js";
 import {
   noteCoordinateActuation,
   noteDaemonSelectorActuation,
@@ -229,28 +221,4 @@ export async function replaceTextValue(
   }
   await adapter.fill("x");
   await adapter.type("\b");
-}
-
-export async function typeViaLiveIosListener(text: string): Promise<boolean> {
-  if (selectedPlatform() !== "ios") return false;
-  let context: ReturnType<typeof currentTargetContext>;
-  try {
-    context = currentTargetContext();
-  } catch {
-    return false;
-  }
-  const typeRoute = resolveAppleControlRoute(context);
-  if (!isPhysicalRunnerRoute(typeRoute)) return false;
-  const live = await probeLiveIosRunnerListener(typeRoute.udid);
-  if (!live) return false;
-  const appBundleId = await rememberedTargetApplication(context);
-  const typeResult = await controlledMutation("type", () =>
-    typeViaLiveIosRunnerListener({
-      serial: typeRoute.udid,
-      text,
-      ...(appBundleId ? { appBundleId } : {}),
-    }),
-  );
-  noteDirectActuation("type", "listener", typeResult.runnerActuation);
-  return true;
 }

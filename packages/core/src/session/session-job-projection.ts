@@ -2,8 +2,8 @@ import { classifyRunOutcome } from "../run/outcomes.js";
 import { redactPrivateValue } from "../input/private-inputs.js";
 import type { TestJob } from "./session-contract.js";
 
-export function setOutcome(job: TestJob): void {
-  const classified = classifyRunOutcome(job);
+export function setOutcome(job: TestJob, error?: unknown): void {
+  const classified = classifyRunOutcome(job, error);
   job.outcome = classified.outcome;
   job.failureCategory = classified.failureCategory;
 }

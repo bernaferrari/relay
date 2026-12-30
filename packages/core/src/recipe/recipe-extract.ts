@@ -1,3 +1,4 @@
+import { RunFailure } from "../run/run-failure.js";
 import type { StepTarget } from "@relay/protocol";
 import type { SnapshotNode } from "../device/device.js";
 import { nodeMatchesTarget, nodeText } from "./recipe-target-match.js";
@@ -19,7 +20,7 @@ export function extractCurrentActionAssistantTurn(
   requireNativeContent = false,
 ): CurrentActionAssistantTurn {
   if (!targetMatched(nodes, target)) {
-    throw new Error("extract: target did not match any node");
+    throw new RunFailure("extraction-failed", "extract: target did not match any node");
   }
   if (requireNativeContent) {
     nodes = nodes.filter((node) => {
@@ -33,7 +34,8 @@ export function extractCurrentActionAssistantTurn(
       );
     });
     if (!targetMatched(nodes, target)) {
-      throw new Error(
+      throw new RunFailure(
+        "extraction-failed",
         "extract: native readiness controls do not contain assistant response content",
       );
     }
@@ -53,25 +55,41 @@ export function extractCurrentActionAssistantTurn(
       };
     }
     if (next.length > 1) {
-      throw new Error("extract: multiple new completed assistant turns matched the current action");
+      throw new RunFailure(
+        "extraction-failed",
+        "extract: multiple new completed assistant turns matched the current action",
+      );
     }
     if (quota.length) {
-      throw new Error("extract: no verified new answer (quota or error, leftover is not current)");
+      throw new RunFailure(
+        "extraction-failed",
+        "extract: no verified new answer (quota or error, leftover is not current)",
+      );
     }
-    throw new Error("extract: no verified new answer for the current action");
+    throw new RunFailure(
+      "extraction-failed",
+      "extract: no verified new answer for the current action",
+    );
   }
   const completed = listAssistantTurns(nodes, target).filter(
     (turn) => turn.observation === "completed",
   );
   const quota = listQuotaObservations(nodes);
   if (quota.length && completed.length) {
-    throw new Error("extract: no verified new answer (quota or error, leftover is not current)");
+    throw new RunFailure(
+      "extraction-failed",
+      "extract: no verified new answer (quota or error, leftover is not current)",
+    );
   }
   if (completed.length === 0) {
-    throw new Error("extract: no completed assistant turn matched the current action");
+    throw new RunFailure(
+      "extraction-failed",
+      "extract: no completed assistant turn matched the current action",
+    );
   }
   if (completed.length > 1) {
-    throw new Error(
+    throw new RunFailure(
+      "extraction-failed",
       "extract: multiple completed assistant turns; initiating-action boundary required",
     );
   }
@@ -100,7 +118,7 @@ export function extractJoinedTargetText(
   const matches = nodes.filter((node) => nodeMatchesTarget(node, target));
   const values = [...new Set(matches.flatMap(nodeText))];
   if (values.length === 0) {
-    throw new Error("extract: no accessible content matched the target");
+    throw new RunFailure("extraction-failed", "extract: no accessible content matched the target");
   }
   return values.join("\n");
 }

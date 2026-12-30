@@ -688,13 +688,6 @@ export function explicitPointResolution(
  * its unique live bounds instead of its saved point. Otherwise selectors stay
  * first, and a caller point remains only the fallback when no name resolves.
  */
-// Backward-compatible re-export; the implementation moved to
-// semantic-activation-preflight.ts for source budget headroom.
-export {
-  preflightSemanticActivation,
-  type SemanticActivationPreflight,
-} from "./semantic-activation-preflight.js";
-
 export function resolveNamedControlOutcome(
   nodes: SnapshotNode[],
   target: NamedControlTarget,

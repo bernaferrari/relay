@@ -7,7 +7,7 @@ import {
   pasteAndroidText,
   replaceTextValue,
   type AndroidTextPasteAdapter,
-} from "./device.js";
+} from "./device-api.js";
 
 test("Android keyboard state comes from owned visible key semantics", () => {
   assert.equal(

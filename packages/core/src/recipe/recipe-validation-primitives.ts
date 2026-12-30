@@ -6,6 +6,7 @@ import type {
   VerticalCoordinateAnchor,
 } from "@relay/protocol";
 
+export const PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_.-]*$/;
 export const MAX_WAIT_MS = 15 * 60 * 1000;
 
 export function isObject(v: unknown): v is Record<string, unknown> {

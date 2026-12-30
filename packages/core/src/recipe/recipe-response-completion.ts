@@ -1,3 +1,4 @@
+import { RunFailure } from "../run/run-failure.js";
 import type { Device, SnapshotNode } from "../device/device.js";
 import { sleep } from "../device/device.js";
 import { now } from "../collaboration/events.js";
@@ -161,10 +162,14 @@ export async function waitForResponseCompletion(
     record("complete", capturedAt, text);
     ctx.log(`response completion: complete · ${lastSignals.join(" + ")}`);
     if (quotaOnly) {
-      throw new Error("response completion: quota or error, no completed assistant turn");
+      throw new RunFailure(
+        "response-incomplete",
+        "response completion: quota or error, no completed assistant turn",
+      );
     }
     if (step.maxMs !== undefined && capturedAt - beganAt > step.maxMs) {
-      throw new Error(
+      throw new RunFailure(
+        "response-incomplete",
         `response completion: exceeded maxMs ${step.maxMs} (${capturedAt - beganAt}ms)`,
       );
     }
@@ -248,7 +253,8 @@ export async function waitForResponseCompletion(
   }
 
   record("timeout", now(), previousText);
-  throw new Error(
+  throw new RunFailure(
+    "completion-timeout",
     `response completion: timed out after ${Math.round(timeoutMs / 1000)}s (${lastSignals.join(" + ") || "no response observed"})`,
   );
 }

@@ -1,9 +1,10 @@
+import { latestRunsByTest } from "./run-catalog-latest.js";
 import { runComparisonKey } from "./run-comparison-key.js";
 import { runFailureSummary } from "./run-failure-summary.js";
 import { captureReviewQueueForRun } from "../capture/capture-review-queue.js";
 import { runSummaryLineage } from "./run-matrix-case.js";
 import { hasFlakyExecution, type RunSummary } from "@relay/protocol";
-import { catalogSummaryPage, rebuildRunCatalog } from "./run-catalog.js";
+import { catalogLatestRunPerTest, catalogSummaryPage, rebuildRunCatalog } from "./run-catalog.js";
 import type { PersistedRun } from "./run-store.js";
 
 const RUN_LIST_CURSOR_VERSION = 1;
@@ -22,6 +23,7 @@ type RunListCursor = {
 
 export type RunSummaryPageInput = {
   limit?: number;
+  latestPerTest?: boolean;
   appMapId?: string;
   cursor?: string;
   /** Binds the opaque cursor to the authenticated Relay project. */
@@ -149,6 +151,10 @@ export async function listRunSummariesPageAtRoot(
   const projectId = input.projectId.trim();
   if (!projectId) throw new TypeError("run list projectId is required");
   const appMapId = input.appMapId?.trim() || undefined;
+  if (input.latestPerTest) {
+    const runs = await catalogLatestRunPerTest(input.rootDirectory, appMapId);
+    return { runs, totalCount: runs.length };
+  }
   const limit = Number.isFinite(input.limit)
     ? Math.max(1, Math.min(Math.floor(input.limit!), RUN_LIST_PAGE_MAX))
     : 40;
@@ -209,26 +215,33 @@ export async function listPersistedRunSummariesPageAtRoot(
   const ownerId = input.ownerId.trim();
   if (!projectId || !ownerId) throw new TypeError("run list scope is required");
   const appMapId = input.appMapId?.trim() || undefined;
+  const loaded = await input.loadRuns(MAX_PERSISTED_RUN_SCAN + 1, undefined);
+  if (loaded.length > MAX_PERSISTED_RUN_SCAN) {
+    throw new RunListCursorError("Run list is too large for the bounded server scan");
+  }
+  const visible = loaded
+    .filter((run) => run.projectId === projectId && run.ownerId === ownerId)
+    .sort(
+      (left, right) =>
+        right.writtenAt - left.writtenAt || (right.id > left.id ? 1 : right.id < left.id ? -1 : 0),
+    );
+  if (input.latestPerTest) {
+    const latest = latestRunsByTest(visible, (run) => runSummaryLineage(run).sourceTest, appMapId);
+    return { runs: latest.map(persistedSummary), totalCount: latest.length };
+  }
+  const filtered = appMapId
+    ? visible.filter(
+        (run) =>
+          runSummaryLineage(run).sourceTest?.appMapId === appMapId ||
+          run.action.startsWith(`app-map:${appMapId}:`),
+      )
+    : visible;
   const limit = Number.isFinite(input.limit)
     ? Math.max(1, Math.min(Math.floor(input.limit!), RUN_LIST_PAGE_MAX))
     : 40;
   const cursor = input.cursor
     ? decodeRunListCursor(input.cursor, { projectId, appMapId, ownerId })
     : undefined;
-  const loaded = await input.loadRuns(MAX_PERSISTED_RUN_SCAN + 1, undefined);
-  if (loaded.length > MAX_PERSISTED_RUN_SCAN) {
-    throw new RunListCursorError("Run list is too large for the bounded server scan");
-  }
-  const filtered = loaded
-    .filter(
-      (run) =>
-        run.projectId === projectId &&
-        run.ownerId === ownerId &&
-        (!appMapId ||
-          runSummaryLineage(run).sourceTest?.appMapId === appMapId ||
-          run.action.startsWith(`app-map:${appMapId}:`)),
-    )
-    .sort((left, right) => right.writtenAt - left.writtenAt || right.id.localeCompare(left.id));
   const remaining = cursor
     ? filtered.filter(
         (run) =>

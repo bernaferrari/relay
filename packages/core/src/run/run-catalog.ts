@@ -1,3 +1,5 @@
+import { latestRunsByTest } from "./run-catalog-latest.js";
+import { runTestSource } from "./run-test-source.js";
 import { runComparisonKey, runTargetProfileId } from "./run-comparison-key.js";
 import { runFailureSummary } from "./run-failure-summary.js";
 import { readCommittedRunManifest } from "./run-manifest.js";
@@ -624,27 +626,21 @@ export async function catalogLatestRunPerTest(
   await mkdir(root, { recursive: true });
   const db = await summaryDatabase(root);
   try {
-    const rows = db.prepare("SELECT * FROM runs ORDER BY written_at DESC, id DESC").all() as Array<
-      Record<string, unknown>
-    >;
-    const seen = new Set<string>();
-    const latest: Array<Omit<CatalogRecord, "dir">> = [];
-    for (const row of rows) {
+    const rows = db.prepare("SELECT * FROM runs ORDER BY written_at DESC, id DESC").iterate();
+    const latest = latestRunsByTest(
+      rows,
+      (row) =>
+        row.source_test_json
+          ? (JSON.parse(
+              requiredText(row.source_test_json, "source_test_json"),
+            ) as RunSummary["sourceTest"])
+          : runTestSource(row),
+      appMapId,
+    );
+    return latest.map((row) => {
       const { dir: _dir, ...summary } = rowToRecord(row);
-      const source = (summary as { sourceTest?: { appMapId?: string; testId?: string } })
-        .sourceTest;
-      const action = /^app-map:([^:]+):test:([^:]+)(?::|$)/u.exec(
-        requiredText(row.action ?? "", "action"),
-      );
-      const app = source?.appMapId ?? action?.[1];
-      const test = source?.testId ?? action?.[2];
-      if (!app || !test || (appMapId && app !== appMapId)) continue;
-      const key = `${app}\0${test}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      latest.push(summary);
-    }
-    return latest;
+      return summary;
+    });
   } finally {
     db.close();
   }

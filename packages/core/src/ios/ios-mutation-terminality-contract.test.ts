@@ -13,7 +13,7 @@ import {
   resetDeviceClients,
   type Device,
   type SnapshotNode,
-} from "../device/device.js";
+} from "../device/device-api.js";
 import {
   clearControl,
   JobCancelledError,

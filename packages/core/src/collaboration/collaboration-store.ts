@@ -1,16 +1,15 @@
+import { createWorkflowStore, type WorkflowStore } from "./collaboration-workflow-store.js";
+import {
+  createChangeProofStore,
+  type ChangeProofStore,
+} from "./collaboration-change-proof-store.js";
 import type { DatabaseSync } from "node:sqlite";
 import type {
   AppMap,
   Build,
-  ChangeProofPublicationReceipt,
-  ChangeProofPublicationOutboxRecord,
-  ChangeVerification,
   CompatibilityMatrix,
   DeviceLease,
   DevicePool,
-  DurableWorkflowAuditEvent,
-  DurableWorkflowRecord,
-  DurableWorkflowResourceRef,
   Project,
   ReviewedDocumentOriginLedger,
   ReviewedDocumentOriginProjection,
@@ -28,11 +27,6 @@ import {
   listControlEventRows,
   metaDelete,
   metaGet,
-  changeProofPublicationOutbox,
-  changeProofPublicationOutboxByLogicalKey,
-  changeProofPublicationOutboxes,
-  insertChangeProofPublicationOutbox,
-  updateChangeProofPublicationOutbox,
   insertReviewedDocumentOriginProjection,
   parseRowDocument,
   RECOVERED_FROM_BACKUP_META,
@@ -64,23 +58,6 @@ import {
   type AppMapTestHistoryStore,
 } from "../app-map/app-map-test-history-store.js";
 import {
-  changeProofExecution,
-  changeProofExecutionByProof,
-  changeProofExecutions,
-  insertChangeProofExecution,
-  updateChangeProofExecution,
-  type ChangeProofExecutionUpdateGuard,
-} from "../change/change-proof-execution-db.js";
-import {
-  changeProofConfirmation,
-  changeProofConfirmations,
-  consumeChangeProofConfirmation,
-  insertChangeProofConfirmation,
-  type ChangeProofConfirmationRecord,
-} from "../change/change-proof-confirmation-db.js";
-import type { ChangeProofExecutionRecord } from "../change/change-proof-execution.js";
-import { workflowRecordsByResources } from "../workflow/workflow-resource-queries.js";
-import {
   degradedFromRaw,
   documents,
   parseAppMapDocument,
@@ -88,7 +65,6 @@ import {
   storedDisposition,
   type DegradedAppMap,
 } from "../app-map/app-map-store-helpers.js";
-
 export type { DegradedAppMap } from "../app-map/app-map-store-helpers.js";
 
 /** Opaque source bytes retained before a map was normalized or quarantined. */
@@ -101,141 +77,63 @@ export function collaborationStateRoot(): string {
   return process.env.RELAY_STATE_DIR?.trim() || join(findWorkspaceRoot(), ".relay");
 }
 
-export type ControlStore = AppMapTestHistoryStore & {
-  projects(): Project[];
-  upsertProject(project: Project): void;
-  builds(projectId?: string): Build[];
-  upsertBuild(build: Build): void;
-  pools(projectId?: string): DevicePool[];
-  upsertPool(pool: DevicePool): void;
-  matrices(projectId?: string): CompatibilityMatrix[];
-  upsertMatrix(matrix: CompatibilityMatrix): void;
-  deleteMatrix(projectId: string, id: string): boolean;
-  leases(projectId?: string): DeviceLease[];
-  lease(id: string): DeviceLease | undefined;
-  exclusiveLease(id: string, at: number): DeviceLease | undefined;
-  activeLeaseOnDevice(serial: string, at: number): DeviceLease | undefined;
-  upsertLease(lease: DeviceLease): void;
-  variables(projectId: string): Revisioned<TestData[]> | undefined;
-  upsertVariables(projectId: string, value: Revisioned<TestData[]>): void;
-  idempotency(key: string): number | string | undefined;
-  upsertIdempotency(key: string, value: number | string): void;
-  workflowRecord(workflowId: string): DurableWorkflowRecord | undefined;
-  workflowRecordsByResource(
-    organizationId: string,
-    projectId: string,
-    workflowKind: DurableWorkflowRecord["kind"],
-    resourceKind: DurableWorkflowResourceRef["kind"],
-    resourceId: string,
-  ): DurableWorkflowRecord[];
-  workflowRecordsByResources(
-    organizationId: string,
-    projectId: string,
-    workflowKind: DurableWorkflowRecord["kind"],
-    resourceKind: DurableWorkflowResourceRef["kind"],
-    resourceIds: readonly string[],
-  ): DurableWorkflowRecord[];
-  workflowRecordEvents(workflowId: string): DurableWorkflowAuditEvent[];
-  insertWorkflowRecord(record: DurableWorkflowRecord, event: DurableWorkflowAuditEvent): boolean;
-  compareAndSetWorkflowRecord(
-    expectedVersion: number,
-    record: DurableWorkflowRecord,
-    event: DurableWorkflowAuditEvent,
-  ): "updated" | "stale" | "missing";
-  changeVerification(proofId: string): ChangeVerification | undefined;
-  changeVerificationVersions(proofId: string): ChangeVerification[];
-  changeVerifications(organizationId: string, projectId: string): ChangeVerification[];
-  insertChangeVerification(proof: ChangeVerification): boolean;
-  appendChangeVerification(
-    expectedVersion: number,
-    proof: ChangeVerification,
-  ): "updated" | "stale" | "missing";
-  changeProofPublications(
-    proofId: string,
-    provider: ChangeProofPublicationReceipt["provider"],
-  ): ChangeProofPublicationReceipt[];
-  insertChangeProofPublication(receipt: ChangeProofPublicationReceipt): boolean;
-  changeProofPublicationOutbox(
-    organizationId: string,
-    projectId: string,
-    id: string,
-  ): ChangeProofPublicationOutboxRecord | undefined;
-  changeProofPublicationOutboxes(
-    organizationId?: string,
-    projectId?: string,
-  ): ChangeProofPublicationOutboxRecord[];
-  changeProofPublicationOutboxByLogicalKey(
-    organizationId: string,
-    projectId: string,
-    proofId: string,
-    proofVersion: number,
-    provider: ChangeProofPublicationOutboxRecord["provider"],
-  ): ChangeProofPublicationOutboxRecord | undefined;
-  insertChangeProofPublicationOutbox(record: ChangeProofPublicationOutboxRecord): boolean;
-  updateChangeProofPublicationOutbox(record: ChangeProofPublicationOutboxRecord): boolean;
-  changeProofExecution(
-    organizationId: string,
-    projectId: string,
-    id: string,
-  ): ChangeProofExecutionRecord | undefined;
-  changeProofExecutionByProof(
-    organizationId: string,
-    projectId: string,
-    proofId: string,
-  ): ChangeProofExecutionRecord | undefined;
-  changeProofExecutions(organizationId?: string, projectId?: string): ChangeProofExecutionRecord[];
-  insertChangeProofExecution(record: ChangeProofExecutionRecord): boolean;
-  updateChangeProofExecution(
-    record: ChangeProofExecutionRecord,
-    guard?: ChangeProofExecutionUpdateGuard,
-  ): boolean;
-  changeProofConfirmation(receiptId: string): ChangeProofConfirmationRecord | undefined;
-  changeProofConfirmations(
-    organizationId: string,
-    projectId: string,
-    proofId: string,
-  ): ChangeProofConfirmationRecord[];
-  insertChangeProofConfirmation(record: ChangeProofConfirmationRecord): boolean;
-  consumeChangeProofConfirmation(
-    receipt: ChangeProofConfirmationRecord["receipt"],
-    consumedAt: number,
-  ): boolean;
-  appMap(key: string): AppMap | undefined;
-  appMapRecoveryDocument(key: string): AppMapRecoveryDocument | undefined;
-  hasAppMap(key: string): boolean;
-  upsertAppMap(key: string, appMap: AppMap): void;
-  deleteAppMap(key: string): boolean;
-  listAppMaps(projectId: string): { appMaps: AppMap[]; degraded: DegradedAppMap[] };
-  persistAppMapRepairs(): boolean;
-  seedDefaultProject(): void;
-  degradedMaps(): DegradedAppMap[];
-  takeMigrationFlags(): { recoveredFromBackup: boolean; repaired: boolean };
-  reviewedDocumentOriginMapEpoch(mapKey: string): string | undefined;
-  ensureReviewedDocumentOriginMapEpoch(mapKey: string, mapEpoch: string, at: number): string;
-  rotateReviewedDocumentOriginMapEpoch(mapKey: string, mapEpoch: string, at: number): void;
-  reviewedDocumentOriginProjections(mapKey: string): ReviewedDocumentOriginProjection[];
-  reviewedDocumentOriginProjection(
-    projectionId: string,
-  ): ReviewedDocumentOriginProjection | undefined;
-  insertReviewedDocumentOriginProjection(
-    mapKey: string,
-    projection: ReviewedDocumentOriginProjection,
-  ): void;
-  reviewedDocumentOriginLedgerEvents(projectionId: string): ReviewedDocumentOriginLedger[];
-  reviewedDocumentOriginRevocationTombstone(
-    projectionId: string,
-  ): ReviewedDocumentOriginLedger | undefined;
-  appendReviewedDocumentOriginLedgerEvent(
-    mapKey: string,
-    mapEpoch: string,
-    ledger: ReviewedDocumentOriginLedger,
-  ): void;
-  insertReviewedDocumentOriginRevocationTombstone(
-    mapKey: string,
-    mapEpoch: string,
-    ledger: ReviewedDocumentOriginLedger,
-  ): void;
-};
+export type ControlStore = ChangeProofStore &
+  WorkflowStore &
+  AppMapTestHistoryStore & {
+    projects(): Project[];
+    upsertProject(project: Project): void;
+    builds(projectId?: string): Build[];
+    upsertBuild(build: Build): void;
+    pools(projectId?: string): DevicePool[];
+    upsertPool(pool: DevicePool): void;
+    matrices(projectId?: string): CompatibilityMatrix[];
+    upsertMatrix(matrix: CompatibilityMatrix): void;
+    deleteMatrix(projectId: string, id: string): boolean;
+    leases(projectId?: string): DeviceLease[];
+    lease(id: string): DeviceLease | undefined;
+    exclusiveLease(id: string, at: number): DeviceLease | undefined;
+    activeLeaseOnDevice(serial: string, at: number): DeviceLease | undefined;
+    upsertLease(lease: DeviceLease): void;
+    variables(projectId: string): Revisioned<TestData[]> | undefined;
+    upsertVariables(projectId: string, value: Revisioned<TestData[]>): void;
+    idempotency(key: string): number | string | undefined;
+    upsertIdempotency(key: string, value: number | string): void;
+    appMap(key: string): AppMap | undefined;
+    appMapRecoveryDocument(key: string): AppMapRecoveryDocument | undefined;
+    hasAppMap(key: string): boolean;
+    upsertAppMap(key: string, appMap: AppMap): void;
+    deleteAppMap(key: string): boolean;
+    listAppMaps(projectId: string): { appMaps: AppMap[]; degraded: DegradedAppMap[] };
+    persistAppMapRepairs(): boolean;
+    seedDefaultProject(): void;
+    degradedMaps(): DegradedAppMap[];
+    takeMigrationFlags(): { recoveredFromBackup: boolean; repaired: boolean };
+    reviewedDocumentOriginMapEpoch(mapKey: string): string | undefined;
+    ensureReviewedDocumentOriginMapEpoch(mapKey: string, mapEpoch: string, at: number): string;
+    rotateReviewedDocumentOriginMapEpoch(mapKey: string, mapEpoch: string, at: number): void;
+    reviewedDocumentOriginProjections(mapKey: string): ReviewedDocumentOriginProjection[];
+    reviewedDocumentOriginProjection(
+      projectionId: string,
+    ): ReviewedDocumentOriginProjection | undefined;
+    insertReviewedDocumentOriginProjection(
+      mapKey: string,
+      projection: ReviewedDocumentOriginProjection,
+    ): void;
+    reviewedDocumentOriginLedgerEvents(projectionId: string): ReviewedDocumentOriginLedger[];
+    reviewedDocumentOriginRevocationTombstone(
+      projectionId: string,
+    ): ReviewedDocumentOriginLedger | undefined;
+    appendReviewedDocumentOriginLedgerEvent(
+      mapKey: string,
+      mapEpoch: string,
+      ledger: ReviewedDocumentOriginLedger,
+    ): void;
+    insertReviewedDocumentOriginRevocationTombstone(
+      mapKey: string,
+      mapEpoch: string,
+      ledger: ReviewedDocumentOriginLedger,
+    ): void;
+  };
 
 function createStore(db: DatabaseSync): ControlStore {
   return {
@@ -354,276 +252,8 @@ function createStore(db: DatabaseSync): ControlStore {
     upsertIdempotency(key, value) {
       upsertIdempotencyRow(db, key, value);
     },
-    workflowRecord(workflowId) {
-      return parseRowDocument<DurableWorkflowRecord>(
-        db
-          .prepare("SELECT document FROM workflow_records WHERE workflow_id = ?")
-          .get(workflowId) as { document?: string } | undefined,
-      );
-    },
-    workflowRecordsByResource(organizationId, projectId, workflowKind, resourceKind, resourceId) {
-      return this.workflowRecordsByResources(
-        organizationId,
-        projectId,
-        workflowKind,
-        resourceKind,
-        [resourceId],
-      );
-    },
-    workflowRecordsByResources(organizationId, projectId, workflowKind, resourceKind, resourceIds) {
-      return workflowRecordsByResources(
-        db,
-        organizationId,
-        projectId,
-        workflowKind,
-        resourceKind,
-        resourceIds,
-      );
-    },
-    workflowRecordEvents(workflowId) {
-      return documents<DurableWorkflowAuditEvent>(
-        db
-          .prepare(
-            "SELECT document FROM workflow_record_events WHERE workflow_id = ? ORDER BY sequence",
-          )
-          .all(workflowId) as Array<{ document?: string }>,
-      );
-    },
-    insertWorkflowRecord(record, event) {
-      const inserted = db
-        .prepare(
-          `INSERT OR IGNORE INTO workflow_records
-           (workflow_id, organization_id, project_id, kind, version, status, expires_at, document, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          record.workflowId,
-          record.organizationId,
-          record.projectId,
-          record.kind,
-          record.version,
-          record.status,
-          record.expiresAt,
-          JSON.stringify(record),
-          record.updatedAt,
-        ).changes;
-      if (!inserted) return false;
-      db.prepare(
-        `INSERT INTO workflow_record_events
-         (workflow_id, sequence, version, document, created_at)
-         VALUES (?, ?, ?, ?, ?)`,
-      ).run(event.workflowId, event.sequence, event.version, JSON.stringify(event), event.at);
-      return true;
-    },
-    compareAndSetWorkflowRecord(expectedVersion, record, event) {
-      const existing = db
-        .prepare("SELECT version FROM workflow_records WHERE workflow_id = ?")
-        .get(record.workflowId) as { version?: number } | undefined;
-      if (!existing) return "missing";
-      const updated = db
-        .prepare(
-          `UPDATE workflow_records
-           SET version = ?, status = ?, expires_at = ?, document = ?, updated_at = ?
-           WHERE workflow_id = ? AND version = ? AND organization_id = ? AND project_id = ?`,
-        )
-        .run(
-          record.version,
-          record.status,
-          record.expiresAt,
-          JSON.stringify(record),
-          record.updatedAt,
-          record.workflowId,
-          expectedVersion,
-          record.organizationId,
-          record.projectId,
-        ).changes;
-      if (!updated) return "stale";
-      db.prepare(
-        `INSERT INTO workflow_record_events
-         (workflow_id, sequence, version, document, created_at)
-         VALUES (?, ?, ?, ?, ?)`,
-      ).run(event.workflowId, event.sequence, event.version, JSON.stringify(event), event.at);
-      return "updated";
-    },
-    changeVerification(proofId) {
-      return parseRowDocument<ChangeVerification>(
-        db
-          .prepare(
-            `SELECT document FROM change_verification_versions
-             WHERE proof_id = ? ORDER BY version DESC LIMIT 1`,
-          )
-          .get(proofId) as { document?: string } | undefined,
-      );
-    },
-    changeVerificationVersions(proofId) {
-      return documents<ChangeVerification>(
-        db
-          .prepare(
-            `SELECT document FROM change_verification_versions
-             WHERE proof_id = ? ORDER BY version`,
-          )
-          .all(proofId) as Array<{ document?: string }>,
-      );
-    },
-    changeVerifications(organizationId, projectId) {
-      return documents<ChangeVerification>(
-        db
-          .prepare(
-            `SELECT versions.document
-             FROM change_verification_versions AS versions
-             INNER JOIN (
-               SELECT proof_id, MAX(version) AS version
-               FROM change_verification_versions
-               WHERE organization_id = ? AND project_id = ?
-               GROUP BY proof_id
-             ) AS latest
-               ON latest.proof_id = versions.proof_id AND latest.version = versions.version
-             ORDER BY versions.updated_at DESC, versions.proof_id`,
-          )
-          .all(organizationId, projectId) as Array<{ document?: string }>,
-      );
-    },
-    insertChangeVerification(proof) {
-      return (
-        db
-          .prepare(
-            `INSERT OR IGNORE INTO change_verification_versions(
-              proof_id, version, organization_id, project_id, repository,
-              base_sha, head_sha, state, document, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          )
-          .run(
-            proof.id,
-            proof.version,
-            proof.organizationId,
-            proof.projectId,
-            proof.change.repository,
-            proof.change.baseSha,
-            proof.change.headSha,
-            proof.state,
-            JSON.stringify(proof),
-            proof.updatedAt,
-          ).changes > 0
-      );
-    },
-    appendChangeVerification(expectedVersion, proof) {
-      const current = db
-        .prepare(
-          `SELECT version FROM change_verification_versions
-           WHERE proof_id = ? ORDER BY version DESC LIMIT 1`,
-        )
-        .get(proof.id) as { version?: number } | undefined;
-      if (!current) return "missing";
-      if (Number(current.version) !== expectedVersion || proof.version !== expectedVersion + 1) {
-        return "stale";
-      }
-      const inserted = db
-        .prepare(
-          `INSERT OR IGNORE INTO change_verification_versions(
-            proof_id, version, organization_id, project_id, repository,
-            base_sha, head_sha, state, document, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          proof.id,
-          proof.version,
-          proof.organizationId,
-          proof.projectId,
-          proof.change.repository,
-          proof.change.baseSha,
-          proof.change.headSha,
-          proof.state,
-          JSON.stringify(proof),
-          proof.updatedAt,
-        ).changes;
-      return inserted > 0 ? "updated" : "stale";
-    },
-    changeProofPublications(proofId, provider) {
-      return documents<ChangeProofPublicationReceipt>(
-        db
-          .prepare(
-            `SELECT document FROM change_proof_publications
-             WHERE proof_id = ? AND provider = ? ORDER BY sequence`,
-          )
-          .all(proofId, provider) as Array<{ document?: string }>,
-      );
-    },
-    insertChangeProofPublication(receipt) {
-      return (
-        db
-          .prepare(
-            `INSERT OR IGNORE INTO change_proof_publications(
-              proof_id, provider, sequence, organization_id, project_id,
-              check_run_id, document, published_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-          )
-          .run(
-            receipt.proofId,
-            receipt.provider,
-            receipt.sequence,
-            receipt.organizationId,
-            receipt.projectId,
-            receipt.checkRunId,
-            JSON.stringify(receipt),
-            receipt.publishedAt,
-          ).changes > 0
-      );
-    },
-    changeProofPublicationOutbox(organizationId, projectId, id) {
-      return changeProofPublicationOutbox(db, organizationId, projectId, id);
-    },
-    changeProofPublicationOutboxes(organizationId, projectId) {
-      return changeProofPublicationOutboxes(db, organizationId, projectId);
-    },
-    changeProofPublicationOutboxByLogicalKey(
-      organizationId,
-      projectId,
-      proofId,
-      proofVersion,
-      provider,
-    ) {
-      return changeProofPublicationOutboxByLogicalKey(
-        db,
-        organizationId,
-        projectId,
-        proofId,
-        proofVersion,
-        provider,
-      );
-    },
-    insertChangeProofPublicationOutbox(record) {
-      return insertChangeProofPublicationOutbox(db, record);
-    },
-    updateChangeProofPublicationOutbox(record) {
-      return updateChangeProofPublicationOutbox(db, record);
-    },
-    changeProofExecution(organizationId, projectId, id) {
-      return changeProofExecution(db, organizationId, projectId, id);
-    },
-    changeProofExecutionByProof(organizationId, projectId, proofId) {
-      return changeProofExecutionByProof(db, organizationId, projectId, proofId);
-    },
-    changeProofExecutions(organizationId, projectId) {
-      return changeProofExecutions(db, organizationId, projectId);
-    },
-    insertChangeProofExecution(record) {
-      return insertChangeProofExecution(db, record);
-    },
-    updateChangeProofExecution(record, guard) {
-      return updateChangeProofExecution(db, record, guard);
-    },
-    changeProofConfirmation(receiptId) {
-      return changeProofConfirmation(db, receiptId);
-    },
-    changeProofConfirmations(organizationId, projectId, proofId) {
-      return changeProofConfirmations(db, organizationId, projectId, proofId);
-    },
-    insertChangeProofConfirmation(record) {
-      return insertChangeProofConfirmation(db, record);
-    },
-    consumeChangeProofConfirmation(receipt, consumedAt) {
-      return consumeChangeProofConfirmation(db, receipt, consumedAt);
-    },
+    ...createWorkflowStore(db),
+    ...createChangeProofStore(db),
     appMap(key) {
       const row = db.prepare("SELECT document, status FROM app_maps WHERE map_key = ?").get(key) as
         | { document?: string; status?: string }

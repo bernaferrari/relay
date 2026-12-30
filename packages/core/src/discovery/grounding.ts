@@ -2,6 +2,8 @@
  * Resolve a natural-language or structured target into an InteractInput.
  * Order: InteractInput passthrough → unique a11y → heuristics → optional vision.
  */
+import { GroundingError, type GroundingCandidate } from "./grounding-error.js";
+export { GroundingError, type GroundingCandidate } from "./grounding-error.js";
 import { z } from "zod";
 import type { SnapshotNode } from "../device/device.js";
 import { profileHeaderAffordances } from "./discovery-semantic-tap.js";
@@ -11,39 +13,12 @@ import { interact, type InteractInput } from "../workspace/workspace-interact.js
 
 export type GroundingMethod = "a11y" | "heuristic" | "vision";
 
-export type GroundingCandidate = {
-  label?: string;
-  identifier?: string;
-  point?: { x: number; y: number };
-  reason?: string;
-};
-
 export type GroundingResult = {
   interaction: InteractInput;
   method: GroundingMethod;
   confidence: number;
   candidates?: GroundingCandidate[];
 };
-
-export class GroundingError extends Error {
-  readonly candidates: GroundingCandidate[];
-  readonly code = "grounding_failed" as const;
-
-  constructor(message: string, candidates: GroundingCandidate[] = []) {
-    super(message);
-    this.name = "GroundingError";
-    this.candidates = candidates;
-  }
-
-  toJSON(): Record<string, unknown> {
-    return {
-      ok: false,
-      code: this.code,
-      error: this.message,
-      candidates: this.candidates,
-    };
-  }
-}
 
 export type VisionGroundRequest = {
   target: string;

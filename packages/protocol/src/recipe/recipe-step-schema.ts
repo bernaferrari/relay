@@ -5,6 +5,7 @@ import {
   validPhoneCheckpoint,
   phoneCheckpointMessage,
 } from "../recipe/verification-phone.js";
+import { recordedEntranceSchema } from "../recorded-entrance.js";
 import type { RecipeStep } from "../recipes.js";
 import { savedSignInKeySchema } from "../sign-in/saved-sign-in.js";
 import { createActuationStepSchemas } from "./recipe-step-actuation-schema.js";
@@ -223,7 +224,7 @@ const whenClauseSchema = z
   })
   .strict();
 
-const connectionDestinationSchema = z.union([
+const connectionDestinationSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("screen"), screenId: z.string() }).strict(),
   z.object({ kind: z.literal("end") }).strict(),
 ]);
@@ -259,6 +260,7 @@ const recipeStepMetadataShape = {
   coverage: z.enum(["inspect", "transition"]).optional(),
   group: z.string().optional(),
   evidence: recordedStepEvidenceSchema.optional(),
+  recordedEntrance: recordedEntranceSchema.optional(),
   note: z.string().optional(),
   reviewedExternalEffects: reviewedExternalEffectsSchema.optional(),
   optional: z.boolean().optional(),
@@ -381,7 +383,7 @@ const tourStepSchema = createTourStepSchema({
   destinationEvidenceSurfaceSchema,
 });
 
-const recipeStepSchemaUnion = z.union([
+const recipeStepSchemaUnion = z.discriminatedUnion("kind", [
   tapStepSchema,
   actuationStepSchemas.hoverStepSchema,
   actuationStepSchemas.selectStepSchema,

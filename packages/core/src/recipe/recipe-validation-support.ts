@@ -1,7 +1,6 @@
 import type {
   RecipeParameter,
   RecipeStep,
-  RecordedStepEvidence,
   ReviewedDocumentOriginExecutionReference,
   ScrollSurfaceDocumentOriginProof,
   ScrollSurfaceEvidence,
@@ -9,11 +8,11 @@ import type {
   StepTarget,
 } from "@relay/protocol";
 import { recordedEntranceSchema } from "@relay/protocol";
-import { parseCampaignCheck } from "./recipe-validation-campaign.js";
 import { parseRecordedEvidence } from "./recipe-validation-evidence.js";
 import { parseReviewedDocumentOriginExecutionReference } from "./recipe-validation-reviewed-origin.js";
 import {
   MAX_WAIT_MS,
+  PARAMETER_NAME,
   isNumber,
   isObject,
   isString,
@@ -22,9 +21,9 @@ import {
   stepErr,
   targetHasStrategy,
 } from "./recipe-validation-primitives.js";
-export { parsePoint, printableUnknown } from "./recipe-validation-primitives.js";
+import { assertStoredValueIsNotASecret } from "./recipe-validation-secrets.js";
 
-const PARAMETER_NAME = /^[A-Za-z_][A-Za-z0-9_.-]*$/;
+export { parsePoint, printableUnknown } from "./recipe-validation-primitives.js";
 
 export function validateRecipeParameters(value: unknown): RecipeParameter[] | undefined {
   if (value === undefined) return undefined;
@@ -625,35 +624,22 @@ function parseCaptureSurfaceStep(
   };
 }
 
-function parseStepMetadata(
-  raw: Record<string, unknown>,
-  index: number,
-): {
-  id?: string;
-  coverage?: RecipeStep["coverage"];
-  group?: string;
-  evidence?: RecordedStepEvidence;
-  recordedEntrance?: RecipeStep["recordedEntrance"];
-  note?: string;
-  reviewedExternalEffects?: RecipeStep["reviewedExternalEffects"];
-  optional?: boolean;
-  check?: RecipeStep["check"];
-  when?: RecipeStep["when"];
-  leftoverSkip?: "dest";
-} {
-  const metadata: {
-    id?: string;
-    coverage?: RecipeStep["coverage"];
-    group?: string;
-    evidence?: RecordedStepEvidence;
-    recordedEntrance?: RecipeStep["recordedEntrance"];
-    note?: string;
-    reviewedExternalEffects?: RecipeStep["reviewedExternalEffects"];
-    optional?: boolean;
-    check?: RecipeStep["check"];
-    when?: RecipeStep["when"];
-    leftoverSkip?: "dest";
-  } = {};
+type StepMetadata = Pick<
+  RecipeStep,
+  | "id"
+  | "coverage"
+  | "group"
+  | "evidence"
+  | "recordedEntrance"
+  | "note"
+  | "reviewedExternalEffects"
+  | "optional"
+  | "when"
+  | "leftoverSkip"
+>;
+
+function parseStepMetadata(raw: Record<string, unknown>, index: number): StepMetadata {
+  const metadata: StepMetadata = {};
   if (raw.recordedEntrance !== undefined) {
     const parsed = recordedEntranceSchema.safeParse(raw.recordedEntrance);
     if (!parsed.success)
@@ -725,15 +711,8 @@ function parseStepMetadata(
     if (typeof raw.optional !== "boolean") throw stepErr(index, "optional must be a boolean");
     metadata.optional = raw.optional;
   }
-  const check = parseCampaignCheck(raw, index);
-  if (check) metadata.check = check;
   if (raw.when !== undefined) {
     if (!isObject(raw.when)) throw stepErr(index, "when must be an object");
-    for (const key of Object.keys(raw.when)) {
-      if (key !== "condition" && key !== "target" && key !== "region") {
-        throw stepErr(index, `when unknown field: ${key}`);
-      }
-    }
     if (!(raw.when.condition === "present" || raw.when.condition === "absent")) {
       throw stepErr(index, 'when.condition must be "present" or "absent"');
     }
@@ -744,11 +723,6 @@ function parseStepMetadata(
     let region: NonNullable<RecipeStep["when"]>["region"];
     if (raw.when.region !== undefined) {
       if (!isObject(raw.when.region)) throw stepErr(index, "when.region must be an object");
-      for (const key of Object.keys(raw.when.region)) {
-        if (key !== "minX" && key !== "maxX" && key !== "minY" && key !== "maxY") {
-          throw stepErr(index, `when.region unknown field: ${key}`);
-        }
-      }
       const parsed: NonNullable<RecipeStep["when"]>["region"] = {};
       for (const key of ["minX", "maxX", "minY", "maxY"] as const) {
         const value = raw.when.region[key];
@@ -778,41 +752,6 @@ function parseStepMetadata(
   }
   return metadata;
 }
-
-const SECRET_NAME = /(password|passwd|secret|token|api[_-]?key|credential)/iu;
-const SECRET_REFERENCE = /^(?:secret:[A-Za-z0-9_.:-]{1,120}|\{\{[A-Za-z0-9_.:-]+\}\})$/u;
-
-/** A password-shaped name may be saved only as a reference, never as the value. */
-export function assertStoredValueIsNotASecret(name: string, value: string, label: string): void {
-  if (SECRET_NAME.test(name) && !SECRET_REFERENCE.test(value)) {
-    throw new Error(`${label} must be a secret reference, not a stored value`);
-  }
-}
-
-/** A password, token, or credential field. */
-export function isSecretFieldTarget(target: unknown): boolean {
-  if (!isObject(target)) return false;
-  const hint = [target.label, target.text, target.identifier]
-    .filter((item): item is string => typeof item === "string")
-    .join(" ");
-  return SECRET_NAME.test(hint);
-}
-
-export function isSecretReference(value: string): boolean {
-  return SECRET_REFERENCE.test(value);
-}
-
-/** Typing into a password, token, or credential field must stay a reference. */
-export function assertSecretFieldText(target: unknown, text: string, label: string): void {
-  if (isSecretFieldTarget(target) && !isSecretReference(text)) {
-    throw new Error(`${label} must be a secret reference, not a stored value`);
-  }
-}
-
-/**
- * Validate an unknown steps array field-by-field. Throws `Error` naming the
- * first invalid step index and why. Returns the narrowed `RecipeStep[]`.
- */
 
 export {
   MAX_WAIT_MS,

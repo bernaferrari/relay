@@ -1,4 +1,4 @@
-export * from "./device/device.js";
+export * from "./device/device-api.js";
 export * from "./app/app-identity-policy.js";
 export * from "./discovery/discovery-app-profiles.js";
 export * from "./recipe/recipe-native-model-entry.js";
@@ -36,6 +36,7 @@ export * from "./change/verify-change.js";
 export * from "./change/change-verification-store.js";
 export * from "./change/change-proof-integrity.js";
 export * from "./change/change-proof-decision.js";
+export { recordChangeVerificationDecision } from "./change/record-change-decision.js";
 export * from "./change/change-proof-live-run.js";
 export * from "./change/change-proof-execution.js";
 export * from "./change/change-proof-human-evidence.js";

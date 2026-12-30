@@ -1,5 +1,5 @@
 import type { AppMap, Connection, RecipeStep, StepTarget } from "@relay/protocol";
-import { compiledAppMapStepId } from "./app-map-compiler.js";
+import { compiledAppMapStepId } from "./compiled-step-id.js";
 
 function navigationTarget(
   target: NonNullable<Connection["navigation"]>["targetAlternatives"][number],

@@ -1,4 +1,5 @@
-import { classifyJobError } from "../run/report.js";
+import { isRunFailureKind, RunFailure, type RunFailureKind } from "../run/run-failure.js";
+export { classifyJobError as classifySessionError } from "../run/report.js";
 import { now, publish } from "../collaboration/events.js";
 import { finishStep } from "./session-trace-steps.js";
 import { setOutcome } from "./session-job-projection.js";
@@ -10,11 +11,7 @@ import {
 import { createDevice, type DevicePlatform } from "../device/device.js";
 import { JobControlOwnershipError } from "../execution/control.js";
 import { isDeviceLeaseSessionActive } from "../collaboration/collaboration.js";
-import type { JobErrorCode, TestJob } from "./session-contract.js";
-
-export function classifySessionError(message: string): JobErrorCode {
-  return classifyJobError(message) as JobErrorCode;
-}
+import type { TestJob } from "./session-contract.js";
 
 /** Discover device metadata without importing workspace and creating a session cycle. */
 export async function resolveSessionDeviceMeta(
@@ -69,7 +66,9 @@ export function createJobLeaseValidator(job: TestJob): (() => Promise<void>) | u
   };
 }
 
-export function failedCampaignChecks(job: TestJob): Array<{ title: string; error: string }> {
+export function failedCampaignChecks(
+  job: TestJob,
+): Array<{ title: string; error: string; failureKind?: RunFailureKind }> {
   return job.artifacts.flatMap((artifact) => {
     if (
       artifact.kind !== "campaign-check-result" ||
@@ -80,9 +79,25 @@ export function failedCampaignChecks(job: TestJob): Array<{ title: string; error
     }
     const data = artifact.data as Record<string, unknown>;
     return (data.status === "failed" || data.status === "blocked") && typeof data.title === "string"
-      ? [{ title: data.title, error: typeof data.error === "string" ? data.error : "failed" }]
+      ? [
+          {
+            title: data.title,
+            error: typeof data.error === "string" ? data.error : "failed",
+            ...(isRunFailureKind(data.failureKind) ? { failureKind: data.failureKind } : {}),
+          },
+        ]
       : [];
   });
+}
+
+/** Preserve the first diagnosed failure through aggregation. Older campaign
+ * artifacts have only text, so keep their compatibility classifier. */
+export function campaignFailure(job: TestJob): Error | undefined {
+  const checks = failedCampaignChecks(job);
+  if (!checks.length) return undefined;
+  const message = `${checks.length} campaign ${checks.length === 1 ? "check" : "checks"} failed: ${checks.map((check) => `${check.title}: ${check.error}`).join("; ")}`;
+  const kind = checks.find((check) => check.failureKind)?.failureKind;
+  return kind ? new RunFailure(kind, message) : new Error(message);
 }
 
 /** Terminal cancellation bookkeeping shared by every cancellation path. */

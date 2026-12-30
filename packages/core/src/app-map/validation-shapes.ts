@@ -33,7 +33,6 @@ import { assertScenarioTest } from "./test-intent-validation.js";
 import { assertRepeatPolicy } from "./repeat-policy-validation.js";
 import { assertReviewedBinding } from "./reviewed-bindings-validation.js";
 import { assertScreenPatch } from "./screen-patch-validation.js";
-export { assertRun, assertTargetResult } from "./run-result-validation.js";
 
 export { assertFlow, assertRoutine, assertRoutineEffects } from "./routine-flow-validation.js";
 export { assertScreenPatch } from "./screen-patch-validation.js";

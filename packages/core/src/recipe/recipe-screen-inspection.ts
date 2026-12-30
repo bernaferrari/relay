@@ -1,3 +1,4 @@
+import { RunFailure } from "../run/run-failure.js";
 import { snapshot, type Device, type SnapshotNode } from "../device/device.js";
 import { now } from "../collaboration/events.js";
 import { isTerminalIosMutationError } from "../ios/ios-mutation-policy.js";
@@ -78,13 +79,14 @@ export function rethrowTerminalScreenRead(error: unknown): void {
     throw error;
 }
 
-export class RecipeScreenInspectionError extends Error {
+export class RecipeScreenInspectionError extends RunFailure {
   constructor(
     readonly inspection: ScreenInspectionIssue,
     screenTitle: string,
     readonly rasterFailure?: NonNullable<ScreenInspectionIssue["cause"]>,
   ) {
     super(
+      "inspection-unavailable",
       `screen-inspection-unavailable: ${inspection.stage === "semantic-read" ? "accessibility" : "raster"} inspection unavailable; screen identity unproven (expected “${screenTitle.slice(0, 160)}”; ${inspection.stage} ${inspection.state}; reads ${inspection.readAttempts}${inspection.cause ? `; cause ${inspection.cause.category}${inspection.cause.code ? `/${inspection.cause.code}` : ""}` : ""})`,
     );
     this.name = "RecipeScreenInspectionError";

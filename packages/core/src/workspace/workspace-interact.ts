@@ -19,7 +19,7 @@ import {
   lastIosMutationAttemptDiagnostic,
   type IosMutationAttemptDiagnostic,
   type SnapshotNode,
-} from "../device/device.js";
+} from "../device/device-api.js";
 import { observeIosSelectorPreview } from "../ios/ios-selector-preview.js";
 import type { InteractPreviewResolutionState } from "@relay/protocol";
 import {
@@ -31,7 +31,7 @@ import {
   type NamedControlTarget,
 } from "../device/device-target-resolution.js";
 import { currentTargetContext, runWithTargetContext } from "../target/target-context.js";
-import { GroundingError } from "../discovery/grounding.js";
+import { GroundingError } from "../discovery/grounding-error.js";
 import { verifyIosScreenChanged } from "../ios/ios-app-launch.js";
 import { annotateTapPreview, tapPreviewLogicalBounds } from "../device/tap-preview.js";
 import { iosLogicalBoundsForSerial } from "./workspace-capture.js";
