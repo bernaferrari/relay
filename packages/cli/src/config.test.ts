@@ -615,6 +615,10 @@ test("operation invoke rejects friendly-command-only flags instead of dropping t
     ["operation", "invoke", "app-map.test.run", "--input", "{}", "--all"],
     ["operation", "invoke", "app-map.test.run", "--in", "language=de", "--lens", "visual"],
     ["operation", "invoke", "app-map.test.run", "--input", "{}", "--lane", "grok-daily"],
+    ["operation", "invoke", "app-map.test.run", "--input", "{}", "--target", "current"],
+    ["operation", "invoke", "app-map.test.run", "--input", "{}", "--revision", "current"],
+    ["operation", "invoke", "target.interact", "--input", "{}", "--preview"],
+    ["operation", "invoke", "target.screenshot.capture", "--input", "{}", "--mark", "78,88"],
   ]) {
     assert.throws(() => parseCli(argv, {}), /only supported by friendly commands/);
   }

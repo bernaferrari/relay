@@ -54,32 +54,8 @@ import { relayMcpPrompts, relayMcpPromptsForTools } from "./prompts.js";
 import { relayRegisteredToolNames, relayRequiredOperationIds } from "./registered-tools.js";
 import { registerTaskGuideResources } from "./task-guide-resources.js";
 
-export const relayMcpResourceUris = {
-  project: "relay://project/current",
-  operations: "relay://operations",
-  variables: "relay://workspace/variables",
-  appMaps: "relay://app-maps",
-  appMap: "relay://app-maps/{appMapId}",
-  tests: "relay://app-maps/{appMapId}/tests",
-  test: "relay://app-maps/{appMapId}/tests/{testId}",
-  testOutline: "relay://app-maps/{appMapId}/tests/{testId}/outline",
-  testOutlinePage: "relay://app-maps/{appMapId}/tests/{testId}/outline/{page}",
-  runs: "relay://runs",
-  repairs: "relay://repairs",
-  run: "relay://runs/{runId}",
-  runEvidence: "relay://runs/{runId}/evidence",
-  runTracePack: "relay://runs/{runId}/trace-pack",
-  runOfflineReplay: "relay://runs/{runId}/offline-replay",
-  runRepairProposals: "relay://runs/{runId}/repair-proposals",
-  repair: "relay://runs/{runId}/checks/{checkId}/repair",
-  authoringSessions: "relay://authoring-sessions",
-  authoringSession: "relay://authoring-sessions/{sessionId}",
-  targets: "relay://targets",
-  targetObservation: "relay://targets/{targetId}/observation",
-  controlGotchas: "relay://control/gotchas",
-  lanes: "relay://lanes",
-} as const;
-
+import { relayMcpResourceUris } from "./resource-uris.js";
+export { relayMcpResourceUris } from "./resource-uris.js";
 export type RelayResourceScope = {
   projectId: string;
 };
@@ -93,26 +69,26 @@ type RegisterRelayResourcesOptions = {
 
 export function registerRelayResources(
   server: McpServer,
+  options: RegisterRelayResourcesOptions,
+): void {
+  const { scope, profile, tools } = options;
+  registerTaskGuideResources(server, scope, profile, tools);
+  registerProjectResources(server, options);
+  registerRunResources(server, options);
+  registerCollectionResources(server, options);
+  registerAppMapResources(server, options);
+  registerAuthoringResources(server, options);
+}
+
+function registerProjectResources(
+  server: McpServer,
   { invoker, scope, profile, tools }: RegisterRelayResourcesOptions,
 ): void {
-  registerTaskGuideResources(server, scope, profile, tools);
   const activeOperations = new Set(tools.map(({ operationId }) => operationId));
   const targetRecoveryRule =
     profile === "qa"
       ? "Launch does not wait on XCTest. No active session is not a failed launch — recovering the runner needs the device profile (relay_recover)."
       : "Launch does not wait on XCTest. No active session is not a failed launch — use relay_recover, which adopts a healthy live runner instead of killing it.";
-  const readRunCollection = (signal: AbortSignal, requestedUri: URL) => {
-    const cursor = cursorForUri(requestedUri, "runs", scope, profile);
-    return invokeRead(
-      invoker,
-      "run.list",
-      {
-        limit: relayMcpResourcePageSize,
-        ...(cursor.backendCursor ? { cursor: cursor.backendCursor } : {}),
-      },
-      signal,
-    );
-  };
   registerStaticResource(
     server,
     "control-gotchas",
@@ -209,6 +185,28 @@ export function registerRelayResources(
     tools,
     ["project.list"],
   );
+}
+
+function runCollectionReader({ invoker, scope, profile }: RegisterRelayResourcesOptions) {
+  return (signal: AbortSignal, requestedUri: URL) => {
+    const cursor = cursorForUri(requestedUri, "runs", scope, profile);
+    return invokeRead(
+      invoker,
+      "run.list",
+      {
+        limit: relayMcpResourcePageSize,
+        ...(cursor.backendCursor ? { cursor: cursor.backendCursor } : {}),
+      },
+      signal,
+    );
+  };
+}
+
+function registerRunResources(
+  server: McpServer,
+  { invoker, scope, profile, tools }: RegisterRelayResourcesOptions,
+): void {
+  const readRunCollection = runCollectionReader({ invoker, scope, profile, tools });
   if (templateResourceAllowed(profile, tools, ["run.list", "run.get"]))
     server.registerResource(
       "run",
@@ -421,6 +419,12 @@ export function registerRelayResources(
         }
       },
     );
+}
+
+function registerCollectionResources(
+  server: McpServer,
+  { invoker, scope, profile, tools }: RegisterRelayResourcesOptions,
+): void {
   registerStaticResource(
     server,
     "app-maps",
@@ -443,6 +447,7 @@ export function registerRelayResources(
     tools,
     ["workspace.variables.get"],
   );
+  const readRunCollection = runCollectionReader({ invoker, scope, profile, tools });
   registerStaticResource(
     server,
     "runs",
@@ -487,7 +492,12 @@ export function registerRelayResources(
     tools,
     ["target.devices.list", "target.list"],
   );
+}
 
+function registerAppMapResources(
+  server: McpServer,
+  { invoker, scope, profile, tools }: RegisterRelayResourcesOptions,
+): void {
   if (templateResourceAllowed(profile, tools, ["app-map.list", "app-map.get"]))
     server.registerResource(
       "app-map",
@@ -713,7 +723,12 @@ export function registerRelayResources(
       readTestOutlinePage,
     );
   }
+}
 
+function registerAuthoringResources(
+  server: McpServer,
+  { invoker, scope, profile, tools }: RegisterRelayResourcesOptions,
+): void {
   if (templateResourceAllowed(profile, tools, ["authoring.session.list", "authoring.session.get"]))
     server.registerResource(
       "authoring-session",

@@ -341,8 +341,7 @@ function screenshotOutput(
   return { kind: "default" };
 }
 
-export function parseCli(argv: readonly string[], env: Environment = process.env): ParsedCli {
-  const tokens = tokenize(argv);
+function globalConfig(tokens: ParsedTokens, env: Environment): GlobalConfig {
   if (tokens.switches.has("--json") && tokens.switches.has("--ndjson")) {
     throw new UsageError("Use only one of --json or --ndjson");
   }
@@ -391,6 +390,215 @@ export function parseCli(argv: readonly string[], env: Environment = process.env
   const ensureLocalServer =
     !tokens.values.has("--server") && !env.RELAY_URL?.trim() && connection.url === defaults.server;
 
+  return {
+    connection,
+    credentialSource,
+    output,
+    quiet: tokens.switches.has("--quiet"),
+    timeoutMs,
+    wait,
+    ensureLocalServer,
+  };
+}
+
+function operationInput(
+  operationId: string,
+  input: Record<string, unknown>,
+  tokens: ParsedTokens,
+  output: OutputMode,
+  mode: "raw" | "friendly",
+) {
+  let result = confirmedReviewedOriginInput(operationId, input, tokens.switches.has("--confirm"));
+  if (mode === "friendly") result = applyCombineRunFlags(operationId, result, tokens);
+  result = applySnapshotPresentation(operationId, result, tokens, output);
+  result = applySurveyMaxScrolls(operationId, result, tokens);
+  result = applySurveyDir(operationId, result, tokens);
+  result = applyProofFlags(operationId, result, tokens);
+  return applySurveyRestore(operationId, result, tokens);
+}
+
+function rawOperation(tokens: ParsedTokens, env: Environment, config: GlobalConfig): ParsedCli {
+  const [, action, operationId, ...extra] = tokens.positionals;
+  const { output } = config;
+  const rawInput = tokens.values.get("--input");
+  const inputFile = tokens.values.get("--input-file");
+  if (action !== "invoke" || !operationId || extra.length > 0) {
+    throw new UsageError("Expected: relay operation invoke <operationId> --input <json>");
+  }
+  // These flags only exist on friendly commands; dropping them silently here
+  // would make an agent believe a Combine lens/cell was applied when it was not.
+  for (const friendlyOnly of [
+    "--in",
+    "--each",
+    "--strategy",
+    "--pilot",
+    "--resume",
+    "--lens",
+    "--cell",
+    "--all",
+    "--lane",
+    "--budget",
+    "--findings",
+    "--triage",
+    "--export",
+    "--todo",
+    "--mark",
+    "--preview",
+    "--target",
+    "--revision",
+  ] as const) {
+    if (tokens.values.has(friendlyOnly) || tokens.switches.has(friendlyOnly)) {
+      throw new UsageError(
+        `${friendlyOnly} is only supported by friendly commands, not 'operation invoke'. Put it in the operation --input JSON.`,
+      );
+    }
+  }
+  if (rawInput === undefined && inputFile === undefined) {
+    throw new UsageError("operation invoke requires --input <json> or --input-file <path>");
+  }
+  const input = operationInput(operationId, readInput(tokens, env), tokens, output, "raw");
+  assertNoOutDir(tokens);
+  return {
+    config,
+    command: "invoke",
+    operationId,
+    input,
+    ...(operationId === "target.screenshot.capture" ? { behavior: "screenshot" as const } : {}),
+    screenshotOutput: screenshotOutput(
+      tokens,
+      output,
+      {
+        file:
+          operationId === "target.screenshot.capture" || operationId === "target.snapshot.capture",
+        binary: operationId === "target.screenshot.capture",
+      },
+      operationId,
+    ),
+    ...(surveyDirForce(operationId, tokens) ? { surveyForce: true } : {}),
+  };
+}
+
+function friendlyOperation(
+  tokens: ParsedTokens,
+  env: Environment,
+  config: GlobalConfig,
+  resolved: ReturnType<typeof resolveCommand>,
+): ParsedCli {
+  const { output, wait, timeoutMs } = config;
+  if (tokens.values.has("--device") || tokens.values.has("--map") || tokens.values.has("--app")) {
+    throw new UsageError("--device, --app, and --map are only valid on everyday commands");
+  }
+  for (const outcomeOnly of ["--each", "--strategy", "--pilot", "--resume"] as const) {
+    if (tokens.values.has(outcomeOnly)) {
+      throw new UsageError(`${outcomeOnly} is only valid on the outcome repeat command`);
+    }
+  }
+
+  const mark = tokens.values.get("--mark");
+  const point = mark?.trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+  if (mark !== undefined && !point)
+    throw new UsageError("--mark requires <x>,<y> in the same units as a tap");
+  const targetShortcut = tokens.values.get("--target");
+  const revisionShortcut = tokens.values.get("--revision");
+  if (targetShortcut !== undefined && targetShortcut !== "current") {
+    throw new UsageError("--target currently accepts only 'current'");
+  }
+  if (revisionShortcut !== undefined && revisionShortcut !== "current") {
+    throw new UsageError("--revision currently accepts only 'current'");
+  }
+  if (targetShortcut !== undefined && resolved.operationId !== "app-map.test.run") {
+    throw new UsageError("--target current is only valid on test run");
+  }
+  if (
+    revisionShortcut !== undefined &&
+    resolved.operationId !== "app-map.test.run" &&
+    resolved.operationId !== "job.combine.start"
+  ) {
+    throw new UsageError("--revision current is only valid on test run or plan run");
+  }
+  const normalized = operationInput(
+    resolved.operationId,
+    resolved.input,
+    tokens,
+    output,
+    "friendly",
+  );
+  const commandInput = applySourceRevisionFlags(resolved.operationId, normalized, tokens, env);
+  const preview = tokens.switches.has("--preview");
+  if (point) {
+    if (resolved.operationId !== "target.screenshot.capture") {
+      throw new UsageError("--mark is only valid on screenshot commands");
+    }
+    Object.assign(commandInput, {
+      previewX: Number(point[1]),
+      previewY: Number(point[2]),
+    });
+  }
+  if (preview) {
+    if (resolved.operationId !== "target.interact") {
+      throw new UsageError(
+        "--preview is only valid on device interact (use --mark on screenshots)",
+      );
+    }
+    Object.assign(commandInput, { preview: true });
+  }
+  if (resolved.behavior === "event-stream" && output === "json") {
+    throw new UsageError(
+      `${resolved.commandPath} is a stream; use --ndjson (or human output) instead of --json`,
+    );
+  }
+  assertPlanCliFlags(resolved.operationId, tokens);
+  const triage = tokens.values.get("--triage");
+  const budgetRaw = tokens.values.get("--budget");
+  const budgetMs = budgetRaw ? parseBudgetMs(budgetRaw) : undefined;
+  const effectiveTimeout =
+    budgetMs !== undefined && !tokens.values.has("--timeout") ? budgetMs : timeoutMs;
+  const outDir = parseRunOutDir(
+    tokens,
+    resolved.behavior?.includes("job") === true ||
+      resolved.operationId === "run.walkthrough-pack.get",
+  );
+  return {
+    config: { ...config, timeoutMs: effectiveTimeout },
+    command: "invoke",
+    operationId: resolved.operationId,
+    input: commandInput,
+    commandPath: resolved.commandPath,
+    ...(resolved.behavior ? { behavior: resolved.behavior } : {}),
+    screenshotOutput: screenshotOutput(
+      tokens,
+      output,
+      {
+        file:
+          resolved.operationId === "target.screenshot.capture" ||
+          resolved.operationId === "target.snapshot.capture" ||
+          (resolved.operationId === "target.interact" && preview),
+        binary:
+          resolved.operationId === "target.screenshot.capture" ||
+          (resolved.operationId === "target.interact" && preview),
+      },
+      resolved.operationId,
+    ),
+    ...(resolved.operationId === "target.interact" && preview
+      ? { behavior: "screenshot" as const }
+      : {}),
+    ...(resolved.operationId === "app-map.test.compile" && tokens.switches.has("--full")
+      ? { full: true }
+      : {}),
+    ...(surveyDirForce(resolved.operationId, tokens) ? { surveyForce: true } : {}),
+    ...(targetShortcut === "current" ? { currentTarget: true } : {}),
+    ...(revisionShortcut === "current" ? { currentRevision: true } : {}),
+    ...(tokens.switches.has("--findings") ? { findings: true } : {}),
+    ...(triage === "jev" ? { triage: "jev" as const } : {}),
+    ...evidencePackCliFlags(tokens, resolved.operationId, wait),
+    ...(outDir ? { outDir } : {}),
+  };
+}
+
+export function parseCli(argv: readonly string[], env: Environment = process.env): ParsedCli {
+  const tokens = tokenize(argv);
+  const config = globalConfig(tokens, env);
+  const { output } = config;
   const [group, action, operationId, ...extra] = tokens.positionals;
   const helpSwitch = tokens.switches.has("-h") || tokens.switches.has("--help");
   if (group === undefined || helpSwitch || group === "help") {
@@ -399,15 +607,7 @@ export function parseCli(argv: readonly string[], env: Environment = process.env
     }
     assertNoOutDir(tokens);
     return {
-      config: {
-        connection,
-        credentialSource,
-        output,
-        quiet: tokens.switches.has("--quiet"),
-        timeoutMs,
-        wait,
-        ensureLocalServer,
-      },
+      config,
       command: "help",
       ...(group === "help"
         ? action
@@ -445,93 +645,7 @@ export function parseCli(argv: readonly string[], env: Environment = process.env
   }
   const rawInput = tokens.values.get("--input");
   const inputFile = tokens.values.get("--input-file");
-  if (group === "operation") {
-    if (action !== "invoke" || !operationId || extra.length > 0) {
-      throw new UsageError("Expected: relay operation invoke <operationId> --input <json>");
-    }
-    // These flags only exist on friendly commands; dropping them silently here
-    // would make an agent believe a Combine lens/cell was applied when it was not.
-    for (const friendlyOnly of [
-      "--in",
-      "--each",
-      "--strategy",
-      "--pilot",
-      "--resume",
-      "--lens",
-      "--cell",
-      "--all",
-      "--lane",
-      "--budget",
-      "--findings",
-      "--triage",
-      "--export",
-      "--todo",
-    ] as const) {
-      if (tokens.values.has(friendlyOnly) || tokens.switches.has(friendlyOnly)) {
-        throw new UsageError(
-          `${friendlyOnly} is only supported by friendly commands, not 'operation invoke'. Put it in the operation --input JSON.`,
-        );
-      }
-    }
-    if (rawInput === undefined && inputFile === undefined) {
-      throw new UsageError("operation invoke requires --input <json> or --input-file <path>");
-    }
-    const input = applySurveyRestore(
-      operationId,
-      applyProofFlags(
-        operationId,
-        applySurveyDir(
-          operationId,
-          applySurveyMaxScrolls(
-            operationId,
-            applySnapshotPresentation(
-              operationId,
-              confirmedReviewedOriginInput(
-                operationId,
-                readInput(tokens, env),
-                tokens.switches.has("--confirm"),
-              ),
-              tokens,
-              output,
-            ),
-            tokens,
-          ),
-          tokens,
-        ),
-        tokens,
-      ),
-      tokens,
-    );
-
-    assertNoOutDir(tokens);
-    return {
-      config: {
-        connection,
-        credentialSource,
-        output,
-        quiet: tokens.switches.has("--quiet"),
-        timeoutMs,
-        wait,
-        ensureLocalServer,
-      },
-      command: "invoke",
-      operationId,
-      input,
-      ...(operationId === "target.screenshot.capture" ? { behavior: "screenshot" as const } : {}),
-      screenshotOutput: screenshotOutput(
-        tokens,
-        output,
-        {
-          file:
-            operationId === "target.screenshot.capture" ||
-            operationId === "target.snapshot.capture",
-          binary: operationId === "target.screenshot.capture",
-        },
-        operationId,
-      ),
-      ...(surveyDirForce(operationId, tokens) ? { surveyForce: true } : {}),
-    };
-  }
+  if (group === "operation") return rawOperation(tokens, env, config);
 
   // `proof verify --base` is the local source-to-Proof workflow. It must
   // inspect local Git and a reviewed config before it can optionally call
@@ -550,24 +664,16 @@ export function parseCli(argv: readonly string[], env: Environment = process.env
     if (!base || base.includes("\0") || base.length > 512) {
       throw new UsageError("--base must be a bounded local Git ref");
     }
-    const config = tokens.values.get("--config");
+    const inlineConfig = tokens.values.get("--config");
     const configFile = tokens.values.get("--config-file");
-    if (config && configFile) {
+    if (inlineConfig && configFile) {
       throw new UsageError("Use only one of --config or --config-file");
     }
     assertNoOutDir(tokens);
     const shared = {
-      config: {
-        connection,
-        credentialSource,
-        output,
-        quiet: tokens.switches.has("--quiet"),
-        timeoutMs,
-        wait,
-        ensureLocalServer,
-      },
+      config,
       base,
-      configFile: config ?? configFile ?? ".relay/change-proof.json",
+      configFile: inlineConfig ?? configFile ?? ".relay/change-proof.json",
       confirm: tokens.switches.has("--confirm"),
     } as const;
     return { ...shared, command: "prove" as const };
@@ -588,15 +694,7 @@ export function parseCli(argv: readonly string[], env: Environment = process.env
     assertNoOutDir(tokens);
     return {
       command: "browser-capture-plan",
-      config: {
-        connection,
-        credentialSource,
-        output,
-        quiet: tokens.switches.has("--quiet"),
-        timeoutMs,
-        wait,
-        ensureLocalServer,
-      },
+      config,
       input: { ...input, appMapId: operationId, id: extra[0] },
     };
   }
@@ -611,15 +709,7 @@ export function parseCli(argv: readonly string[], env: Environment = process.env
 
     assertNoOutDir(tokens);
     return {
-      config: {
-        connection,
-        credentialSource,
-        output,
-        quiet: tokens.switches.has("--quiet"),
-        timeoutMs,
-        wait,
-        ensureLocalServer,
-      },
+      config,
       command: "resource",
       resourceId: resource.resourceId,
       resourcePath: resource.resourcePath,
@@ -646,164 +736,14 @@ export function parseCli(argv: readonly string[], env: Environment = process.env
     const outDir = intent.kind === "run-test" ? parseRunOutDir(tokens, true) : undefined;
     if (intent.kind !== "export-evidence" && intent.kind !== "run-test") assertNoOutDir(tokens);
     return {
-      config: {
-        connection,
-        credentialSource,
-        output,
-        quiet: tokens.switches.has("--quiet"),
-        timeoutMs,
-        wait,
-        ensureLocalServer,
-      },
+      config,
       command: "outcome",
       intent,
       ...(outDir ? { outDir } : {}),
     };
   }
-  if (tokens.values.has("--device") || tokens.values.has("--map") || tokens.values.has("--app")) {
-    throw new UsageError("--device, --app, and --map are only valid on everyday commands");
-  }
-  for (const outcomeOnly of ["--each", "--strategy", "--pilot", "--resume"] as const) {
-    if (tokens.values.has(outcomeOnly)) {
-      throw new UsageError(`${outcomeOnly} is only valid on the outcome repeat command`);
-    }
-  }
-
-  const mark = tokens.values.get("--mark");
-  if (mark) {
-    const matched = mark.trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
-    if (!matched) throw new UsageError("--mark requires <x>,<y> in the same units as a tap");
-  }
-  const targetShortcut = tokens.values.get("--target");
-  const revisionShortcut = tokens.values.get("--revision");
-  if (targetShortcut !== undefined && targetShortcut !== "current") {
-    throw new UsageError("--target currently accepts only 'current'");
-  }
-  if (revisionShortcut !== undefined && revisionShortcut !== "current") {
-    throw new UsageError("--revision currently accepts only 'current'");
-  }
-  if (targetShortcut !== undefined && resolved.operationId !== "app-map.test.run") {
-    throw new UsageError("--target current is only valid on test run");
-  }
-  if (
-    revisionShortcut !== undefined &&
-    resolved.operationId !== "app-map.test.run" &&
-    resolved.operationId !== "job.combine.start"
-  ) {
-    throw new UsageError("--revision current is only valid on test run or plan run");
-  }
-  resolved.input = applySurveyRestore(
-    resolved.operationId,
-    applyProofFlags(
-      resolved.operationId,
-      applySurveyDir(
-        resolved.operationId,
-        applySurveyMaxScrolls(
-          resolved.operationId,
-          applySnapshotPresentation(
-            resolved.operationId,
-            applyCombineRunFlags(
-              resolved.operationId,
-              confirmedReviewedOriginInput(
-                resolved.operationId,
-                resolved.input,
-                tokens.switches.has("--confirm"),
-              ),
-              tokens,
-            ),
-            tokens,
-            output,
-          ),
-          tokens,
-        ),
-        tokens,
-      ),
-      tokens,
-    ),
-    tokens,
-  );
-
-  resolved.input = applySourceRevisionFlags(resolved.operationId, resolved.input, tokens, env);
-  const preview = tokens.switches.has("--preview");
-  if (mark) {
-    if (resolved.operationId !== "target.screenshot.capture") {
-      throw new UsageError("--mark is only valid on screenshot commands");
-    }
-    const matched = mark.trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/)!;
-    Object.assign(resolved.input, {
-      previewX: Number(matched[1]),
-      previewY: Number(matched[2]),
-    });
-  }
-  if (preview) {
-    if (resolved.operationId !== "target.interact") {
-      throw new UsageError(
-        "--preview is only valid on device interact (use --mark on screenshots)",
-      );
-    }
-    Object.assign(resolved.input, { preview: true });
-  }
-  if (resolved.behavior === "event-stream" && output === "json") {
-    throw new UsageError(
-      `${resolved.commandPath} is a stream; use --ndjson (or human output) instead of --json`,
-    );
-  }
-  assertPlanCliFlags(resolved.operationId, tokens);
-  const triage = tokens.values.get("--triage");
-  const budgetRaw = tokens.values.get("--budget");
-  const budgetMs = budgetRaw ? parseBudgetMs(budgetRaw) : undefined;
-  const effectiveTimeout =
-    budgetMs !== undefined && !tokens.values.has("--timeout") ? budgetMs : timeoutMs;
-  const outDir = parseRunOutDir(
-    tokens,
-    resolved.behavior?.includes("job") === true ||
-      resolved.operationId === "run.walkthrough-pack.get",
-  );
-  return {
-    config: {
-      connection,
-      credentialSource,
-      output,
-      quiet: tokens.switches.has("--quiet"),
-      timeoutMs: effectiveTimeout,
-      wait,
-      ensureLocalServer,
-    },
-    command: "invoke",
-    operationId: resolved.operationId,
-    input: resolved.input,
-    commandPath: resolved.commandPath,
-    ...(resolved.behavior ? { behavior: resolved.behavior } : {}),
-    screenshotOutput: screenshotOutput(
-      tokens,
-      output,
-      {
-        file:
-          resolved.operationId === "target.screenshot.capture" ||
-          resolved.operationId === "target.snapshot.capture" ||
-          (resolved.operationId === "target.interact" && preview),
-        binary:
-          resolved.operationId === "target.screenshot.capture" ||
-          (resolved.operationId === "target.interact" && preview),
-      },
-      resolved.operationId,
-    ),
-    ...(resolved.operationId === "target.interact" && preview
-      ? { behavior: "screenshot" as const }
-      : {}),
-    ...(resolved.operationId === "app-map.test.compile" && tokens.switches.has("--full")
-      ? { full: true }
-      : {}),
-    ...(surveyDirForce(resolved.operationId, tokens) ? { surveyForce: true } : {}),
-    ...(targetShortcut === "current" ? { currentTarget: true } : {}),
-    ...(revisionShortcut === "current" ? { currentRevision: true } : {}),
-    ...(tokens.switches.has("--findings") ? { findings: true } : {}),
-    ...(triage === "jev" ? { triage: "jev" as const } : {}),
-    ...evidencePackCliFlags(tokens, resolved.operationId, wait),
-    ...(outDir ? { outDir } : {}),
-  };
+  return friendlyOperation(tokens, env, config, resolved);
 }
-
 export function redactedConfig(config: GlobalConfig): Record<string, unknown> {
   return {
     server: config.connection.url,

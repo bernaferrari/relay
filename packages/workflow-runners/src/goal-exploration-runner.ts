@@ -24,7 +24,7 @@ export type GoalExplorationStore = {
 };
 
 export type GoalExplorationRunnerOptions = {
-  sessions: GoalSessionRunner;
+  sessions: Pick<GoalSessionRunner, "start" | "resume">;
   store?: GoalExplorationStore;
   now?: () => number;
   id?: () => string;

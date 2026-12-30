@@ -13,9 +13,7 @@ function capture() {
   const stderr = new PassThrough();
   let out = "";
   stdout.on("data", (chunk) => (out += String(chunk)));
-  stderr.on("data", (chunk) => {
-    void chunk;
-  });
+  stderr.resume();
   return { streams: { stdout, stderr }, stdout: () => out };
 }
 

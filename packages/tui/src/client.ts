@@ -192,9 +192,8 @@ function httpClient(baseUrl: string, options: TuiClientOptions = {}): DeviceClie
       const data = await relay.invoke("job.list", { limit: 50 });
       return data.jobs as unknown as TestJob[];
     },
-    async selectDevice(serial) {
-      void serial;
-    },
+    // Selection lives in the TUI. The next operation carries the serial.
+    async selectDevice() {},
     async snapshot(serial) {
       return relay.invoke("target.snapshot.capture", { serial });
     },

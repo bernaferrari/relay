@@ -133,20 +133,7 @@ export async function startRunTest(
 
   let compiled: OperationOutput<"app-map.test.compile">;
   try {
-    compiled = await operations.invoke("app-map.test.compile", {
-      appMapId: intent.appMapId,
-      testId: intent.testId,
-      ...(intent.startup?.mode === "verified-checkpoint"
-        ? { entryCheckpointScreenId: intent.startup.screenId }
-        : {}),
-      ...(intent.startup?.mode === "cold" || intent.startup?.mode === "warm"
-        ? { startupMode: intent.startup.mode }
-        : {}),
-      ...(intent.targetProfileId ? { targetProfileId: intent.targetProfileId } : {}),
-      ...(intent.capture
-        ? { forceRecaptureScreenIds: [...intent.capture.fullSurfaceScreenIds] }
-        : {}),
-    });
+    compiled = await compileTest(operations, intent);
   } catch (error) {
     return initialProblem({ intent, problem: unavailableProblem("compile the Test", error) });
   }
@@ -245,20 +232,7 @@ export async function startRunTest(
   if (targetProfileId && targetProfileId !== intent.targetProfileId) {
     let exactCompiled: OperationOutput<"app-map.test.compile">;
     try {
-      exactCompiled = await operations.invoke("app-map.test.compile", {
-        appMapId: intent.appMapId,
-        testId: intent.testId,
-        targetProfileId,
-        ...(intent.startup?.mode === "verified-checkpoint"
-          ? { entryCheckpointScreenId: intent.startup.screenId }
-          : {}),
-        ...(intent.startup?.mode === "cold" || intent.startup?.mode === "warm"
-          ? { startupMode: intent.startup.mode }
-          : {}),
-        ...(intent.capture
-          ? { forceRecaptureScreenIds: [...intent.capture.fullSurfaceScreenIds] }
-          : {}),
-      });
+      exactCompiled = await compileTest(operations, effectiveIntent);
     } catch (error) {
       return initialProblem({
         intent: effectiveIntent,
@@ -377,6 +351,45 @@ export async function startRunTest(
 
   const frozen = frozenIdentity(effectiveIntent, revision, checkedCompile.preflight.planDigest);
 
+  return dispatchRun(operations, {
+    intent: effectiveIntent,
+    revision,
+    frozen,
+    checkedCompile,
+    requireNativeProfile,
+  });
+}
+
+function compileTest(operations: RelayOperationPort, intent: RunTestIntent) {
+  return operations.invoke("app-map.test.compile", {
+    appMapId: intent.appMapId,
+    testId: intent.testId,
+    ...(intent.startup?.mode === "verified-checkpoint"
+      ? { entryCheckpointScreenId: intent.startup.screenId }
+      : {}),
+    ...(intent.startup?.mode === "cold" || intent.startup?.mode === "warm"
+      ? { startupMode: intent.startup.mode }
+      : {}),
+    ...(intent.targetProfileId ? { targetProfileId: intent.targetProfileId } : {}),
+    ...(intent.capture
+      ? { forceRecaptureScreenIds: [...intent.capture.fullSurfaceScreenIds] }
+      : {}),
+  });
+}
+
+type PreparedRun = {
+  intent: RunTestIntent & { target: AuthoringTarget };
+  revision: number;
+  frozen: FrozenRunTestIdentity;
+  checkedCompile: ValidCompile;
+  requireNativeProfile: boolean;
+};
+
+async function dispatchRun(
+  operations: RelayOperationPort,
+  { intent, revision, frozen, checkedCompile, requireNativeProfile }: PreparedRun,
+): Promise<RunTestSnapshot> {
+  const { target, targetProfileId } = intent;
   let durable: OperationOutput<"workflow.create"> | undefined;
   if (intent.continuation === "durable" && intent.workflowRequestId) {
     try {

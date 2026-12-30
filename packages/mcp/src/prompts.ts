@@ -1,6 +1,6 @@
 import { McpServer, type GetPromptResult } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import { relayMcpResourceUris } from "./resources.js";
+import { relayMcpResourceUris } from "./resource-uris.js";
 import type { OperationId } from "@relay/protocol";
 import type { RelayMcpToolDescriptor } from "./tools.js";
 

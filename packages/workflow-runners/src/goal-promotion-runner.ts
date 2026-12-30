@@ -29,7 +29,7 @@ export type GoalPromotionInput = {
 
 export type GoalPromotionRunnerOptions = {
   operations: RelayOperationPort;
-  sessions: Pick<GoalSessionRunner, "inspect">;
+  sessions: Pick<GoalSessionRunner, "readForPromotion">;
   actorId: string;
 };
 
@@ -154,7 +154,7 @@ export function createGoalPromotionRunner(
       if (input.confirmControl !== true) {
         throw new TypeError("Goal promotion requires explicit confirmation before target control.");
       }
-      const session = await options.sessions.inspect(input.sessionId);
+      const session = await options.sessions.readForPromotion(input.sessionId);
       const reproduction = session.reproduction;
       if (!reproduction || reproduction.status !== "reproduced") {
         throw new TypeError(

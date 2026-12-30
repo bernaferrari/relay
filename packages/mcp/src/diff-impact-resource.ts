@@ -4,7 +4,8 @@ import {
   type McpServer,
 } from "@modelcontextprotocol/server";
 import type { OperationInvoker } from "./server.js";
-import { readResult, relayMcpResourceMimeType, type RelayResourceScope } from "./resources.js";
+import { readResult, relayMcpResourceMimeType } from "./resource-encoding.js";
+import type { RelayResourceScope } from "./resources.js";
 
 type DiffImpactResourceDependencies = {
   invoker: OperationInvoker;

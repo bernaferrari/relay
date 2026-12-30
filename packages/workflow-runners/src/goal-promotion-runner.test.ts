@@ -182,7 +182,7 @@ test("goal promotion records and replays a fresh path but never approves it", as
   const calls: OperationId[] = [];
   const runner = createGoalPromotionRunner({
     operations: operations(calls),
-    sessions: { inspect: async () => goal() },
+    sessions: { readForPromotion: async () => goal() },
     actorId: "agent:test",
   });
   const snapshot = await runner.promote({

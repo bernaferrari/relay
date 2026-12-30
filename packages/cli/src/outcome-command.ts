@@ -226,179 +226,7 @@ export function parseOutcomeCliIntent(tokens: OutcomeCommandTokens): OutcomeCliI
     return { kind: "observe-target", ...(args[0] ? { targetId: args[0] } : {}) };
   }
   if (verb === "goal" || verb === "explore") {
-    if (verb === "goal" && args[0] === "inspect") {
-      if (args.length !== 2 || tokens.values.size > 0 || tokens.switches.size > 0) {
-        throw new UsageError("goal inspect requires one goal session id and no control flags");
-      }
-      return { kind: "goal-inspect", sessionId: args[1]! };
-    }
-    if (verb === "goal" && args[0] === "cancel") {
-      if (args.length !== 2) {
-        throw new UsageError("goal cancel requires one goal session id");
-      }
-      if (!tokens.switches.has("--confirm")) {
-        throw new UsageError("goal cancel requires --confirm before Relay may stop a session");
-      }
-      if (tokens.values.size > 0 || [...tokens.switches].some((flag) => flag !== "--confirm")) {
-        throw new UsageError("goal cancel accepts a session id and --confirm only");
-      }
-      return { kind: "goal-cancel", sessionId: args[1]! };
-    }
-    if (verb === "explore" && tokens.values.has("--inspect")) {
-      const explorationId = tokens.values.get("--inspect");
-      if (
-        !explorationId ||
-        args.length > 0 ||
-        tokens.values.size !== 1 ||
-        tokens.switches.size > 0
-      ) {
-        throw new UsageError("explore --inspect requires one exploration id and no control flags");
-      }
-      return { kind: "goal-explore-inspect", explorationId };
-    }
-    const rawResume = tokens.values.get("--resume");
-    const isResume = (verb === "goal" && args[0] === "resume") || Boolean(rawResume);
-    if (isResume) {
-      const sessionId = verb === "goal" && args[0] === "resume" ? args[1] : rawResume;
-      if (!sessionId || (verb === "goal" && args.length !== 2)) {
-        throw new UsageError("goal resume requires one goal session id");
-      }
-      if (
-        tokens.values.size > (rawResume ? 1 : 0) ||
-        [...tokens.switches].some((flag) => flag !== "--confirm")
-      ) {
-        throw new UsageError("goal resume accepts a session id and --confirm");
-      }
-      if (!tokens.switches.has("--confirm")) {
-        throw new UsageError(
-          "goal resume requires --confirm before Relay may interact with a target",
-        );
-      }
-      return verb === "explore"
-        ? { kind: "goal-explore-resume", explorationId: sessionId }
-        : { kind: "goal-resume", sessionId };
-    }
-    if (verb === "goal" && (args[0] === "reproduce" || args[0] === "promote")) {
-      if (args.length !== 2) {
-        throw new UsageError(`goal ${args[0]} requires one goal session id`);
-      }
-      if (!tokens.switches.has("--confirm")) {
-        throw new UsageError(
-          `goal ${args[0]} requires --confirm before Relay may control a target`,
-        );
-      }
-      if (args[0] === "reproduce") {
-        if (selectedMap || tokens.values.has("--title")) {
-          throw new UsageError("goal reproduce accepts only a session id and --confirm");
-        }
-        return { kind: "goal-reproduce", sessionId: args[1]! };
-      }
-      if (tokens.values.has("--url") || tokens.values.has("--device")) {
-        throw new UsageError("goal promote accepts --map or --title, not a target selector");
-      }
-      return {
-        kind: "goal-promote",
-        sessionId: args[1]!,
-        ...(selectedMap ? { appMapId: selectedMap } : {}),
-        ...(tokens.values.get("--title") ? { title: tokens.values.get("--title") } : {}),
-        confirmControl: true,
-      };
-    }
-    if (verb === "goal" && args.length > 1 && args[0] !== "run") {
-      throw new UsageError("goal accepts run or resume");
-    }
-    if (tokens.values.has("--resume")) {
-      throw new UsageError("goal start cannot use --resume");
-    }
-    if (!tokens.switches.has("--confirm")) {
-      throw new UsageError("goal requires --confirm before Relay may interact with a target");
-    }
-    const goal = tokens.values.get("--goal")?.trim();
-    const startUrl = tokens.values.get("--url")?.trim();
-    if (!goal) throw new UsageError("goal requires --goal");
-    if ((startUrl === undefined) === (targetId === undefined)) {
-      throw new UsageError("goal requires exactly one of --url or --device");
-    }
-    const rawSteps = tokens.values.get("--max-steps");
-    const rawDuration = tokens.values.get("--max-ms");
-    const rawAgents = tokens.values.get("--agents");
-    const repeat = (flag: string): string[] =>
-      (tokens.values.get(flag) ?? "").split("\u0000").filter(Boolean);
-    const valueEntries = repeat("--value").map((entry) => {
-      const split = entry.indexOf("=");
-      if (split <= 0 || !entry.slice(0, split).trim() || !entry.slice(split + 1)) {
-        throw new UsageError(
-          "--value must be name=text (values are plain inputs, not credentials)",
-        );
-      }
-      return [entry.slice(0, split).trim(), entry.slice(split + 1)] as const;
-    });
-    const missions = repeat("--mission")
-      .map((entry) => entry.trim())
-      .filter(Boolean);
-    if (missions.length > 0 && verb !== "explore") {
-      throw new UsageError("--mission is only valid on explore; each mission drives one worker");
-    }
-    const judge = tokens.values.get("--judge");
-    const authenticationFixtureReference = tokens.values.get("--auth-fixture");
-    const maxSteps = rawSteps === undefined ? undefined : Number(rawSteps);
-    const maxDurationMs = rawDuration === undefined ? undefined : Number(rawDuration);
-    if (maxSteps !== undefined && (!Number.isInteger(maxSteps) || maxSteps < 1 || maxSteps > 40)) {
-      throw new UsageError("--max-steps must be an integer between 1 and 40");
-    }
-    if (
-      maxDurationMs !== undefined &&
-      (!Number.isInteger(maxDurationMs) || maxDurationMs < 1_000 || maxDurationMs > 900_000)
-    ) {
-      throw new UsageError("--max-ms must be an integer between 1000 and 900000");
-    }
-    const agents = rawAgents === undefined ? undefined : Number(rawAgents);
-    if (
-      agents !== undefined &&
-      (!Number.isInteger(agents) || agents < 1 || agents > 4 || verb !== "explore")
-    ) {
-      throw new UsageError(
-        "--agents is only valid on explore and must be an integer between 1 and 4",
-      );
-    }
-    if (judge !== undefined && (judge !== "jev" || verb !== "explore")) {
-      throw new UsageError("--judge must be jev and is only valid on explore");
-    }
-    if (authenticationFixtureReference && startUrl) {
-      throw new UsageError(
-        "--auth-fixture requires an existing managed browser selected by --device",
-      );
-    }
-    if (verb === "explore") {
-      const intent: GoalExplorationStartIntent = {
-        kind: "goal-explore",
-        goal,
-        ...(startUrl ? { startUrl } : {}),
-        ...(targetId ? { targetId } : {}),
-        ...(tokens.values.get("--lane") ? { laneId: tokens.values.get("--lane") } : {}),
-        ...(authenticationFixtureReference ? { authenticationFixtureReference } : {}),
-        ...(tokens.values.get("--model") ? { model: tokens.values.get("--model") } : {}),
-        ...(maxSteps === undefined ? {} : { maxSteps }),
-        ...(maxDurationMs === undefined ? {} : { maxDurationMs }),
-        ...(agents === undefined ? {} : { agents }),
-        ...(missions.length > 0 ? { missions } : {}),
-        ...(valueEntries.length > 0 ? { values: Object.fromEntries(valueEntries) } : {}),
-      };
-      return intent;
-    }
-    const intent: GoalSessionStartIntent = {
-      kind: "goal-start",
-      goal,
-      ...(valueEntries.length > 0 ? { values: Object.fromEntries(valueEntries) } : {}),
-      ...(startUrl ? { startUrl } : {}),
-      ...(targetId ? { targetId } : {}),
-      ...(tokens.values.get("--lane") ? { laneId: tokens.values.get("--lane") } : {}),
-      ...(authenticationFixtureReference ? { authenticationFixtureReference } : {}),
-      ...(tokens.values.get("--model") ? { model: tokens.values.get("--model") } : {}),
-      ...(maxSteps === undefined ? {} : { maxSteps }),
-      ...(maxDurationMs === undefined ? {} : { maxDurationMs }),
-    };
-    return intent;
+    return parseGoalIntent(tokens, verb, args, selectedMap, targetId);
   }
   if (verb === "record" && (args.length === 1 || args.length === 2)) {
     if (tokens.values.has("--in") || tokens.values.has("--lens") || tokens.switches.has("--all")) {
@@ -588,4 +416,165 @@ export function parseOutcomeCliIntent(tokens: OutcomeCommandTokens): OutcomeCliI
     );
   }
   return undefined;
+}
+
+function parseGoalIntent(
+  tokens: OutcomeCommandTokens,
+  verb: "goal" | "explore",
+  args: string[],
+  selectedMap?: string,
+  targetId?: string,
+): OutcomeCliIntent {
+  if (verb === "goal" && args[0] === "inspect") {
+    if (args.length !== 2 || tokens.values.size > 0 || tokens.switches.size > 0) {
+      throw new UsageError("goal inspect requires one goal session id and no control flags");
+    }
+    return { kind: "goal-inspect", sessionId: args[1]! };
+  }
+  if (verb === "goal" && args[0] === "cancel") {
+    if (args.length !== 2) {
+      throw new UsageError("goal cancel requires one goal session id");
+    }
+    if (!tokens.switches.has("--confirm")) {
+      throw new UsageError("goal cancel requires --confirm before Relay may stop a session");
+    }
+    if (tokens.values.size > 0 || [...tokens.switches].some((flag) => flag !== "--confirm")) {
+      throw new UsageError("goal cancel accepts a session id and --confirm only");
+    }
+    return { kind: "goal-cancel", sessionId: args[1]! };
+  }
+  if (verb === "explore" && tokens.values.has("--inspect")) {
+    const explorationId = tokens.values.get("--inspect");
+    if (!explorationId || args.length > 0 || tokens.values.size !== 1 || tokens.switches.size > 0) {
+      throw new UsageError("explore --inspect requires one exploration id and no control flags");
+    }
+    return { kind: "goal-explore-inspect", explorationId };
+  }
+  const rawResume = tokens.values.get("--resume");
+  const isResume = (verb === "goal" && args[0] === "resume") || Boolean(rawResume);
+  if (isResume) {
+    const sessionId = verb === "goal" && args[0] === "resume" ? args[1] : rawResume;
+    if (!sessionId || (verb === "goal" && args.length !== 2)) {
+      throw new UsageError("goal resume requires one goal session id");
+    }
+    if (
+      tokens.values.size > (rawResume ? 1 : 0) ||
+      [...tokens.switches].some((flag) => flag !== "--confirm")
+    ) {
+      throw new UsageError("goal resume accepts a session id and --confirm");
+    }
+    if (!tokens.switches.has("--confirm")) {
+      throw new UsageError(
+        "goal resume requires --confirm before Relay may interact with a target",
+      );
+    }
+    return verb === "explore"
+      ? { kind: "goal-explore-resume", explorationId: sessionId }
+      : { kind: "goal-resume", sessionId };
+  }
+  if (verb === "goal" && (args[0] === "reproduce" || args[0] === "promote")) {
+    if (args.length !== 2) {
+      throw new UsageError(`goal ${args[0]} requires one goal session id`);
+    }
+    if (!tokens.switches.has("--confirm")) {
+      throw new UsageError(`goal ${args[0]} requires --confirm before Relay may control a target`);
+    }
+    if (args[0] === "reproduce") {
+      if (selectedMap || tokens.values.has("--title")) {
+        throw new UsageError("goal reproduce accepts only a session id and --confirm");
+      }
+      return { kind: "goal-reproduce", sessionId: args[1]! };
+    }
+    if (tokens.values.has("--url") || tokens.values.has("--device")) {
+      throw new UsageError("goal promote accepts --map or --title, not a target selector");
+    }
+    return {
+      kind: "goal-promote",
+      sessionId: args[1]!,
+      ...(selectedMap ? { appMapId: selectedMap } : {}),
+      ...(tokens.values.get("--title") ? { title: tokens.values.get("--title") } : {}),
+      confirmControl: true,
+    };
+  }
+  if (verb === "goal" && args.length > 1 && args[0] !== "run") {
+    throw new UsageError("goal accepts run or resume");
+  }
+  if (tokens.values.has("--resume")) {
+    throw new UsageError("goal start cannot use --resume");
+  }
+  if (!tokens.switches.has("--confirm")) {
+    throw new UsageError("goal requires --confirm before Relay may interact with a target");
+  }
+  const goal = tokens.values.get("--goal")?.trim();
+  const startUrl = tokens.values.get("--url")?.trim();
+  if (!goal) throw new UsageError("goal requires --goal");
+  if ((startUrl === undefined) === (targetId === undefined)) {
+    throw new UsageError("goal requires exactly one of --url or --device");
+  }
+  const rawSteps = tokens.values.get("--max-steps");
+  const rawDuration = tokens.values.get("--max-ms");
+  const rawAgents = tokens.values.get("--agents");
+  const repeat = (flag: string): string[] =>
+    (tokens.values.get(flag) ?? "").split("\u0000").filter(Boolean);
+  const valueEntries = repeat("--value").map((entry) => {
+    const split = entry.indexOf("=");
+    if (split <= 0 || !entry.slice(0, split).trim() || !entry.slice(split + 1)) {
+      throw new UsageError("--value must be name=text (values are plain inputs, not credentials)");
+    }
+    return [entry.slice(0, split).trim(), entry.slice(split + 1)] as const;
+  });
+  const missions = repeat("--mission")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  if (missions.length > 0 && verb !== "explore") {
+    throw new UsageError("--mission is only valid on explore; each mission drives one worker");
+  }
+  const judge = tokens.values.get("--judge");
+  const authenticationFixtureReference = tokens.values.get("--auth-fixture");
+  const maxSteps = rawSteps === undefined ? undefined : Number(rawSteps);
+  const maxDurationMs = rawDuration === undefined ? undefined : Number(rawDuration);
+  if (maxSteps !== undefined && (!Number.isInteger(maxSteps) || maxSteps < 1 || maxSteps > 40)) {
+    throw new UsageError("--max-steps must be an integer between 1 and 40");
+  }
+  if (
+    maxDurationMs !== undefined &&
+    (!Number.isInteger(maxDurationMs) || maxDurationMs < 1_000 || maxDurationMs > 900_000)
+  ) {
+    throw new UsageError("--max-ms must be an integer between 1000 and 900000");
+  }
+  const agents = rawAgents === undefined ? undefined : Number(rawAgents);
+  if (
+    agents !== undefined &&
+    (!Number.isInteger(agents) || agents < 1 || agents > 4 || verb !== "explore")
+  ) {
+    throw new UsageError(
+      "--agents is only valid on explore and must be an integer between 1 and 4",
+    );
+  }
+  if (judge !== undefined && (judge !== "jev" || verb !== "explore")) {
+    throw new UsageError("--judge must be jev and is only valid on explore");
+  }
+  if (authenticationFixtureReference && startUrl) {
+    throw new UsageError(
+      "--auth-fixture requires an existing managed browser selected by --device",
+    );
+  }
+  const shared = {
+    goal,
+    ...(startUrl ? { startUrl } : {}),
+    ...(targetId ? { targetId } : {}),
+    ...(tokens.values.get("--lane") ? { laneId: tokens.values.get("--lane") } : {}),
+    ...(authenticationFixtureReference ? { authenticationFixtureReference } : {}),
+    ...(tokens.values.get("--model") ? { model: tokens.values.get("--model") } : {}),
+    ...(maxSteps === undefined ? {} : { maxSteps }),
+    ...(maxDurationMs === undefined ? {} : { maxDurationMs }),
+    ...(valueEntries.length > 0 ? { values: Object.fromEntries(valueEntries) } : {}),
+  };
+  if (verb === "goal") return { kind: "goal-start", ...shared };
+  return {
+    kind: "goal-explore",
+    ...shared,
+    ...(agents === undefined ? {} : { agents }),
+    ...(missions.length > 0 ? { missions } : {}),
+  };
 }

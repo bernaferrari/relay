@@ -8,12 +8,9 @@ import {
   type McpServer,
 } from "@modelcontextprotocol/server";
 import type { OperationInvoker } from "./server.js";
-import {
-  readResult,
-  relayMcpResourceMimeType,
-  variable,
-  type RelayResourceScope,
-} from "./resources.js";
+import { readResult, relayMcpResourceMimeType } from "./resource-encoding.js";
+import type { RelayResourceScope } from "./resources.js";
+import { variable } from "./resource-pagination.js";
 
 type UnknownRecord = Record<string, unknown>;
 

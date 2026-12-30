@@ -822,6 +822,29 @@ test("fill actions resolve task values locally and never leak them to the model"
   const inspected = await runner.inspect("goal-fill");
   assert.equal("values" in inspected, false);
   assert.deepEqual(inspected.valueRefs, ["username"]);
+  assert.equal(JSON.stringify(inspected).includes("member@example.test"), false);
+  const original = await store.load("goal-fill");
+  assert.ok(original);
+  assert.deepEqual(original.actions[0]?.interaction, fillAction.interaction);
+  await store.save({
+    ...original,
+    reproduction: {
+      id: "replay",
+      sourceSessionId: original.id,
+      target: original.target,
+      status: "reproduced",
+      startedAt: 1,
+      updatedAt: 2,
+      actions: [fillAction],
+      observations: [],
+    },
+  });
+  assert.equal(
+    JSON.stringify(await runner.inspect(original.id)).includes("member@example.test"),
+    false,
+  );
+  const promotion = await runner.readForPromotion(original.id);
+  assert.deepEqual(promotion.reproduction?.actions[0]?.interaction, fillAction.interaction);
 });
 
 test("a fill without a usable value reference stops with a clear needs-input request", async () => {
@@ -1042,4 +1065,178 @@ test("saved path replays with every model credential absent and no provider cons
       if (value !== undefined) process.env[name] = value;
     }
   }
+});
+
+test("parallel goals dispatch with their own observed browser frames", async () => {
+  const runtime = operations();
+  const sequences: number[] = [];
+  const port: RelayOperationPort = {
+    async invoke<Id extends OperationId>(
+      id: Id,
+      input: OperationInput<Id>,
+    ): Promise<OperationOutput<Id>> {
+      if (id === "target.browser-device.control") {
+        const control = input as OperationInput<"target.browser-device.control">;
+        sequences.push(control.input.expectedSequence!);
+      }
+      return runtime.port.invoke(id, input);
+    },
+  };
+  let resume!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  let paused!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    paused = resolve;
+  });
+  const provider = providerFor("continue", "complete");
+  let first = true;
+  const runner = createGoalSessionRunner({
+    operations: port,
+    store: memoryStore(),
+    decisionProvider: {
+      ...provider,
+      async decide(request) {
+        const decision = await provider.decide(request);
+        if (first) {
+          first = false;
+          paused();
+          await wait;
+        }
+        return decision;
+      },
+    },
+  });
+  const start = (sessionId: string) =>
+    runner.start({ sessionId, goal: "Reach the next screen", startUrl: "https://example.test" });
+  const pending = start("goal-test");
+  await ready;
+  try {
+    assert.equal((await start("other-goal")).status, "completed");
+  } finally {
+    resume();
+  }
+  assert.equal((await pending).status, "completed");
+  assert.deepEqual(sequences, [2]);
+});
+
+test("cancelling while the provider is choosing a control prevents the first dispatch", async () => {
+  const runtime = operations();
+  const provider = providerFor("continue", "complete");
+  const runner = createGoalSessionRunner({
+    operations: runtime.port,
+    store: memoryStore(),
+    id: () => "cancel-inference",
+    decisionProvider: {
+      ...provider,
+      async decide(request) {
+        await runner.cancel("cancel-inference");
+        return provider.decide(request);
+      },
+    },
+  });
+  const result = await runner.start({ goal: "Continue", startUrl: "https://example.test" });
+  assert.equal(result.status, "cancelled");
+  assert.equal(runtime.calls.includes("target.browser-device.control"), false);
+  assert.equal(result.actions.length, 0);
+});
+
+test("a stale frame never replays the same coordinates on a different frame", async () => {
+  const runtime = operations();
+  let submitted = 0;
+  const port: RelayOperationPort = {
+    async invoke<Id extends OperationId>(
+      id: Id,
+      input: OperationInput<Id>,
+    ): Promise<OperationOutput<Id>> {
+      if (id === "target.browser-device.control") {
+        submitted++;
+        throw Object.assign(new Error("BROWSER_STALE_INPUT"), {
+          status: 409,
+          code: "BROWSER_STALE_INPUT",
+        });
+      }
+      return runtime.port.invoke(id, input);
+    },
+  };
+  const result = await createGoalSessionRunner({
+    operations: port,
+    store: memoryStore(),
+    decisionProvider: providerFor("continue", "complete"),
+  }).start({ goal: "Continue", startUrl: "https://example.test" });
+  assert.equal(result.stopReason?.code, "action-rejected");
+  assert.equal(submitted, 1);
+});
+
+test("a control requires both explicit progress and the matching observation digest", async () => {
+  for (const missing of ["progress", "digest"]) {
+    const runtime = operations();
+    const provider = providerFor("continue", "complete");
+    const runner = createGoalSessionRunner({
+      operations: runtime.port,
+      store: memoryStore(),
+      decisionProvider: {
+        ...provider,
+        async decide(request) {
+          const decision = await provider.decide(request);
+          if (missing === "progress") delete decision.answers?.progress;
+          else delete decision.observationDigest;
+          return decision;
+        },
+      },
+    });
+    const result = await runner.start({ goal: "Continue", startUrl: "https://example.test" });
+    assert.equal(result.status, "blocked");
+    assert.equal(runtime.calls.includes("target.browser-device.control"), false);
+  }
+});
+
+test("losing the focused page stops a fill before text is sent to the replacement page", async () => {
+  const runtime = operations();
+  const provider = providerFor("continue", "complete");
+  const controls: string[] = [];
+  const port: RelayOperationPort = {
+    async invoke<Id extends OperationId>(
+      id: Id,
+      input: OperationInput<Id>,
+    ): Promise<OperationOutput<Id>> {
+      if (id === "target.browser-device.control")
+        controls.push((input as OperationInput<"target.browser-device.control">).input.kind);
+      const response = await runtime.port.invoke(id, input);
+      if (id === "target.observation.capture") {
+        const control = (response as OperationOutput<"target.observation.capture">).semantics
+          .controls[0]!;
+        control.role = "textbox";
+        control.identifier = "username";
+      }
+      if (id === "target.browser-device.frame" && controls.length) {
+        const frame = (response as OperationOutput<"target.browser-device.frame">).frame!;
+        frame.pageId = "another-page";
+      }
+      return response;
+    },
+  };
+  const runner = createGoalSessionRunner({
+    operations: port,
+    store: memoryStore(),
+    decisionProvider: {
+      ...provider,
+      async decide(request) {
+        const answer = await provider.decide(request);
+        const valueRef = request.questions.value_ref;
+        assert.equal(valueRef?.type, "choice");
+        answer.answers!.value_ref = choice(valueRef.criteria, "username");
+        return answer;
+      },
+    },
+  });
+  const result = await runner.start({
+    goal: "Sign in",
+    startUrl: "https://example.test",
+    values: { username: "member" },
+  });
+  assert.deepEqual(controls, ["click"]);
+  assert.equal(result.status, "uncertain");
+  assert.equal(result.resumeRequiresReview, true);
 });

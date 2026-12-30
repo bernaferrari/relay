@@ -46,7 +46,7 @@ function memoryStore(initial: GoalExplorationRecord[] = []): GoalExplorationStor
 }
 
 function fakeSessions(options: { delayMs?: number; finding?: GoalFinding } = {}): {
-  runner: GoalSessionRunner;
+  runner: Pick<GoalSessionRunner, "start" | "resume">;
   started: string[];
   resumed: string[];
   maxConcurrent: () => number;
@@ -78,13 +78,6 @@ function fakeSessions(options: { delayMs?: number; finding?: GoalFinding } = {})
       resume: async (sessionId) => {
         resumed.push(sessionId);
         return settle(sessionId);
-      },
-      cancel: async (sessionId: string) => {
-        throw new Error(`cancel not used: ${sessionId}`);
-      },
-      reproduce: async (sessionId) => settle(sessionId),
-      inspect: async () => {
-        throw new Error("not needed");
       },
     },
   };
@@ -220,10 +213,7 @@ test("mission partitioning gives each worker a distinct goal", async () => {
     async resume() {
       throw new Error("not used");
     },
-    async cancel() {
-      throw new Error("not used");
-    },
-  } as unknown as GoalSessionRunner;
+  } satisfies Pick<GoalSessionRunner, "start" | "resume">;
   const values = new Map<string, GoalExplorationRecord>();
   const store = {
     async load(id: string) {

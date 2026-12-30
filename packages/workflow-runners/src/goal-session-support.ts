@@ -268,9 +268,7 @@ export function systemCandidate(observation: CompactGoalObservation, candidateId
   return candidate;
 }
 
-/** Frame binding for browser-device control inputs. Stale sequences are
- * rejected server-side BEFORE dispatch, which is what makes a bounded retry
- * safe. */
+/** A control input is valid only for its observed browser page and sequence. */
 export type BrowserFrameBinding = { sessionId: string; pageId: string; sequence: number };
 
 export async function currentBrowserFrame(
@@ -321,18 +319,28 @@ export async function dispatchGoalAction(
         y: point.y,
       },
     });
-    const next = await currentBrowserFrame(operations, targetId);
-    if (!next) throw new Error("Browser goal target lost its browser-device session mid-fill.");
-    await operations.invoke("target.browser-device.control", {
-      targetId,
-      input: {
-        sessionId: next.sessionId,
-        pageId: next.pageId,
-        expectedSequence: next.sequence,
-        kind: "text",
-        text: interaction.value,
-      },
-    });
+    try {
+      const next = await currentBrowserFrame(operations, targetId);
+      if (!next || next.sessionId !== binding.sessionId || next.pageId !== binding.pageId) {
+        throw new Error("Browser session or page changed after focusing the field.");
+      }
+      await operations.invoke("target.browser-device.control", {
+        targetId,
+        input: {
+          sessionId: next.sessionId,
+          pageId: next.pageId,
+          expectedSequence: next.sequence,
+          kind: "text",
+          text: interaction.value,
+        },
+      });
+    } catch (cause) {
+      // Focus has already been dispatched. Even a refusal of the text input
+      // cannot establish that the entire action was rejected.
+      throw new PartialFillError("The field was focused but text entry could not be confirmed.", {
+        cause,
+      });
+    }
     return;
   }
   if (interaction.kind === "key") {
@@ -446,7 +454,10 @@ export function interactionInput(
   };
 }
 
+class PartialFillError extends Error {}
+
 export function isOutcomeUnknown(error: unknown): boolean {
+  if (error instanceof PartialFillError) return true;
   const message = normalizeError(error).toLowerCase();
   return message.includes("outcome-unknown") || message.includes("outcome unknown");
 }
