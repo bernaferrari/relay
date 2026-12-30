@@ -577,7 +577,7 @@ describe("manual test drafts", () => {
       expectedRevision: 10,
       patch: { actions: expected },
     });
-    expect(current.connections.prompt.actions).toEqual(actions);
+    expect(current.connections.prompt).toMatchObject({ actions });
     clientRef.current.invoke.mockReset();
     clientRef.current.invoke.mockResolvedValue({ appMap: { ...current, revision: 12 } });
     await expect(

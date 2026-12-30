@@ -210,8 +210,6 @@ export const grandfatheredVisualRestyles = Object.freeze([
   "packages/app/src/routes/devices-page.tsx::font-normal",
   "packages/app/src/routes/devices-page.tsx::rounded-xl",
   "packages/app/src/routes/devices-page.tsx::text-muted-foreground",
-  "packages/app/src/routes/environment-page.tsx::border-border",
-  "packages/app/src/routes/environment-page.tsx::border-t",
   "packages/app/src/routes/map-page.tsx::bg-card",
   "packages/app/src/routes/map-page.tsx::border",
   "packages/app/src/routes/map-page.tsx::rounded-xl",

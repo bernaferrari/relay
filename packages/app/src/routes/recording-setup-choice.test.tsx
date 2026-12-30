@@ -32,7 +32,7 @@ async function mount(content: ReactNode) {
 }
 
 async function settle() {
-  await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 }
 
 async function click(element: HTMLElement | undefined | null) {

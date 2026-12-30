@@ -21,6 +21,16 @@ it("counts every pixel once at the strict per-channel threshold, including alpha
   expect(() => highlight(current.slice(4), base, 0)).toThrow("Unaligned pixels");
 });
 
+it("compares only the requested strip of a larger pixel buffer", () => {
+  const current = new Uint8ClampedArray([0, 0, 0, 255, 100, 100, 100, 255, 0, 0, 0, 255]);
+  const base = new Uint8ClampedArray([100, 100, 100, 255, 0, 0, 0, 255]);
+  expect(highlight(current.subarray(4, 8), base.subarray(0, 4), 0)).toEqual({
+    changed: 0,
+    first: -1,
+  });
+  expect([...current]).toEqual([0, 0, 0, 255, 50, 50, 50, 255, 0, 0, 0, 255]);
+});
+
 it("doesn't round away rare changes or report a partial difference as complete", () => {
   expect(percent(0, 100)).toBe("0%");
   expect(percent(1, 1_000_000)).toBe("<0.01%");

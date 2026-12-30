@@ -581,40 +581,7 @@ export function createLiveTargetSession(input: {
       await input.onInteraction(interaction);
       return;
     }
-    if (value.kind === "tap") {
-      const binding = value.target;
-      if (target.kind === "browser") {
-        throw new Error("Browser Try must record the semantic binding, not a coordinate click.");
-      }
-      if (binding.identifier) {
-        await input.client.invoke("target.interact", {
-          serial: target.targetId,
-          kind: "identifier",
-          ...(target.platform === "ios" ? { verification: "acknowledgement" as const } : {}),
-          identifier: binding.identifier,
-        });
-        return;
-      }
-      if (binding.label) {
-        await input.client.invoke("target.interact", {
-          serial: target.targetId,
-          kind: "label",
-          ...(target.platform === "ios" ? { verification: "acknowledgement" as const } : {}),
-          label: binding.label,
-        });
-        return;
-      }
-      if (binding.text) {
-        await input.client.invoke("target.interact", {
-          serial: target.targetId,
-          kind: "text-match",
-          ...(target.platform === "ios" ? { verification: "acknowledgement" as const } : {}),
-          match: binding.text,
-        });
-        return;
-      }
-      throw new Error("This control has no semantic binding to try.");
-    }
+    if (value.kind === "tap") return sendSemanticTap(input.client, target, value);
     if (target.kind === "browser") {
       await input.client.invoke("target.browser-device.control", {
         targetId: target.targetId,
@@ -880,4 +847,43 @@ export function browserPreviewInput(
     if (value.key === "back") return { ...binding, kind: "history", direction: "back" };
   }
   throw new RecordingInputNotSentError("This gesture is not supported in the browser preview.");
+}
+
+async function sendSemanticTap(
+  client: Client,
+  target: AuthoringTarget,
+  value: Extract<LiveTargetInput, { kind: "tap" }>,
+) {
+  const binding = value.target;
+  if (target.kind === "browser") {
+    throw new Error("Browser Try must record the semantic binding, not a coordinate click.");
+  }
+  if (binding.identifier) {
+    await client.invoke("target.interact", {
+      serial: target.targetId,
+      kind: "identifier",
+      ...(target.platform === "ios" ? { verification: "acknowledgement" as const } : {}),
+      identifier: binding.identifier,
+    });
+    return;
+  }
+  if (binding.label) {
+    await client.invoke("target.interact", {
+      serial: target.targetId,
+      kind: "label",
+      ...(target.platform === "ios" ? { verification: "acknowledgement" as const } : {}),
+      label: binding.label,
+    });
+    return;
+  }
+  if (binding.text) {
+    await client.invoke("target.interact", {
+      serial: target.targetId,
+      kind: "text-match",
+      ...(target.platform === "ios" ? { verification: "acknowledgement" as const } : {}),
+      match: binding.text,
+    });
+    return;
+  }
+  throw new Error("This control has no semantic binding to try.");
 }

@@ -1,3 +1,6 @@
+import { useDeviceAppLaunch } from "./use-device-app-launch";
+import { useDeviceLivePreview } from "./use-device-live-preview";
+import { useDeviceAppLocale } from "./use-device-app-locale";
 /** @jsxImportSource react */
 import { Button } from "@relay/ui-react/components/button";
 import {
@@ -16,34 +19,19 @@ import {
   useRouteContext,
   useNavigate,
 } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
 import { Circle } from "lucide-react";
 import { WorkbenchPage, PageHeader } from "../components/page-layout";
 import { EmptyState, RecoveryState } from "../components/product-patterns";
 import { deviceSummaryLine } from "../data/device-label";
-import { liveInputRecovery } from "../data/live-input-recovery";
 import { deviceQueryKeys, deviceLivePreviewAvailable } from "../data/device-product-service";
 import { InstalledAppChoice } from "../components/installed-app-choice";
 import { SelectField } from "../components/filter-select";
 import { readSetupContinuation } from "../data/setup-continuation";
-import type {
-  LiveTargetBrowserContext,
-  LiveTargetSession,
-  LiveTargetStatus,
-} from "../data/live-target-session";
 import { PageLoading } from "./recording-shared";
-import { useTalkBackReview } from "./talkback-review-panel";
 import { localeLabel, supportedLocaleChoice } from "../lib/locale-label";
 import { DeviceLivePreview } from "./device-live-preview";
 import { IOSAppLaunchForm } from "./device-app-launch-form";
-import { forgetNativeAppLaunch, rememberNativeAppLaunch } from "../data/native-app-launch-context";
-import type { DeviceProductService } from "../data/device-product-service";
-import { useDevicePreviewSession } from "./use-device-preview-session";
-import {
-  useDeviceControlCheck,
-  useIOSInstalledApps,
-  useDevicePreviewTarget,
-} from "./use-device-control-check";
+import { forgetNativeAppLaunch } from "../data/native-app-launch-context";
 
 const routeApi = getRouteApi("/devices/$deviceId");
 
@@ -57,100 +45,22 @@ export function DevicePage() {
       : undefined;
   // Device repair only ever originates from the New Test setup flow.
   const recordingContinuation = returnTo?.kind === "record-test" ? returnTo : undefined;
-  const { deviceService, productService, browserSpacesService, queryClient, platform } =
-    useRouteContext({
-      from: "__root__",
-    });
-  const [liveStatus, setLiveStatus] = useState<LiveTargetStatus>("idle");
-  const [browserAccessibility, setBrowserAccessibility] =
-    useState<import("../data/talkback-overlay").TalkBackCaptureResult>();
-  const [browserContext, setBrowserContext] = useState<LiveTargetBrowserContext>();
-  const [liveIssue, setLiveIssue] = useState<string>();
-  const [inputIssue, setInputIssue] = useState<ReturnType<typeof liveInputRecovery>>();
-  const inputPending = useRef(false);
-  const [liveBusy, setLiveBusy] = useState(false);
-  const [busyLabel, setBusyLabel] = useState<string>();
-  const [liveAttempt, setLiveAttempt] = useState(0);
-  const [appControlsOpen, setAppControlsOpen] = useState(false);
-  const [iosAppDraft, setIosAppDraft] = useState("");
-  const [iosRelaunch, setIosRelaunch] = useState(false);
-  const [talkBackRefresh, setTalkBackRefresh] = useState(0);
-  const selectedApp = useQuery<string>({
-    queryKey: ["device-app-choice", deviceId],
-    queryFn: () => queryClient.getQueryData<string>(["device-app-choice", deviceId]) ?? "",
-    enabled: false,
-    initialData: "",
-    gcTime: Infinity,
-    staleTime: Infinity,
+  const { deviceService, browserSpacesService, queryClient } = useRouteContext({
+    from: "__root__",
   });
-  const appIdentifier = selectedApp.data;
-  const setAppIdentifier = (value: string) =>
-    queryClient.setQueryData(["device-app-choice", deviceId], value);
-  const [localeSuccess, setLocaleSuccess] = useState<string>();
-  const localeSelectionRef = useRef({ serial: "", packageName: "" });
   const device = useQuery({
     queryKey: deviceQueryKeys.device(deviceId),
     queryFn: () => deviceService.get(deviceId),
     staleTime: 5_000,
   });
-  const currentLaunchTarget = useRef({
-    service: deviceService,
-    deviceId,
-    serial: device.data?.serial,
-  });
-  currentLaunchTarget.current = { service: deviceService, deviceId, serial: device.data?.serial };
-  const iosAppLaunch = useMutation({
-    mutationFn: (input: {
-      service: DeviceProductService;
-      deviceId: string;
-      serial: string;
-      app: string;
-      relaunch: boolean;
-    }) =>
-      input.service.launchApp!(input.serial, input.app, input.relaunch, {
-        waitForForeground: false,
-      }),
-    onSuccess: (result, input) => {
-      if (
-        currentLaunchTarget.current.service !== input.service ||
-        currentLaunchTarget.current.deviceId !== input.deviceId ||
-        currentLaunchTarget.current.serial !== input.serial ||
-        result.serial !== input.serial ||
-        result.platform !== "ios"
-      )
-        return;
-      rememberNativeAppLaunch(input.service, result);
-      setAppIdentifier(result.observed?.matched ? result.app : "");
-      setLiveStatus("connecting");
-      setLiveAttempt((value) => value + 1);
-      setAppControlsOpen(false);
-    },
-  });
-  useEffect(() => {
-    setAppControlsOpen(false);
-    setIosAppDraft("");
-    setIosRelaunch(false);
-    iosAppLaunch.reset();
-  }, [deviceId]);
-  const control = useDeviceControlCheck({
-    service: deviceService,
-    device: device.data,
-    connected: liveStatus === "streaming",
-    attempt: liveAttempt,
-  });
-  const talkBack = useTalkBackReview({
-    enabled:
-      liveStatus === "streaming" &&
-      (!control || control.ready) &&
-      Boolean(device.data?.serial) &&
-      device.data?.platform !== "browser",
-    serial: device.data?.serial,
-    capture: productService.reviewTalkBack,
-    refreshKey: talkBackRefresh,
-    platform,
-  });
+  const preview = useDeviceLivePreview(deviceId, device);
+  const apps = useDeviceAppLaunch(deviceId, device.data, preview.reconnectAfterLaunch);
   const boot = useMutation({
-    mutationFn: () => deviceService.startEmulator!(device.data!.avdName!),
+    mutationFn: () => {
+      if (!device.data?.avdName || !deviceService.startEmulator)
+        throw new Error("This emulator is unavailable.");
+      return deviceService.startEmulator(device.data.avdName);
+    },
     onSuccess: async (result) => {
       await queryClient.invalidateQueries({ queryKey: deviceQueryKeys.devices });
       await navigate({ to: "/devices/$deviceId", params: { deviceId: result.serial } });
@@ -167,47 +77,17 @@ export function DevicePage() {
       return deviceService.recover(device.data.serial, "connect");
     },
     onSuccess: async () => {
-      setInputIssue((current) => (current?.notSent ? undefined : current));
+      preview.dismissUnsentInput();
       await queryClient.invalidateQueries({ queryKey: deviceQueryKeys.devices });
-      setLiveAttempt((value) => value + 1);
+      preview.reconnect();
     },
   });
-  const appLocales = useQuery({
-    queryKey: ["device-app-locales", device.data?.serial, appIdentifier],
-    queryFn: () => deviceService.listAppLocales!(device.data!.serial, appIdentifier),
-    enabled: Boolean(
-      device.data?.platform === "android" &&
-      device.data.runnable &&
-      appIdentifier &&
-      deviceService.listAppLocales &&
-      deviceService.setAppLocale,
-    ),
-    retry: false,
-  });
-  localeSelectionRef.current = { serial: device.data?.serial ?? "", packageName: appIdentifier };
-  useEffect(() => setLocaleSuccess(undefined), [deviceId, appIdentifier]);
-  const localeChange = useMutation({
-    mutationFn: ({
-      locale,
-      serial,
-      packageName,
-    }: {
-      locale: string;
-      serial: string;
-      packageName: string;
-    }) => deviceService.setAppLocale!(serial, packageName, locale),
-    onSuccess: async (result, variables) => {
-      if (
-        localeSelectionRef.current.serial !== variables.serial ||
-        localeSelectionRef.current.packageName !== variables.packageName
-      )
-        return;
-      setLiveAttempt((value) => value + 1);
-      setLocaleSuccess(result.observedLocale ?? variables.locale);
-      await appLocales.refetch();
-    },
-  });
-  const target = useDevicePreviewTarget(deviceId, device.data, productService);
+  const { appLocales, localeChange, localeSuccess, selectApp, changeLocale } = useDeviceAppLocale(
+    deviceId,
+    device.data,
+    apps.appIdentifier,
+    preview.reconnect,
+  );
   const appControlsSupported = Boolean(
     device.data?.runnable &&
     device.data.platform === "android" &&
@@ -221,66 +101,11 @@ export function DevicePage() {
       deviceLivePreviewAvailable(device.data) &&
       deviceService.launchApp),
   );
-  const iosInstalledApps = useIOSInstalledApps(deviceService, device.data, appControlsOpen);
   const reconnecting =
-    recover.isPending || (Boolean(target.data) && liveAttempt > 0 && liveStatus === "connecting");
-  const visibleInputIssue =
-    control && !control.ready && inputIssue?.notSent ? undefined : inputIssue;
-  const { canvas, session, onCanvasChange } = useDevicePreviewSession({
-    enabled: !device.isError && deviceLivePreviewAvailable(device.data),
-    target: target.data,
-    attempt: liveAttempt,
-    createPreview: productService.previewTarget,
-    inspectAccessibility: talkBack.on,
-    onSnapshot: (state) => {
-      setLiveStatus(state.status);
-      setLiveIssue(state.issue ? friendlyLiveIssue(state.issue) : undefined);
-      setBrowserContext(state.browserContext);
-      setBrowserAccessibility(state.accessibility);
-    },
-  });
-
-  async function send(input: Parameters<LiveTargetSession["input"]>[0]) {
-    if (control && !control.ready) return false;
-    if (!session.current) {
-      setLiveIssue("The live view is still connecting.");
-      return false;
-    }
-    if (inputPending.current) return false;
-    inputPending.current = true;
-    setLiveBusy(true);
-    setBusyLabel(
-      input.kind === "touch" || input.kind === "tap"
-        ? "Sending tap…"
-        : input.kind === "scroll"
-          ? "Sending swipe…"
-          : "Sending text or key…",
-    );
-    const inputSession = session.current;
-    try {
-      if (device.data?.platform !== "browser" && device.data?.serial)
-        forgetNativeAppLaunch(deviceService, device.data.serial);
-      await inputSession.input(input);
-      if (session.current === inputSession) {
-        setInputIssue(undefined);
-        setTalkBackRefresh((count) => count + 1);
-      }
-      return true;
-    } catch (error) {
-      const failure = liveInputRecovery(error);
-      if (failure.notSent && session.current !== inputSession) return false;
-      setInputIssue(failure);
-      void control?.recheck().then((ready) => {
-        if (ready && failure.notSent && session.current === inputSession)
-          setInputIssue((current) => (current === failure ? undefined : current));
-      });
-      return false;
-    } finally {
-      inputPending.current = false;
-      setLiveBusy(false);
-      setBusyLabel(undefined);
-    }
-  }
+    recover.isPending ||
+    (Boolean(preview.target.data) &&
+      preview.liveAttempt > 0 &&
+      preview.liveStatus === "connecting");
 
   if (device.data?.status === "needs-attention" && device.data.avdName) {
     return (
@@ -316,10 +141,10 @@ export function DevicePage() {
 
   return (
     <Sheet
-      open={appControlsOpen}
+      open={apps.appControlsOpen}
       onOpenChange={(open) => {
-        if (open && !iosAppLaunch.isPending) iosAppLaunch.reset();
-        setAppControlsOpen(open);
+        if (open && !apps.iosAppLaunch.isPending) apps.iosAppLaunch.reset();
+        apps.setAppControlsOpen(open);
       }}
     >
       <WorkbenchPage className="flex h-full min-h-0 flex-col !pb-4 [&>header]:shrink-0">
@@ -330,7 +155,7 @@ export function DevicePage() {
           actions={
             <>
               {showDeviceControls ? (
-                <SheetTrigger render={<Button disabled={recover.isPending || liveBusy} />}>
+                <SheetTrigger render={<Button disabled={recover.isPending || preview.liveBusy} />}>
                   Open app
                 </SheetTrigger>
               ) : null}
@@ -373,7 +198,7 @@ export function DevicePage() {
                 <Button
                   variant="secondary"
                   nativeButton={false}
-                  disabled={iosAppLaunch.isPending}
+                  disabled={apps.iosAppLaunch.isPending}
                   render={
                     <Link
                       to="/tests/new"
@@ -381,9 +206,9 @@ export function DevicePage() {
                         ...(recordingContinuation?.appId
                           ? { app: recordingContinuation.appId }
                           : {}),
-                        target: target.data?.targetId ?? device.data.serial,
+                        target: preview.target.data?.targetId ?? device.data.serial,
                         targetKind: device.data.platform === "browser" ? "browser" : "device",
-                        ...(appIdentifier ? { originApplication: appIdentifier } : {}),
+                        ...(apps.appIdentifier ? { originApplication: apps.appIdentifier } : {}),
                       }}
                     />
                   }
@@ -425,9 +250,9 @@ export function DevicePage() {
                   disabled={device.isFetching}
                   onClick={async () => {
                     await device.refetch();
-                    await target.refetch();
-                    if (appIdentifier) await appLocales.refetch();
-                    setLiveAttempt((value) => value + 1);
+                    await preview.target.refetch();
+                    if (apps.appIdentifier) await appLocales.refetch();
+                    preview.reconnect();
                   }}
                 >
                   {device.isFetching ? "Checking…" : "Try again"}
@@ -453,22 +278,22 @@ export function DevicePage() {
           <div className="flex min-h-0 flex-1 flex-col gap-3">
             {deviceLivePreviewAvailable(device.data) ? (
               <DeviceLivePreview
-                browserTools={session.current?.browserTools}
-                inputScope={`${device.data.id}:${liveAttempt}:${browserContext?.sessionId ?? "native"}`}
+                browserTools={preview.session.current?.browserTools}
+                inputScope={`${device.data.id}:${preview.liveAttempt}:${preview.browserContext?.sessionId ?? "native"}`}
                 platform={device.data.platform}
-                canvas={canvas}
-                onCanvasChange={onCanvasChange}
-                target={target.data ?? undefined}
-                browserContext={browserContext}
-                status={liveStatus}
+                canvas={preview.canvas}
+                onCanvasChange={preview.onCanvasChange}
+                target={preview.target.data ?? undefined}
+                browserContext={preview.browserContext}
+                status={preview.liveStatus}
                 issue={
-                  visibleInputIssue?.message ??
-                  liveIssue ??
+                  preview.visibleInputIssue?.message ??
+                  preview.liveIssue ??
                   (recover.error ? "Couldn’t reconnect to the device." : undefined)
                 }
                 issueAction={
-                  visibleInputIssue ? (
-                    visibleInputIssue.reconnect ? (
+                  preview.visibleInputIssue ? (
+                    preview.visibleInputIssue.reconnect ? (
                       <Button
                         size="sm"
                         variant="secondary"
@@ -478,7 +303,7 @@ export function DevicePage() {
                         {recover.isPending ? "Reconnecting…" : "Reconnect"}
                       </Button>
                     ) : (
-                      <Button size="sm" variant="ghost" onClick={() => setInputIssue(undefined)}>
+                      <Button size="sm" variant="ghost" onClick={preview.dismissInputIssue}>
                         Dismiss
                       </Button>
                     )
@@ -493,25 +318,25 @@ export function DevicePage() {
                     </Button>
                   ) : undefined
                 }
-                busy={liveBusy || reconnecting}
-                busyLabel={reconnecting ? "Enabling control…" : busyLabel}
-                control={control}
+                busy={preview.liveBusy || reconnecting}
+                busyLabel={reconnecting ? "Enabling control…" : preview.busyLabel}
+                control={preview.control}
                 reconnect={() => {
                   recover.mutate();
                 }}
-                send={send}
-                pending={target.isPending}
+                send={preview.send}
+                pending={preview.target.isPending}
                 reconnecting={reconnecting}
                 talkBack={
                   device.data?.platform === "browser"
                     ? {
-                        ...talkBack,
+                        ...preview.talkBack,
                         inspection: {
-                          overlayItems: browserAccessibility?.review.items ?? [],
-                          bounds: browserAccessibility?.bounds,
+                          overlayItems: preview.browserAccessibility?.review.items ?? [],
+                          bounds: preview.browserAccessibility?.bounds,
                         },
                       }
-                    : talkBack
+                    : preview.talkBack
                 }
               />
             ) : (
@@ -561,19 +386,15 @@ export function DevicePage() {
                             label="App"
                             service={deviceService}
                             serial={device.data.serial}
-                            value={appIdentifier}
+                            value={apps.appIdentifier}
                             onChange={(value) => {
-                              setAppIdentifier(value);
-                              setLocaleSuccess(undefined);
-                              localeSelectionRef.current = {
-                                serial: device.data!.serial,
-                                packageName: value,
-                              };
+                              apps.setAppIdentifier(value);
+                              selectApp(value);
                             }}
-                            onOpened={() => setLiveAttempt((value) => value + 1)}
+                            onOpened={preview.reconnect}
                           />
                         </div>
-                        {appIdentifier && appLanguagesSupported ? (
+                        {apps.appIdentifier && appLanguagesSupported ? (
                           appLocales.isPending ? (
                             <p className="text-sm text-muted-foreground" role="status">
                               Loading supported languages…
@@ -597,7 +418,7 @@ export function DevicePage() {
                                 value={
                                   localeChange.isPending &&
                                   localeChange.variables.serial === device.data.serial &&
-                                  localeChange.variables.packageName === appIdentifier
+                                  localeChange.variables.packageName === apps.appIdentifier
                                     ? localeChange.variables.locale
                                     : supportedLocaleChoice(
                                         appLocales.data.currentLocale,
@@ -609,17 +430,7 @@ export function DevicePage() {
                                   value: locale,
                                   label: localeLabel(locale),
                                 }))}
-                                onValueChange={(locale) => {
-                                  localeSelectionRef.current = {
-                                    serial: device.data!.serial,
-                                    packageName: appIdentifier,
-                                  };
-                                  localeChange.mutate({
-                                    locale,
-                                    serial: device.data!.serial,
-                                    packageName: appIdentifier,
-                                  });
-                                }}
+                                onValueChange={changeLocale}
                                 disabled={localeChange.isPending}
                               />
                               {localeChange.isPending ? (
@@ -651,29 +462,15 @@ export function DevicePage() {
                   deviceService.launchApp ? (
                     <IOSAppLaunchForm
                       deviceName={device.data.name}
-                      identifier={iosAppDraft}
-                      relaunch={iosRelaunch}
-                      pending={iosAppLaunch.isPending}
-                      error={iosAppLaunch.error}
-                      launched={iosAppLaunch.data}
-                      installedApps={iosInstalledApps}
-                      onIdentifierChange={(value) => {
-                        if (iosAppLaunch.isPending) return;
-                        setIosAppDraft(value);
-                        iosAppLaunch.reset();
-                      }}
-                      onRelaunchChange={setIosRelaunch}
-                      onLaunch={(name = iosAppDraft) => {
-                        if (!name.trim() || iosAppLaunch.isPending) return;
-                        forgetNativeAppLaunch(deviceService, device.data!.serial);
-                        iosAppLaunch.mutate({
-                          service: deviceService,
-                          deviceId,
-                          serial: device.data!.serial,
-                          app: name.trim(),
-                          relaunch: iosRelaunch,
-                        });
-                      }}
+                      identifier={apps.iosAppDraft}
+                      relaunch={apps.iosRelaunch}
+                      pending={apps.iosAppLaunch.isPending}
+                      error={apps.iosAppLaunch.error}
+                      launched={apps.iosAppLaunch.data}
+                      installedApps={apps.iosInstalledApps}
+                      onIdentifierChange={apps.updateIosApp}
+                      onRelaunchChange={apps.setIosRelaunch}
+                      onLaunch={apps.launch}
                     />
                   ) : null}
                 </aside>
@@ -684,15 +481,4 @@ export function DevicePage() {
       </WorkbenchPage>
     </Sheet>
   );
-}
-
-function friendlyLiveIssue(message: string): string {
-  if (/failed to fetch|networkerror|load failed|browser device is not open/iu.test(message)) {
-    return "Relay lost the connection. Reconnect to restore the live view.";
-  }
-  if (/locked|unlock|view only/iu.test(message)) return "Unlock the device, then reconnect.";
-  if (/packet|transport|codec|decode|base64|operation|targetid/iu.test(message)) {
-    return "Relay could not show the live view. Keep the device connected, then reconnect.";
-  }
-  return message;
 }

@@ -639,7 +639,7 @@ async function renderRun(
 
 async function settle() {
   for (let index = 0; index < 5; index++) {
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
   }
 }
 
@@ -1504,7 +1504,7 @@ describe("Run and report", () => {
     expect(history.location.pathname).toBe("/runs/run-1");
     expect(document.body.textContent).toContain("Replay queued");
 
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 1_650))));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 1_650)));
     await settle();
     expect(history.location.pathname).toBe("/runs/run-1");
     expect(document.body.textContent).toContain("Replay completed");

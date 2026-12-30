@@ -1,3 +1,4 @@
+import { useBatchTriage } from "./use-batch-triage";
 import { BatchReviewWorkspace } from "./batch-review-workspace";
 /** @jsxImportSource react */
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@relay/ui-react/components/tabs";
@@ -9,16 +10,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { LibraryPage, PageHeader } from "../components/page-layout";
 import { EmptyState } from "../components/product-patterns";
 import { IssueDraftButton } from "../components/issue-draft-button";
-import {
-  batchReviewNotesKey,
-  parseBatchReviewNotes,
-  appendBatchReviewNote,
-  type BatchReviewNote,
-} from "../data/batch-review-notes";
+import { batchReviewNotesKey, appendBatchReviewNote } from "../data/batch-review-notes";
 import {
   batchRerunRequest,
-  batchTriageKeyboardCommand,
-  batchTriageMutation,
   isBatchCaseRerunnable,
   resolveTriageActor,
   selectedClusterCaseIds,
@@ -64,9 +58,6 @@ function BatchDocument({ batchId }: { batchId: string }) {
   const [selectedCases, setSelectedCases] = useState<Set<string>>(() => new Set());
   const [selectedClusters, setSelectedClusters] = useState<Set<string>>(() => new Set());
   const [downloadUrl, setDownloadUrl] = useState<string>();
-  const [actorId, setActorId] = useState<string>();
-  const [noteOpen, setNoteOpen] = useState(false);
-  const [notes, setNotes] = useState<readonly BatchReviewNote[]>([]);
   const batch = useQuery({
     queryKey: ["run-across", "batch", batchId],
     queryFn: () => runAcrossService.getReport(batchId),
@@ -132,11 +123,6 @@ function BatchDocument({ batchId }: { batchId: string }) {
       await refreshBatch();
     },
   });
-  const triage = useMutation({
-    mutationFn: (input: Parameters<typeof runAcrossService.triage>[1]) =>
-      runAcrossService.triage(batchId, input),
-    onSuccess: () => refreshBatch(),
-  });
   const active = report?.status === "pilot-running" || report?.status === "running";
   const findings = useQuery({
     queryKey: ["run-across", "batch", batchId, "findings"],
@@ -190,50 +176,16 @@ function BatchDocument({ batchId }: { batchId: string }) {
     setSelectedCases((current) => new Set([...current].filter((id) => eligible.has(id))));
   }, [batchId, report]);
 
-  useEffect(() => {
-    void Promise.resolve(platform.getServerConnection?.()).then((connection) => {
-      if (connection?.actorId) setActorId(connection.actorId);
-    });
-  }, [platform]);
-  useEffect(() => {
-    void Promise.resolve(platform.storage.get(batchReviewNotesKey(batchId)))
-      .then((raw) => setNotes(parseBatchReviewNotes(raw)))
-      .catch(() => setNotes([]));
-  }, [batchId, platform]);
-
   const selectedCaseIds = useMemo(
     () => [...selectedCases, ...selectedClusterCases],
     [selectedCases, selectedClusterCases],
   );
 
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      const command = batchTriageKeyboardCommand({
-        key: event.key,
-        metaKey: event.metaKey,
-        ctrlKey: event.ctrlKey,
-        altKey: event.altKey,
-        repeat: event.repeat,
-        defaultPrevented: event.defaultPrevented,
-        isComposing: event.isComposing,
-        overlayOpen: noteOpen,
-        pending: triage.isPending,
-        target: event.target,
-        selectedCaseIds,
-        actorId,
-      });
-      if (!command) return;
-      event.preventDefault();
-      if (command.kind === "note") {
-        setNoteOpen(true);
-        return;
-      }
-      const mutation = batchTriageMutation(command);
-      if (mutation) triage.mutate(mutation);
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [actorId, noteOpen, selectedCaseIds, triage]);
+  const { triage, notes, setNotes, noteOpen, setNoteOpen, actorId } = useBatchTriage(
+    batchId,
+    selectedCaseIds,
+    refreshBatch,
+  );
 
   useEffect(
     () => () => {

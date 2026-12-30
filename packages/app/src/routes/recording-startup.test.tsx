@@ -26,7 +26,7 @@ afterEach(async () => {
 });
 async function settle() {
   for (let index = 0; index < 5; index++)
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 }
 function button(label: string) {
   const found = [...document.querySelectorAll("button")].find(

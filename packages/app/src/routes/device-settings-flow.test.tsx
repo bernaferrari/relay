@@ -230,7 +230,7 @@ async function renderPath(
 
 async function settle() {
   for (let index = 0; index < 5; index++) {
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
   }
 }
 
@@ -239,7 +239,7 @@ async function until(condition: () => boolean, timeoutMs = 2_000) {
   const started = Date.now();
   while (!condition()) {
     if (Date.now() - started > timeoutMs) throw new Error("Timed out waiting for the page");
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 10))));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 10)));
   }
 }
 
@@ -664,7 +664,7 @@ describe("Devices", () => {
 
       await renderPath("/devices/ipad", { productService });
       if (initialDiscovery === "failed") {
-        await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 1_100))));
+        await act(() => new Promise<void>((resolve) => setTimeout(resolve, 1_100)));
         await settle();
       }
       const initialConnections = connections;
@@ -727,7 +727,7 @@ describe("Devices", () => {
       throw new TypeError("Failed to fetch");
     };
     await click(document.querySelector<HTMLButtonElement>('button[aria-label="Check again"]')!);
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 1_100))));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 1_100)));
     await settle();
     const row = [...document.querySelectorAll('[data-slot="device-row"]')].find((item) =>
       item.textContent?.includes("Design iPad"),
@@ -750,7 +750,7 @@ describe("Devices", () => {
       },
     };
     await renderPath("/devices", { deviceService: service });
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 1_100))));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 1_100)));
     await settle();
 
     const recovery = document.querySelector('[data-slot="recovery-centered"]');
@@ -913,7 +913,7 @@ describe("Devices", () => {
       await click(button("Launch app"));
 
       expect(preview.previews).toHaveLength(2);
-      expect(preview.previews[0].closed).toBe(true);
+      expect(preview.previews[0]?.closed).toBe(true);
       expect(document.querySelector('aside[aria-label="Device controls"]')).toBeNull();
       const record = [...document.querySelectorAll<HTMLAnchorElement>("a")].find(
         (candidate) => candidate.textContent?.trim() === "Record test",

@@ -22,7 +22,10 @@ vi.mock("@relay/product/recording-journey", () => ({
 }));
 
 const state = { status: "reviewing", targets: [] } as ProductRecordingState;
-const interaction = { kind: "screenshot", label: "Language settings" } as const;
+const interaction = {
+  kind: "screenshot",
+  label: "Language settings",
+} as const satisfies AuthoringInteraction;
 const platform = { platform: "web", storage: {} } as never;
 
 describe("recording edit adapter", () => {
@@ -670,10 +673,6 @@ describe("recording edit adapter", () => {
     ).resolves.toMatchObject({ outcome: "acknowledged", review });
   });
 });
-
-// Keep this assertion close to the adapter tests so a future protocol edit
-// change cannot silently make the React adapter's interaction input unsafe.
-void (interaction satisfies AuthoringInteraction);
 
 it("live recording preserves only typed pre-dispatch recovery", async () => {
   const service = createRecordingProductService(platform);

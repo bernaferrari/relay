@@ -1,3 +1,4 @@
+import { fixtureAt } from "../fixture-at";
 /** @jsxImportSource react */
 import type { RunTestStepEvidence } from "@relay/protocol";
 import { act, type ComponentProps } from "react";
@@ -276,14 +277,14 @@ describe("RunWorkbench", () => {
     const screenshots = report.evidence.find((section) => section.id === "screenshot")!;
     const cart = screenshots.items.find((item) => item.id === "cart")!;
     const original = { ...cart };
-    const step = report.timeline[0];
+    const step = fixtureAt(report.timeline, 0);
     const originalPaths = step.framePaths;
     Object.assign(cart, { phase: "before" });
     const after = { ...cart, id: "cart-after", title: "Cart after", phase: "after" as const };
     const items = screenshots.items as (typeof cart)[];
     items.push(after);
     step.framePaths = ["cart", "cart-after"];
-    const joined = stepEvidence[0].evidence.framePaths as string[];
+    const joined = fixtureAt(stepEvidence, 0).evidence.framePaths as string[];
     joined.push("cart-after");
     try {
       const host = render(0);
@@ -432,7 +433,12 @@ describe("RunWorkbench", () => {
       ...report,
       timeline: [
         ...report.timeline,
-        { ...report.timeline[1], id: "second-failure", index: 3, state: "failed" as const },
+        {
+          ...fixtureAt(report.timeline, 1),
+          id: "second-failure",
+          index: 3,
+          state: "failed" as const,
+        },
       ],
     };
     const selected: number[] = [];

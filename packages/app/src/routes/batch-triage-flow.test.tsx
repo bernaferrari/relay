@@ -113,7 +113,7 @@ async function render(service: RunAcrossProductService, runService?: RunProductS
     );
   });
   for (let index = 0; index < 8; index += 1) {
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
   }
   return history;
 }
@@ -237,7 +237,7 @@ describe("Batch review controls", () => {
     // Memory history changes before the new document has mounted. Resolve the
     // old download only once this fixture observes the next Plan's own read.
     await vi.waitFor(async () => {
-      await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
       expect(getReport).toHaveBeenCalledWith("batch-2");
     });
     await act(async () => finish(new Blob(["old-plan"])));
@@ -259,7 +259,7 @@ describe("Batch review controls", () => {
     );
     if (!resolve) throw new Error("Resolve action not found");
     await act(async () => resolve.click());
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
     expect(triage).toHaveBeenCalledWith("batch-1", {
       caseIds: ["login-ios"],
       triageStatus: "resolved",
@@ -341,66 +341,72 @@ describe("Batch review controls", () => {
     expect(workbench?.getAttribute("href")).toBe("/runs/run-1?reportView=captures");
   });
 
-  it("assigns the authenticated actor from the visible control, not the me placeholder", async () => {
-    const triage = vi.fn(async () => report);
-    await render({
-      getReport: async () => report,
-      getFailureClusters: async () => ({ campaignId: "batch-1", clusters: [] }),
-      getFindings: async () => ({
-        schemaVersion: 1,
-        batchId: "batch-1",
-        locales: ["en"],
-        analysis: {
+  it.each(["button", "keyboard"])(
+    "assigns the selected case to the authenticated actor via the %s",
+    async (method) => {
+      const triage = vi.fn(async () => report);
+      await render({
+        getReport: async () => report,
+        getFailureClusters: async () => ({ campaignId: "batch-1", clusters: [] }),
+        getFindings: async () => ({
           schemaVersion: 1,
-          sessionId: "s1",
-          generatedAt: 1,
-          baselineLocale: "en",
-          findings: [],
-          critical: 0,
-          warnings: 0,
-          affectedScreens: 0,
-        },
-        coverage: { frames: 0, inspectedFrames: 0 },
-        cases: [],
-      }),
-      triage,
-    } as unknown as RunAcrossProductService);
+          batchId: "batch-1",
+          locales: ["en"],
+          analysis: {
+            schemaVersion: 1,
+            sessionId: "s1",
+            generatedAt: 1,
+            baselineLocale: "en",
+            findings: [],
+            critical: 0,
+            warnings: 0,
+            affectedScreens: 0,
+          },
+          coverage: { frames: 0, inspectedFrames: 0 },
+          cases: [],
+        }),
+        triage,
+      } as unknown as RunAcrossProductService);
 
-    expect(document.body.textContent).toContain("QA bug, not a pass");
-    expect(document.body.textContent).toContain("must appear here as a finding");
-    expect(document.body.textContent).not.toContain("No findings. Passing cases");
-    expect(document.body.textContent).toContain("Check browser sign-ins");
-    // Findings never offer a reference (baseline) decision.
-    expect(document.body.textContent).not.toContain("Use as new reference");
-    // Review ownership controls appear once a case is selected.
-    expect(document.body.textContent).not.toContain("Assign to me");
-    const checkbox = document.querySelector<HTMLButtonElement>(
-      '[role="checkbox"][aria-label^="Select case 1:"]',
-    );
-    if (!checkbox) throw new Error("Case checkbox not found");
-    await act(async () => checkbox.click());
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
-    const reviewStatus = document.querySelector('[aria-label="Review status"]');
-    expect(reviewStatus).not.toBeNull();
-    expect(reviewStatus).not.toBeInstanceOf(HTMLSelectElement);
-    expect(document.body.textContent).toContain("Add note");
-    const assign = [...document.querySelectorAll("button")].find(
-      (button) => button.textContent?.trim() === "Assign to me",
-    );
-    if (!(assign instanceof HTMLButtonElement)) throw new Error("Assign to me not found");
-    await act(async () => assign.click());
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
-    expect(triage).toHaveBeenCalledTimes(1);
-    expect(triage.mock.calls).toEqual([
-      [
-        "batch-1",
-        {
-          caseIds: [expect.stringMatching(/ios$/u)],
-          assignee: "human:qa",
-        },
-      ],
-    ]);
-  });
+      expect(document.body.textContent).toContain("QA bug, not a pass");
+      expect(document.body.textContent).toContain("must appear here as a finding");
+      expect(document.body.textContent).not.toContain("No findings. Passing cases");
+      expect(document.body.textContent).toContain("Check browser sign-ins");
+      // Findings never offer a reference (baseline) decision.
+      expect(document.body.textContent).not.toContain("Use as new reference");
+      // Review ownership controls appear once a case is selected.
+      expect(document.body.textContent).not.toContain("Assign to me");
+      const checkbox = document.querySelector<HTMLButtonElement>(
+        '[role="checkbox"][aria-label^="Select case 1:"]',
+      );
+      if (!checkbox) throw new Error("Case checkbox not found");
+      await act(async () => checkbox.click());
+      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+      const reviewStatus = document.querySelector('[aria-label="Review status"]');
+      expect(reviewStatus).not.toBeNull();
+      expect(reviewStatus).not.toBeInstanceOf(HTMLSelectElement);
+      expect(document.body.textContent).toContain("Add note");
+      const assign = [...document.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Assign to me",
+      );
+      if (!(assign instanceof HTMLButtonElement)) throw new Error("Assign to me not found");
+      await act(async () => {
+        if (method === "button") assign.click();
+        else window.dispatchEvent(new KeyboardEvent("keydown", { key: "a" }));
+      });
+      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+      expect(triage).toHaveBeenCalledTimes(1);
+      expect(triage.mock.calls).toEqual([
+        [
+          "batch-1",
+          {
+            caseIds: [expect.stringMatching(/ios$/u)],
+            assignee: "human:qa",
+          },
+        ],
+      ]);
+    },
+  );
 
   it("shows HARNESS_FAILURE for cancelled SOS cells instead of an empty Findings page", async () => {
     await render({
@@ -470,7 +476,7 @@ describe("Batch review controls", () => {
     expect(document.body.textContent).toContain("Infra");
     expect(document.body.textContent).not.toContain("Recorded as a product issue");
     await act(async () => reject.click());
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
     expect(document.body.textContent).toContain("Rejected as not a product failure this run");
     expect(document.body.textContent).toContain("does not accept a new visual baseline");
     const recordedReject = [...document.querySelectorAll("button")].find(
@@ -636,7 +642,7 @@ describe("Batch review controls", () => {
     );
     if (!(accept instanceof HTMLButtonElement)) throw new Error("Looks correct not found");
     await act(async () => accept.click());
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
     expect(reviewCaptures).toHaveBeenCalledTimes(1);
     expect(reviewCaptures.mock.calls[0]).toEqual([
       "batch-1",

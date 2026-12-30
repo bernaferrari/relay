@@ -1,3 +1,7 @@
+import { RunStepList } from "./run-step-list";
+import { runTimeline } from "./run-timeline";
+import { RunPlaybackBar } from "./run-playback-bar";
+import { useRunCaptureReview, type CaptureReviewProps } from "./use-run-capture-review";
 import { RunViewTabs } from "../components/run-view-tabs";
 import { TestWorkspace } from "../components/test-workspace";
 import { RunFrameList } from "./run-frame-list";
@@ -12,8 +16,7 @@ import { ReportVideoInspector } from "../components/report-video-inspector";
 import { Button } from "@relay/ui-react/components/button";
 import { Tabs, TabsContent } from "@relay/ui-react/components/tabs";
 import { ScrollArea } from "@relay/ui-react/components/scroll-area";
-import { Check, Circle, CircleAlert, Play, Pause, ChevronLeft, ChevronRight } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { framePathsForTraceStep, type ProductRunReportOverview } from "../data/run-product-service";
 import { CaptureReviewDecisions } from "./capture-review-decisions";
 import { CaptureDetails } from "./run-capture-details";
@@ -24,14 +27,122 @@ import {
   timelineStateLabel,
   type RunPanel,
 } from "./run-workbench-presentation";
-import { selectRunCaptureFrames } from "./run-capture-selection";
-import {
-  type CaptureReviewAction,
-  type CaptureReviewItem,
-  captureReviewQueueItemKey,
-} from "@relay/protocol";
 
 type Report = ProductRunReportOverview;
+
+function UnlinkedRunEvidence({ report }: { report: Report }) {
+  return (
+    <section
+      className="overflow-hidden rounded-xl border border-border bg-card"
+      aria-label="Run workbench"
+    >
+      <header className="border-b border-border px-5 py-4">
+        <h2 className="text-sm font-semibold">Available evidence</h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          This Run has no saved step timeline. These artifacts belong to the Run; they cannot be
+          attributed to a specific step.
+        </p>
+      </header>
+      <StepMedia
+        key={report.runId}
+        frames={
+          report.evidence
+            .find((section) => section.id === "screenshot")
+            ?.items.filter((item) => item.media) ?? []
+        }
+        unlinked
+      />
+      {report.video ? (
+        <div className="border-t border-border p-5">
+          {report.traceSteps?.length ? (
+            <RunVideoPanel report={report} video={report.video} />
+          ) : (
+            <ReportVideoInspector video={report.video} diagnostics={report.diagnostics} />
+          )}
+        </div>
+      ) : null}
+      {report.evidence
+        .filter((section) => section.id !== "screenshot" && section.items.length)
+        .map((section) => (
+          <section className="border-t border-border p-5" key={section.id}>
+            <h3 className="text-sm font-semibold">{section.label}</h3>
+            {section.summary ? (
+              <p className="mt-1 text-sm text-muted-foreground">{section.summary}</p>
+            ) : null}
+            <ul className="mt-3 grid gap-3">
+              {section.items.map((item) => (
+                <li key={item.id} className="text-sm">
+                  <p>{item.title}</p>
+                  {item.detail ? <p className="mt-1 text-muted-foreground">{item.detail}</p> : null}
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+    </section>
+  );
+}
+
+function runStepEvidence(report: Report, selectedStepIndex: number) {
+  const step = report.timeline[selectedStepIndex] ?? report.timeline[0];
+  const authoredFrames = framePathsForTraceStep(
+    report.stepEvidence,
+    step?.id ?? selectedStepIndex,
+    step?.index,
+  );
+  const framePaths = new Set(authoredFrames.length ? authoredFrames : (step?.framePaths ?? []));
+  const frames =
+    report.evidence
+      .find((section) => section.id === "screenshot")
+      ?.items.filter((item) => framePaths.has(item.id) && item.media) ?? [];
+  const beforeFrame = report.evidence
+    .find((section) => section.id === "screenshot")
+    ?.items.find((item) => item.id === step?.beforeFramePath && item.media);
+  const actionFrames =
+    beforeFrame && frames.length > 0
+      ? [
+          { ...beforeFrame, title: "Before action · previous saved frame" },
+          ...frames.filter((item) => item.id !== beforeFrame.id),
+        ]
+      : frames;
+  return { step, actionFrames };
+}
+
+function useStepPlayback({
+  report,
+  selectedStepIndex,
+  onSelectStep,
+  requestedPanel,
+  view,
+}: {
+  report: Report;
+  selectedStepIndex: number;
+  onSelectStep(index: number): void;
+  requestedPanel: RunPanel;
+  view?: string;
+}) {
+  const [showSetup, setShowSetup] = useState(false);
+  const timeline = runTimeline(report.timeline, selectedStepIndex, showSetup);
+  function toggleSetup() {
+    setShowSetup(!timeline.setupVisible);
+    if (timeline.setupVisible && timeline.selectedIsSetup && timeline.firstNonSetup >= 0)
+      onSelectStep(timeline.firstNonSetup);
+  }
+  const [playing, setPlaying] = useState(false);
+  useEffect(() => {
+    if (!playing || requestedPanel === "captures" || (view ?? requestedPanel) === "video") return;
+    const timer = setTimeout(() => {
+      if (selectedStepIndex >= report.timeline.length - 1) setPlaying(false);
+      else onSelectStep(selectedStepIndex + 1);
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [playing, selectedStepIndex, report.timeline.length, onSelectStep, requestedPanel, view]);
+  function togglePlayback() {
+    if (!playing && selectedStepIndex === report.timeline.length - 1) onSelectStep(0);
+    setPlaying(!playing);
+  }
+  return { playing, pause: () => setPlaying(false), togglePlayback, timeline, toggleSetup };
+}
 
 export function RunWorkbench({
   report,
@@ -44,23 +155,13 @@ export function RunWorkbench({
   captureIndex,
   onCaptureChange,
   onReviewCapture,
-}: {
-  report: Report;
+}: CaptureReviewProps & {
   view?: string;
   onViewChange?(view: string): void;
-  captureIndex?: number;
-  onCaptureChange?(index: number): void;
   selectedStepIndex: number;
   failureNotice?: ReactNode;
   footer?: ReactNode;
   onSelectStep(index: number): void;
-  onReviewCapture?(input: {
-    captureId: string;
-    action: CaptureReviewAction;
-    imageSha256?: string;
-    note?: string;
-    expectedReviewVersion?: number;
-  }): Promise<void>;
   renderEvidence?(section: Report["evidence"][number]): ReactNode;
 }) {
   const [requestedPanel, setRequestedPanel] = useState<RunPanel>(() => initialRunPanel(report));
@@ -72,80 +173,17 @@ export function RunWorkbench({
     setRequestedPanel(value);
     onViewChange?.(value);
   };
-  const [localCapture, setLocalCapture] = useState<number>();
-  const [showMasks, setShowMasks] = useState(false);
-  const [reviewBusy, setReviewBusy] = useState(false);
-  const reviewInFlight = useRef(false);
-  const [reviewedItemKeys, setReviewedItemKeys] = useState<string[]>([]);
-  const [reviewError, setReviewError] = useState<string>();
-  const requestedCapture =
-    Number.isInteger(captureIndex) && captureIndex! >= 0 ? captureIndex! : localCapture;
-  const setSelectedCapture = (index: number) => {
-    setLocalCapture(index);
-    onCaptureChange?.(index);
-  };
-  const [showSetup, setShowSetup] = useState(false);
-  const setupCount = report.timeline.filter((item) => item.phase === "setup").length;
-  const setupVisible =
-    showSetup ||
-    setupCount === report.timeline.length ||
-    report.timeline[selectedStepIndex]?.phase === "setup";
-  const visibleIndexes = report.timeline.flatMap((item, index) =>
-    item.phase !== "setup" || setupVisible ? [index] : [],
-  );
-  const { reviewItems, destFrames, listedFrames, reviewMode, selectedCapture, selectedReview } =
-    selectRunCaptureFrames(report, requestedCapture);
-  const reviewCaptures = async (
-    action: CaptureReviewAction,
-    items: CaptureReviewItem[],
-    note?: string,
-  ) => {
-    if (!onReviewCapture || reviewInFlight.current) return false;
-    reviewInFlight.current = true;
-    setReviewBusy(true);
-    const saved: string[] = [];
-    setReviewedItemKeys([]);
-    setReviewError(undefined);
-    try {
-      for (const item of items) {
-        await onReviewCapture({
-          captureId: item.captureId,
-          action,
-          ...(item.imageSha256 ? { imageSha256: item.imageSha256 } : {}),
-          ...(item.reviewVersion !== undefined
-            ? { expectedReviewVersion: item.reviewVersion }
-            : {}),
-          ...(note ? { note } : {}),
-        });
-        saved.push(captureReviewQueueItemKey(item));
-        setReviewedItemKeys([...saved]);
-      }
-      return true;
-    } catch (error) {
-      setReviewError(
-        `${saved.length} of ${items.length} decisions saved. ${error instanceof Error ? error.message : "Save was not confirmed. Refresh before retrying."}`,
-      );
-      return false;
-    } finally {
-      reviewInFlight.current = false;
-      setReviewBusy(false);
-    }
-  };
-  const capture = reviewMode
-    ? destFrames.find((item) => item.id === selectedReview?.framePath)
-    : listedFrames[selectedCapture];
-  const [playing, setPlaying] = useState(false);
-  useEffect(() => {
-    if (!playing || requestedPanel === "captures" || (view ?? requestedPanel) === "video") return;
-    const timer = setTimeout(() => {
-      if (selectedStepIndex >= report.timeline.length - 1) setPlaying(false);
-      else onSelectStep(selectedStepIndex + 1);
-    }, 1000);
-    return () => clearTimeout(timer);
-  }, [playing, selectedStepIndex, report.timeline.length, onSelectStep, requestedPanel, view]);
+  const captures = useRunCaptureReview({ report, captureIndex, onCaptureChange, onReviewCapture });
+  const { playing, pause, togglePlayback, timeline, toggleSetup } = useStepPlayback({
+    report,
+    selectedStepIndex,
+    onSelectStep,
+    requestedPanel,
+    view,
+  });
   const logs = report.evidence.find((section) => section.id === "logs")?.items ?? [];
   const network = report.evidence.find((section) => section.id === "network");
-  const step = report.timeline[selectedStepIndex] ?? report.timeline[0];
+  const { step, actionFrames } = runStepEvidence(report, selectedStepIndex);
   const hasChecks = Boolean(step?.expected?.trim());
   const requestedView = [
     "steps",
@@ -164,90 +202,17 @@ export function RunWorkbench({
     (panel !== "steps" && panel !== "performance" && previewSource === "captures");
   const reviewItemForFrame = (frameId?: string) => {
     const matches = frameId
-      ? reviewItems.filter((item) => item.framePath === frameId && item.status !== "missing")
+      ? captures.reviewItems.filter(
+          (item) => item.framePath === frameId && item.status !== "missing",
+        )
       : [];
-    return showingCapture && selectedReview && matches.includes(selectedReview)
-      ? selectedReview
+    return showingCapture && captures.selectedReview && matches.includes(captures.selectedReview)
+      ? captures.selectedReview
       : matches.length === 1
         ? matches[0]
         : undefined;
   };
-  const authoredFrames = framePathsForTraceStep(
-    report.stepEvidence,
-    step?.id ?? selectedStepIndex,
-    step?.index,
-  );
-  const framePaths = new Set(authoredFrames.length ? authoredFrames : (step?.framePaths ?? []));
-  const failureIndexes = report.timeline.flatMap((item, index) =>
-    item.state === "failed" ? [index] : [],
-  );
-  const frames =
-    report.evidence
-      .find((section) => section.id === "screenshot")
-      ?.items.filter((item) => framePaths.has(item.id) && item.media) ?? [];
-  const beforeFrame = report.evidence
-    .find((section) => section.id === "screenshot")
-    ?.items.find((item) => item.id === step?.beforeFramePath && item.media);
-  const actionFrames =
-    beforeFrame && frames.length > 0
-      ? [
-          { ...beforeFrame, title: "Before action · previous saved frame" },
-          ...frames.filter((item) => item.id !== beforeFrame.id),
-        ]
-      : frames;
-  if (!step)
-    return (
-      <section
-        className="overflow-hidden rounded-xl border border-border bg-card"
-        aria-label="Run workbench"
-      >
-        <header className="border-b border-border px-5 py-4">
-          <h2 className="text-sm font-semibold">Available evidence</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            This Run has no saved step timeline. These artifacts belong to the Run; they cannot be
-            attributed to a specific step.
-          </p>
-        </header>
-        <StepMedia
-          key={report.runId}
-          frames={
-            report.evidence
-              .find((section) => section.id === "screenshot")
-              ?.items.filter((item) => item.media) ?? []
-          }
-          unlinked
-        />
-        {report.video ? (
-          <div className="border-t border-border p-5">
-            {report.traceSteps?.length ? (
-              <RunVideoPanel report={report} video={report.video} />
-            ) : (
-              <ReportVideoInspector video={report.video} diagnostics={report.diagnostics} />
-            )}
-          </div>
-        ) : null}
-        {report.evidence
-          .filter((section) => section.id !== "screenshot" && section.items.length)
-          .map((section) => (
-            <section className="border-t border-border p-5" key={section.id}>
-              <h3 className="text-sm font-semibold">{section.label}</h3>
-              {section.summary ? (
-                <p className="mt-1 text-sm text-muted-foreground">{section.summary}</p>
-              ) : null}
-              <ul className="mt-3 grid gap-3">
-                {section.items.map((item) => (
-                  <li key={item.id} className="text-sm">
-                    <p>{item.title}</p>
-                    {item.detail ? (
-                      <p className="mt-1 text-muted-foreground">{item.detail}</p>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))}
-      </section>
-    );
+  if (!step) return <UnlinkedRunEvidence report={report} />;
   const selectView = (value: string) =>
     value === "story" ? onViewChange?.("story") : setPanel(value as typeof panel);
   return (
@@ -287,108 +252,48 @@ export function RunWorkbench({
             layout={panel === "performance" ? "balanced" : "sidebar"}
             preview={
               <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-stage">
-                <div className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 px-4 text-xs text-muted-foreground">
-                  <span>
-                    {showingCapture
-                      ? `Screenshot ${selectedCapture + 1} of ${reviewMode ? reviewItems.length : listedFrames.length}`
-                      : step.phase === "test"
-                        ? `Test step ${report.timeline.slice(0, selectedStepIndex + 1).filter((item) => item.phase === "test").length} of ${report.timeline.filter((item) => item.phase === "test").length}`
-                        : `Step ${selectedStepIndex + 1} of ${report.timeline.length}`}
-                  </span>
-                  <div
-                    className="flex shrink-0 items-center gap-1"
-                    aria-label={showingCapture ? "Capture navigation" : "Step playback"}
-                  >
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      aria-label={showingCapture ? "Previous screenshot" : "Previous step"}
-                      disabled={(showingCapture ? selectedCapture : selectedStepIndex) === 0}
-                      onClick={() => {
-                        setPlaying(false);
-                        if (showingCapture) setSelectedCapture(selectedCapture - 1);
-                        else onSelectStep(selectedStepIndex - 1);
-                      }}
-                    >
-                      <ChevronLeft />
-                    </Button>
-                    {!showingCapture ? (
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        onClick={() => {
-                          if (!playing && selectedStepIndex === report.timeline.length - 1)
-                            onSelectStep(0);
-                          setPlaying(!playing);
-                        }}
-                        aria-label={playing ? "Pause step playback" : "Play steps"}
-                      >
-                        {playing ? <Pause /> : <Play />}
-                      </Button>
-                    ) : null}
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      aria-label={showingCapture ? "Next screenshot" : "Next step"}
-                      disabled={
-                        showingCapture
-                          ? selectedCapture ===
-                            (reviewMode ? reviewItems.length : listedFrames.length) - 1
-                          : selectedStepIndex === report.timeline.length - 1
-                      }
-                      onClick={() => {
-                        setPlaying(false);
-                        if (showingCapture) setSelectedCapture(selectedCapture + 1);
-                        else onSelectStep(selectedStepIndex + 1);
-                      }}
-                    >
-                      <ChevronRight />
-                    </Button>
-                  </div>
-                  {!showingCapture && failureIndexes.length > 1 ? (
-                    <div className="flex items-center gap-1" aria-label="Failure navigation">
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        aria-label="Previous failure"
-                        disabled={!failureIndexes.some((index) => index < selectedStepIndex)}
-                        onClick={() => {
-                          setPlaying(false);
-                          onSelectStep(
-                            failureIndexes.filter((index) => index < selectedStepIndex).at(-1)!,
-                          );
-                        }}
-                      >
-                        <ChevronLeft />
-                      </Button>
-                      <span className="text-xs">Failures</span>
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        aria-label="Next failure"
-                        disabled={!failureIndexes.some((index) => index > selectedStepIndex)}
-                        onClick={() => {
-                          setPlaying(false);
-                          onSelectStep(failureIndexes.find((index) => index > selectedStepIndex)!);
-                        }}
-                      >
-                        <ChevronRight />
-                      </Button>
-                    </div>
-                  ) : null}
-                </div>
+                {showingCapture ? (
+                  <RunPlaybackBar
+                    kind="captures"
+                    index={captures.selectedCapture}
+                    count={
+                      captures.reviewMode
+                        ? captures.reviewItems.length
+                        : captures.listedFrames.length
+                    }
+                    select={(index) => {
+                      pause();
+                      captures.setSelectedCapture(index);
+                    }}
+                  />
+                ) : (
+                  <RunPlaybackBar
+                    kind="steps"
+                    index={selectedStepIndex}
+                    count={report.timeline.length}
+                    timeline={timeline}
+                    playing={playing}
+                    select={(index) => {
+                      pause();
+                      onSelectStep(index);
+                    }}
+                    toggle={togglePlayback}
+                  />
+                )}
                 <StepMedia
-                  key={`${report.runId}:${showingCapture ? capture?.id : step.id}`}
-                  frames={showingCapture ? (capture ? [capture] : []) : actionFrames}
+                  key={`${report.runId}:${showingCapture ? captures.capture?.id : step.id}`}
+                  frames={
+                    showingCapture ? (captures.capture ? [captures.capture] : []) : actionFrames
+                  }
                   masks={
-                    showingCapture && showMasks && selectedReview?.masks?.length
-                      ? selectedReview.masks
+                    showingCapture && captures.showMasks && captures.selectedReview?.masks?.length
+                      ? captures.selectedReview.masks
                       : undefined
                   }
                   controls={
-                    !showingCapture && !actionFrames.length && listedFrames.length ? (
+                    !showingCapture && !actionFrames.length && captures.listedFrames.length ? (
                       <Button size="sm" variant="ghost" onClick={() => setPanel("captures")}>
-                        View all captures ({listedFrames.length})
+                        View all captures ({captures.listedFrames.length})
                       </Button>
                     ) : undefined
                   }
@@ -421,7 +326,7 @@ export function RunWorkbench({
                                 : `${timelineStateLabel(step.state)}${step.durationMs === undefined ? "" : ` · ${(step.durationMs / 1000).toFixed(1)}s`}`}
                             </p>
                           </div>
-                          {!showingCapture && reviewMode ? (
+                          {!showingCapture && captures.reviewMode ? (
                             <Button
                               variant="outline"
                               size="sm"
@@ -435,12 +340,12 @@ export function RunWorkbench({
                       );
                     return (
                       <div className="grid w-full gap-2">
-                        {reviewError ? (
+                        {captures.reviewError ? (
                           <p
                             role="alert"
                             className="rounded-lg bg-card px-3 py-2 text-sm text-destructive"
                           >
-                            {reviewError}
+                            {captures.reviewError}
                           </p>
                         ) : null}
                         <ReferenceCompareLine runId={report.runId} item={item} />
@@ -455,9 +360,9 @@ export function RunWorkbench({
                                   ? "More evidence requested"
                                   : "Awaiting your decision"
                           }
-                          busy={reviewBusy}
+                          busy={captures.reviewBusy}
                           onReview={(action, reviewNote) =>
-                            reviewCaptures(action, [item], reviewNote)
+                            captures.reviewCaptures(action, [item], reviewNote)
                           }
                         />
                       </div>
@@ -482,139 +387,37 @@ export function RunWorkbench({
                     />
                   ) : null}
                   {panel === "steps" ? (
-                    <aside className="flex min-h-0 min-w-0 flex-1 flex-col">
-                      <ScrollArea
-                        className="min-h-0 flex-1"
-                        viewportProps={{
-                          "aria-label": "Recorded steps",
-                          className: "overscroll-auto",
-                        }}
-                      >
-                        {setupCount && setupCount < report.timeline.length ? (
-                          <button
-                            type="button"
-                            className="mx-2 mt-2 flex min-h-10 items-center gap-2 rounded-md px-3 text-xs text-muted-foreground hover:bg-muted focus-visible:outline-2"
-                            aria-expanded={setupVisible}
-                            onClick={() => {
-                              setShowSetup(!setupVisible);
-                              if (
-                                setupVisible &&
-                                report.timeline[selectedStepIndex]?.phase === "setup"
-                              )
-                                onSelectStep(
-                                  report.timeline.findIndex((item) => item.phase !== "setup"),
-                                );
-                            }}
-                          >
-                            {setupVisible ? "Hide setup" : "Show setup"}
-                            <span className="tabular-nums">{setupCount} steps</span>
-                          </button>
-                        ) : null}
-                        <ol
-                          data-slot="test-readable-steps"
-                          className="grid list-none gap-1 p-2 pb-4"
-                        >
-                          {report.timeline.map((item, index) => {
-                            if (!visibleIndexes.includes(index)) return null;
-                            const Icon =
-                              item.state === "passed" || item.state === "recovered"
-                                ? Check
-                                : item.state === "failed"
-                                  ? CircleAlert
-                                  : Circle;
-                            return (
-                              <li key={item.id}>
-                                <button
-                                  type="button"
-                                  data-step-index={index}
-                                  aria-current={index === selectedStepIndex ? "step" : undefined}
-                                  aria-pressed={index === selectedStepIndex}
-                                  className={`relative grid min-h-12 w-full cursor-pointer grid-cols-[1rem_minmax(0,1fr)_1rem] items-center gap-3 rounded-md px-3 py-2.5 text-left transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring ${index === selectedStepIndex ? "bg-accent text-foreground ring-1 ring-inset ring-border" : "text-muted-foreground"}`}
-                                  onClick={() => onSelectStep(index)}
-                                  onKeyDown={(event) => {
-                                    const next =
-                                      event.key === "ArrowDown"
-                                        ? visibleIndexes[
-                                            Math.min(
-                                              visibleIndexes.length - 1,
-                                              visibleIndexes.indexOf(index) + 1,
-                                            )
-                                          ]
-                                        : event.key === "ArrowUp"
-                                          ? visibleIndexes[
-                                              Math.max(0, visibleIndexes.indexOf(index) - 1)
-                                            ]
-                                          : event.key === "Home"
-                                            ? visibleIndexes[0]
-                                            : event.key === "End"
-                                              ? visibleIndexes.at(-1)
-                                              : undefined;
-                                    if (next === undefined) return;
-                                    event.preventDefault();
-                                    onSelectStep(next);
-                                    const buttons = event.currentTarget
-                                      .closest("ol")
-                                      ?.querySelectorAll<HTMLButtonElement>("button[aria-pressed]");
-                                    Array.from(buttons ?? [])
-                                      .find((button) => button.dataset.stepIndex === String(next))
-                                      ?.focus();
-                                  }}
-                                >
-                                  <span className="text-xs tabular-nums">
-                                    {item.phase === "test"
-                                      ? report.timeline
-                                          .slice(0, index + 1)
-                                          .filter((step) => step.phase === "test").length
-                                      : index + 1}
-                                  </span>
-                                  <span className="min-w-0">
-                                    <strong className="flex items-center gap-2 text-sm font-medium leading-5">
-                                      <span>{item.title}</span>
-                                    </strong>
-                                    <span className="sr-only">
-                                      {timelineStateLabel(item.state)}
-                                    </span>
-                                  </span>
-                                  <Icon
-                                    aria-hidden="true"
-                                    className={`size-4 ${item.state === "failed" ? "text-destructive" : item.state === "passed" ? "text-success-foreground" : ""}`}
-                                  />
-                                </button>
-                                {index === selectedStepIndex &&
-                                item.state === "failed" &&
-                                index === failureIndexes.at(-1) &&
-                                failureNotice ? (
-                                  <div className="pt-0.5">{failureNotice}</div>
-                                ) : null}
-                              </li>
-                            );
-                          })}
-                        </ol>
-                      </ScrollArea>
-                    </aside>
+                    <RunStepList
+                      timeline={timeline}
+                      selectedStepIndex={selectedStepIndex}
+                      onSelectStep={onSelectStep}
+                      onToggleSetup={toggleSetup}
+                      failureNotice={failureNotice}
+                    />
                   ) : null}
                   <ScrollArea
                     className={panel === "steps" ? "hidden" : "min-h-0 flex-1"}
                     viewportProps={{ "aria-label": "Step report", className: "overscroll-auto" }}
                   >
                     {panel === "captures" ? (
-                      reviewMode && report.captureReview ? (
+                      captures.reviewMode && report.captureReview ? (
                         <CaptureReviewPanel
-                          queue={{ ...report.captureReview, items: reviewItems }}
+                          queue={{ ...report.captureReview, items: captures.reviewItems }}
                           showImage={false}
                           fallbackTitle={report.title}
-                          frames={destFrames}
-                          selectedIndex={selectedCapture}
-                          onSelect={setSelectedCapture}
-                          busy={reviewBusy}
-                          reviewedItemKeys={reviewedItemKeys}
+                          frames={captures.destFrames}
+                          selectedIndex={captures.selectedCapture}
+                          onSelect={captures.setSelectedCapture}
+                          busy={captures.reviewBusy}
+                          reviewedItemKeys={captures.reviewedItemKeys}
                           onReviewMany={
                             onReviewCapture
-                              ? (action, items, note) => reviewCaptures(action, items, note)
+                              ? (action, items, note) =>
+                                  captures.reviewCaptures(action, items, note)
                               : undefined
                           }
-                          showMasks={showMasks}
-                          onShowMasksChange={setShowMasks}
+                          showMasks={captures.showMasks}
+                          onShowMasksChange={captures.setShowMasks}
                           fallbackConfiguration={{
                             ...(report.targetName ? { app: report.targetName } : {}),
                             ...(report.executionContext?.account
@@ -639,10 +442,10 @@ export function RunWorkbench({
                       ) : (
                         <RunFrameList
                           report={report}
-                          listedFrames={listedFrames}
-                          selectedCapture={selectedCapture}
-                          setSelectedCapture={setSelectedCapture}
-                          missing={reviewItems.length > 0}
+                          listedFrames={captures.listedFrames}
+                          selectedCapture={captures.selectedCapture}
+                          setSelectedCapture={captures.setSelectedCapture}
+                          missing={captures.reviewItems.length > 0}
                         />
                       )
                     ) : null}

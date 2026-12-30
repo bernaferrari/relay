@@ -106,7 +106,7 @@ async function render(
     );
   });
   for (let index = 0; index < 5; index += 1) {
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
   }
   return { history };
 }
@@ -568,12 +568,12 @@ it("prepares screen refresh with canonical target fields and waits for a visible
   )!;
   await act(async () => updateCapture.click());
   for (let i = 0; i < 5; i++)
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
   expect(document.body.textContent).toContain("does not accept a visual baseline");
   expect(document.body.textContent).not.toContain("Capture screen");
   await click("Preview appearance");
   for (let i = 0; i < 5; i++)
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
   expect(prepared).toEqual([
     {
       appMapId: "shop",

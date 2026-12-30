@@ -1,13 +1,9 @@
+import { useRecordingReview } from "./use-recording-review";
 import { RecordingNameField } from "./recording-name-field";
 import { RecordingSaveProgress, useSavedRecordingDestination } from "./recording-save-progress";
 import { RecordingReviewStatus } from "./recording-review-status";
 import { RecordingReviewActions } from "./recording-review-actions";
-import {
-  blocksReview,
-  reviewEditIntent,
-  unsavedDraftInstructionProblem,
-  type ReviewTransitionIntent,
-} from "./recording-review-state";
+import { blocksReview, reviewEditIntent } from "./recording-review-state";
 
 import { AuthoringHeader } from "./authoring-header";
 import { RecordingReviewLayout } from "./recording-review-layout";
@@ -15,25 +11,16 @@ import { RecordingTrimPanel } from "./recording-trim-panel";
 /** @jsxImportSource react */
 import { EditorSaveStatus } from "../components/editor-save-status";
 import { WorkbenchPage } from "../components/page-layout";
-import type { AuthoringRecordingEdit } from "@relay/protocol";
 import { Button } from "@relay/ui-react/components/button";
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { useNavigate, useParams, useRouteContext } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
+import { useParams, useRouteContext } from "@tanstack/react-router";
 import { ChevronLeft } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { recordingQueryKeys } from "../data/recording-queries";
-import { clearWorkflowPointerIfCurrent } from "../data/workflow-pointer";
 import { PageLoading, targetLabel } from "./recording-shared";
 import { RecordingActionsPanel } from "./recording-review-panels";
 import { useRecordingReviewEvidence } from "./use-recording-review-evidence";
-import {
-  RecordingReviewProblem,
-  useReviewInstruction,
-  useReviewSelection,
-  useReviewStatusRecovery,
-} from "./recording-replay-feedback";
-import { reviewPersistence } from "../data/recording-review-persistence";
-import { useRecordingNameDraft } from "../data/use-recording-name-draft";
+import { RecordingReviewProblem, useReviewSelection } from "./recording-replay-feedback";
 import {
   RecordingReviewInspector,
   RecordingSelectionActions,
@@ -43,12 +30,7 @@ import {
 import { RecordingStepMenu } from "./recording-step-menu";
 import { reviewActionCopy } from "./recording-review-presentation";
 import { RecordingReviewStage } from "./recording-review-stage";
-import {
-  reviewRequestProblem,
-  reviewStatusRetry,
-  reviewTransitionConfirmed,
-  refreshRecordingReview,
-} from "./recording-review-error";
+import { reviewStatusRetry } from "./recording-review-error";
 
 export function ReviewRecordingPage({
   recordingId: recordingIdProp,
@@ -59,138 +41,18 @@ export function ReviewRecordingPage({
 }
 
 function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
-  const { productService, platform, queryClient } = useRouteContext({
-    from: "__root__",
-  });
-  const navigate = useNavigate();
-  const workflowId = recordingId;
-  const nameDraftKey = `recordingName:${workflowId}`;
-  const [selectedActionIds, setSelectedActionIds] = useState<readonly string[]>([]);
+  const { productService } = useRouteContext({ from: "__root__" });
+  const session = useRecordingReview(recordingId);
+  const { testName, nameSaveState } = session.nameDraft;
+  const state = session.recording.data;
+  const snapshot = state?.snapshot;
+  const review = snapshot?.review;
   const [preferredEvidenceRole, setEvidenceRole] = useState<"entrance" | "exit">("entrance");
   const [selectedEvidenceId, setSelectedEvidenceId] = useState<string>();
   const [trimStartMs, setTrimStartMs] = useState(0);
   const [trimEndMs, setTrimEndMs] = useState(0);
-  const [undoStack, setUndoStack] = useState<readonly number[]>([]);
-  const [redoStack, setRedoStack] = useState<readonly number[]>([]);
   const [trimOpen, setTrimOpen] = useState(false);
   const [selecting, setSelecting] = useState(false);
-  const historyInitialized = useRef(false);
-  const [savePhase, setSavePhase] = useState<"checking" | "saving">();
-  const { beginDraftSave, clearDraftSave, inspectRecovered } = useReviewStatusRecovery(workflowId);
-  const recording = useQuery({
-    queryKey: recordingQueryKeys.workflow(workflowId),
-    queryFn: () => productService.inspect(workflowId),
-    staleTime: 0,
-  });
-  const transition = useMutation({
-    mutationFn: async (intent: ReviewTransitionIntent) => {
-      if (intent.action === "replay") return productService.replay();
-      if (intent.action === "edit") return productService.edit(intent.edit);
-      await nameWrites.current;
-      if (!productService.save || currentRevision === undefined)
-        return productService.approve(intent.testName);
-      setSavePhase(runsBeforeSave ? "checking" : "saving");
-      try {
-        return await productService.save({
-          testName: intent.testName,
-          reviewRevision: currentRevision,
-          ...(selectedAction && actionIntent.trim() && actionIntent.trim() !== selectedAction.intent
-            ? { rename: { actionId: selectedAction.id, intent: actionIntent.trim() } }
-            : {}),
-          onProgress: setSavePhase,
-        });
-      } finally {
-        setSavePhase(undefined);
-      }
-    },
-    onSuccess: async (_state, intent) => {
-      const canonical = await refreshRecordingReview(queryClient, productService, workflowId);
-      if (!canonical || blocksReview(canonical)) return;
-      if (intent.action === "approve" && !reviewTransitionConfirmed(_state, canonical, intent))
-        return;
-      if (reviewTransitionConfirmed(_state, canonical, intent)) transition.reset();
-      if (intent.action === "edit") {
-        const nextIds = canonical.snapshot?.review?.actions.map((action) => action.id) ?? [];
-        setSelectedActionIds((current) => current.filter((id) => nextIds.includes(id)).slice(0, 1));
-        if (intent.history?.kind === "new") {
-          setUndoStack((current) => [...current, intent.history!.fromRevision]);
-          setRedoStack([]);
-        } else if (intent.history?.kind === "undo") {
-          setUndoStack((current) => current.slice(0, -1));
-          setRedoStack((current) => [...current, intent.history!.fromRevision]);
-        } else if (intent.history?.kind === "redo") {
-          setRedoStack((current) => current.slice(0, -1));
-          setUndoStack((current) => [...current, intent.history!.fromRevision]);
-        }
-      }
-      if (intent.action === "approve" && canonical.snapshot?.stage === "committed") {
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: ["catalog", "tests"] }),
-          queryClient.invalidateQueries({ queryKey: recordingQueryKeys.apps }),
-        ]);
-        await nameWrites.current.catch(() => undefined);
-        await Promise.resolve(platform.storage.remove?.(nameDraftKey));
-        if (await clearWorkflowPointerIfCurrent(platform, workflowId)) {
-          queryClient.setQueryData<string | null>(recordingQueryKeys.pointer, null);
-          queryClient.setQueryData<string | null>(recordingQueryKeys.reconciledPointer, null);
-        }
-      }
-    },
-  });
-
-  const recoverReview = useMutation({
-    mutationFn: async () => {
-      const sessionId = recording.data?.snapshot?.authoring?.sessionId;
-      if (!sessionId || !productService.recoverForReview)
-        throw new Error("The saved steps are unavailable. Check the connection and try again.");
-      return productService.recoverForReview(sessionId);
-    },
-    onSuccess: () => refreshRecordingReview(queryClient, productService, workflowId),
-  });
-
-  const restartEmpty = useMutation({
-    mutationFn: async () => {
-      if (!productService.cancel)
-        throw new Error("Starting over is unavailable. Return to tests and try again.");
-      const result = await productService.cancel();
-      if (result.snapshot?.stage !== "cancelled")
-        throw new Error("Could not close the empty recording. Try again.");
-      await clearWorkflowPointerIfCurrent(platform, workflowId);
-      queryClient.setQueryData(recordingQueryKeys.pointer, null);
-      queryClient.setQueryData(recordingQueryKeys.reconciledPointer, null);
-    },
-    onSuccess: () =>
-      navigate({ to: "/tests/new", search: { app: recording.data?.snapshot?.frozen?.appMapId } }),
-  });
-
-  const leaveDraft = useMutation({
-    mutationFn: async () => {
-      clearDraftSave();
-      await nameWrites.current;
-      if (pendingInstruction && !productService.saveDraft) throw unsavedDraftInstructionProblem;
-      beginDraftSave(currentRevision, pendingInstruction);
-      const persisted =
-        productService.saveDraft && currentRevision !== undefined
-          ? await productService.saveDraft({
-              reviewRevision: currentRevision,
-              ...(pendingInstruction ? { rename: pendingInstruction } : {}),
-            })
-          : await productService.inspect(workflowId);
-      if (blocksReview(persisted) || !persisted.snapshot?.review)
-        throw new Error("Could not confirm the saved draft. Keep this page open and try again.");
-      return persisted;
-    },
-    onSuccess: async (persisted) => {
-      await queryClient.invalidateQueries({ queryKey: recordingQueryKeys.drafts });
-      await navigate({
-        to: "/tests",
-        search: { app: persisted.snapshot?.frozen?.appMapId, view: "drafts" },
-      });
-    },
-  });
-
-  const state = recording.data;
-  const snapshot = state?.snapshot;
   const replayTarget = snapshot?.frozen?.target;
   const replayPresentation = useQuery({
     queryKey: recordingQueryKeys.targetPresentation(replayTarget?.targetId ?? "unselected"),
@@ -201,16 +63,11 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
   const replayDeviceName = replayTarget
     ? targetLabel(replayPresentation.data?.[0] ?? replayTarget).title
     : "recorded device";
-  const review = snapshot?.review;
-  const reviewReady = Boolean(
-    snapshot && !blocksReview(state) && !recording.error && !blocksReview(transition.data),
-  );
   // There is no separate edit mode: once the review loads, selecting a step opens its editor.
   // It stays open (disabled) through a later status problem so unsaved text isn't hidden.
   const [reviewOpened, setReviewOpened] = useState(false);
-  if (reviewReady && !reviewOpened) setReviewOpened(true);
+  if (session.reviewReady && !reviewOpened) setReviewOpened(true);
   const editing = reviewOpened && Boolean(review);
-  const allowed = new Set(reviewReady ? (snapshot?.allowedNextActions ?? []) : []);
   const canRecoverReview = Boolean(
     snapshot?.review &&
     snapshot.stage === "reviewing" &&
@@ -218,70 +75,18 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
     state?.recovery?.code === "mutation-outcome-unknown" &&
     productService.recoverForReview,
   );
-  const actions = useMemo(() => review?.actions ?? [], [review?.actions]);
-  const selectedActions = useMemo(
-    () => actions.filter((action) => selectedActionIds.includes(action.id)),
-    [actions, selectedActionIds],
-  );
-  const selectedAction = selectedActions.length === 1 ? selectedActions[0] : undefined;
-  const [actionIntent, setActionIntent] = useReviewInstruction(selectedAction);
-  const selectedIndex = selectedAction
-    ? actions.findIndex((action) => action.id === selectedAction.id)
-    : -1;
-  const selectionIsContiguous = selectedActions.every(
-    (action, index) => actions.indexOf(action) === actions.indexOf(selectedActions[0]!) + index,
-  );
-  const canEdit = allowed.has("edit") && !transition.isPending;
-  const canApprove = allowed.has("approve") && actions.length > 0;
-  const saved = reviewReady && snapshot?.stage === "committed";
   const destination = useSavedRecordingDestination({
     recordingId,
     committedTestId: snapshot?.authoring?.committedTestId,
     targetId: replayTarget?.targetId,
-    saved,
+    saved: session.saved,
   });
   const { into } = destination;
-  const nameDraft = useRecordingNameDraft({ platform, nameDraftKey, saved, snapshot });
-  const { testName, nameWrites, nameSaveState } = nameDraft;
-  const persistence = reviewPersistence({
-    nameSaveState,
-    nameChanged: Boolean(testName.trim() && snapshot?.title && testName.trim() !== snapshot.title),
-    canApprove,
-    replayRequired: review?.replayRequired,
-    replayOutcome: review?.latestReplay?.outcome,
-    transitionPending: transition.isPending,
-    leavePending: leaveDraft.isPending,
-    failed: Boolean(transition.error || leaveDraft.error),
-    failureDetail: leaveDraft.error ? "Could not confirm the saved draft" : undefined,
-  });
-  const currentRevision = review?.currentRevision;
-  const pendingInstruction =
-    selectedAction && actionIntent.trim() && actionIntent.trim() !== selectedAction.intent
-      ? { actionId: selectedAction.id, intent: actionIntent.trim() }
-      : undefined;
-  const runsBeforeSave = !canApprove || Boolean(pendingInstruction);
-  const runsOnSave = Boolean(
-    productService.save && currentRevision !== undefined && runsBeforeSave,
-  );
-  const sessionId = snapshot?.authoring?.sessionId;
-  const optimization = useQuery({
-    queryKey: ["recording-optimization", sessionId ?? "unselected", currentRevision ?? 0],
-    queryFn: () => productService.getOptimization(sessionId!),
-    enabled: false,
-  });
-  const failedReplay = reviewReady ? review?.latestReplay?.failedAction : undefined;
-  const requestProblem = reviewRequestProblem({
-    inspectionError: recording.error,
-    transition,
-    recoveryError: recoverReview.error,
-    draftError: leaveDraft.error,
-    recoveryAction: state?.recovery?.action,
-  });
   // Before shows where the step acted (a tap is marked on it); a step recorded without a
   // Before screen opens on After rather than on a stand-in.
   const hasMoment = (role: "entrance" | "exit") =>
     Boolean(
-      selectedAction?.evidence?.some(
+      session.selectedAction?.evidence?.some(
         (item) => item.kind === "screenshot" && item.roles.includes(role),
       ),
     );
@@ -290,18 +95,18 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
     !hasMoment(preferredEvidenceRole) && hasMoment(otherRole) ? otherRole : preferredEvidenceRole;
   const evidenceView = useRecordingReviewEvidence({
     service: productService,
-    sessionId,
-    action: selectedAction,
+    sessionId: session.sessionId,
+    action: session.selectedAction,
     evidenceRole,
     selectedEvidenceId,
-    failure: failedReplay,
+    failure: session.failedReplay,
   });
   const { evidencePreview, evidenceUrl, failureEvidence } = evidenceView;
 
   const inspectFailedStep = useReviewSelection(
-    actions,
-    reviewReady ? review?.latestReplay : undefined,
-    setSelectedActionIds,
+    session.actions,
+    session.reviewReady ? review?.latestReplay : undefined,
+    session.setSelectedActionIds,
     setSelectedEvidenceId,
     () => undefined,
   );
@@ -311,75 +116,50 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
     setTrimEndMs(review.videoClip?.endMs ?? review.timeline.durationMs);
   }, [review?.currentRevision, review?.timeline, review?.videoClip]);
 
-  useEffect(() => {
-    historyInitialized.current = false;
-    setUndoStack([]);
-    setRedoStack([]);
-  }, [workflowId]);
-
-  useEffect(() => {
-    if (historyInitialized.current || !currentRevision) return;
-    historyInitialized.current = true;
-    setUndoStack(Array.from({ length: Math.max(0, currentRevision - 1) }, (_, index) => index + 1));
-  }, [currentRevision]);
-
-  function edit(edit: AuthoringRecordingEdit) {
-    transition.mutate(reviewEditIntent(edit, currentRevision));
-  }
-
-  function restore(kind: "undo" | "redo") {
-    if (!currentRevision) return;
-    const sourceRevision = (kind === "undo" ? undoStack : redoStack).at(-1);
-    if (sourceRevision === undefined) return;
-    transition.mutate({
-      action: "edit",
-      edit: { kind: "restore", sourceRevision },
-      history: { kind, fromRevision: currentRevision },
-    });
-  }
-
   const targetPicking = stepTargetPicking({
     state,
     productService,
     controls: evidencePreview.data?.controls ?? [],
     previewUrl: evidenceUrl,
     onKeep: (target) =>
-      selectedAction &&
-      edit({
+      session.selectedAction &&
+      session.edit({
         kind: "replace",
-        actionId: selectedAction.id,
+        actionId: session.selectedAction.id,
         interaction: { kind: "tap", target },
       }),
   });
 
   function moveSelected(offset: -1 | 1) {
-    if (!selectedAction || selectedIndex < 0) return;
-    const destination = selectedIndex + offset;
-    if (destination < 0 || destination >= actions.length) return;
-    const actionIds = actions.map((action) => action.id);
-    [actionIds[selectedIndex], actionIds[destination]] = [
+    if (!session.selectedAction || session.selectedIndex < 0) return;
+    const destination = session.selectedIndex + offset;
+    if (destination < 0 || destination >= session.actions.length) return;
+    const actionIds = session.actions.map((action) => action.id);
+    [actionIds[session.selectedIndex], actionIds[destination]] = [
       actionIds[destination]!,
-      actionIds[selectedIndex]!,
+      actionIds[session.selectedIndex]!,
     ];
-    edit({ kind: "reorder", actionIds });
+    session.edit({ kind: "reorder", actionIds });
   }
 
   function toggleAction(actionId: string, checked: boolean) {
-    setSelectedActionIds((current) =>
+    session.setSelectedActionIds((current) =>
       checked ? [...new Set([...current, actionId])] : current.filter((id) => id !== actionId),
     );
   }
 
-  if (saved) return <RecordingSaveProgress {...destination.progress} />;
+  if (session.saved) return <RecordingSaveProgress {...destination.progress} />;
 
   const reviewStatus = (
     <RecordingReviewStatus
-      stepNumber={selectedIndex >= 0 ? selectedIndex + 1 : undefined}
-      stepCount={actions.length}
-      canApprove={canApprove}
-      runsBeforeSave={runsOnSave}
-      pendingAction={transition.isPending ? transition.variables?.action : undefined}
-      savePhase={savePhase}
+      stepNumber={session.selectedIndex >= 0 ? session.selectedIndex + 1 : undefined}
+      stepCount={session.actions.length}
+      canApprove={session.canApprove}
+      runsBeforeSave={session.runsOnSave}
+      pendingAction={
+        session.transition.isPending ? session.transition.variables?.action : undefined
+      }
+      savePhase={session.savePhase}
       deviceName={replayDeviceName}
       deviceDetail={replayPresentation.data?.[0]?.detail}
       replayOutcome={review?.latestReplay?.outcome}
@@ -387,92 +167,102 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
     />
   );
   const replayRunning =
-    transition.isPending &&
-    (transition.variables?.action === "replay" ||
-      (transition.variables?.action === "approve" && savePhase === "checking"));
+    session.transition.isPending &&
+    (session.transition.variables?.action === "replay" ||
+      (session.transition.variables?.action === "approve" && session.savePhase === "checking"));
 
   return (
     <WorkbenchPage className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-card !p-0">
       <AuthoringHeader
         phase="review"
         back={
-          reviewReady ? (
+          session.reviewReady ? (
             <Button
               variant="ghost"
               size="sm"
               // Leaving keeps the recording as a draft; the label says where it goes.
               title={
-                productService.saveDraft && !saved
+                productService.saveDraft && !session.saved
                   ? "Keep as a draft and go back to Tests"
                   : undefined
               }
               disabled={
-                transition.isPending ||
-                leaveDraft.isPending ||
+                session.transition.isPending ||
+                session.leaveDraft.isPending ||
                 nameSaveState === "saving" ||
                 nameSaveState === "failed"
               }
-              onClick={() => leaveDraft.mutate()}
+              onClick={() => session.leaveDraft.mutate()}
             >
-              <ChevronLeft aria-hidden="true" /> {leaveDraft.isPending ? "Saving draft…" : "Tests"}
+              <ChevronLeft aria-hidden="true" />{" "}
+              {session.leaveDraft.isPending ? "Saving draft…" : "Tests"}
             </Button>
           ) : null
         }
         title="Review test"
         heading={
-          reviewReady && !into ? (
+          session.reviewReady && !into ? (
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <RecordingNameField
-                nameDraft={nameDraft}
-                disabled={leaveDraft.isPending || transition.isPending}
+                nameDraft={session.nameDraft}
+                disabled={session.leaveDraft.isPending || session.transition.isPending}
               />
               {reviewStatus}
             </div>
           ) : undefined
         }
         actions={
-          reviewReady ? (
+          session.reviewReady ? (
             <>
-              {!actions.length && productService.cancel ? (
-                <Button onClick={() => restartEmpty.mutate()} disabled={restartEmpty.isPending}>
-                  {restartEmpty.isPending ? "Starting over…" : "Start new recording"}
+              {!session.actions.length && productService.cancel ? (
+                <Button
+                  onClick={() => session.restartEmpty.mutate()}
+                  disabled={session.restartEmpty.isPending}
+                >
+                  {session.restartEmpty.isPending ? "Starting over…" : "Start new recording"}
                 </Button>
               ) : null}
-              {restartEmpty.error ? <p role="alert">{restartEmpty.error.message}</p> : null}
+              {session.restartEmpty.error ? (
+                <p role="alert">{session.restartEmpty.error.message}</p>
+              ) : null}
               <RecordingReviewActions
-                pending={transition.isPending || leaveDraft.isPending}
+                pending={session.transition.isPending || session.leaveDraft.isPending}
                 canSave={
-                  canApprove ||
+                  session.canApprove ||
                   Boolean(
                     productService.save &&
-                    currentRevision !== undefined &&
-                    allowed.has("replay") &&
-                    actions.length,
+                    session.currentRevision !== undefined &&
+                    session.allowed.has("replay") &&
+                    session.actions.length,
                   )
                 }
-                canReplay={allowed.has("replay") && actions.length > 0}
-                autoSave={Boolean(productService.save && currentRevision !== undefined)}
-                runsBeforeSave={runsOnSave}
+                canReplay={session.allowed.has("replay") && session.actions.length > 0}
+                autoSave={Boolean(productService.save && session.currentRevision !== undefined)}
+                runsBeforeSave={session.runsOnSave}
                 saveDisabled={!into && !testName.trim()}
                 intoTestName={into?.testName}
                 saving={
-                  transition.isPending && transition.variables?.action === "approve"
-                    ? (savePhase ?? "saving")
+                  session.transition.isPending && session.transition.variables?.action === "approve"
+                    ? (session.savePhase ?? "saving")
                     : undefined
                 }
-                replaying={transition.isPending && transition.variables?.action === "replay"}
+                replaying={
+                  session.transition.isPending && session.transition.variables?.action === "replay"
+                }
                 deviceName={replayDeviceName}
                 onSaveDraft={
-                  productService.saveDraft && !saved ? () => leaveDraft.mutate() : undefined
+                  productService.saveDraft && !session.saved
+                    ? () => session.leaveDraft.mutate()
+                    : undefined
                 }
-                onReplay={() => transition.mutate({ action: "replay" })}
+                onReplay={() => session.transition.mutate({ action: "replay" })}
                 history={
                   editing
                     ? {
-                        canUndo: canEdit && undoStack.length > 0,
-                        canRedo: canEdit && redoStack.length > 0,
-                        onUndo: () => restore("undo"),
-                        onRedo: () => restore("redo"),
+                        canUndo: session.canEdit && session.undoStack.length > 0,
+                        canRedo: session.canEdit && session.redoStack.length > 0,
+                        onUndo: () => session.restore("undo"),
+                        onRedo: () => session.restore("redo"),
                       }
                     : undefined
                 }
@@ -481,11 +271,11 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
                     ? {
                         onSelectSeveral: () => {
                           setSelecting(true);
-                          setSelectedActionIds([]);
+                          session.setSelectedActionIds([]);
                         },
-                        onSuggest: () => void optimization.refetch(),
-                        canSuggest: Boolean(sessionId),
-                        suggesting: optimization.isFetching,
+                        onSuggest: () => void session.optimization.refetch(),
+                        canSuggest: Boolean(session.sessionId),
+                        suggesting: session.optimization.isFetching,
                         trim: review?.timeline
                           ? { open: trimOpen, onToggle: () => setTrimOpen((open) => !open) }
                           : undefined,
@@ -493,24 +283,27 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
                     : undefined
                 }
                 onSave={() =>
-                  transition.mutate({
+                  session.transition.mutate({
                     action: "approve",
                     testName: into ? `${into.testName} · added steps` : testName.trim(),
                   })
                 }
               />
 
-              {nameSaveState === "saving" && !transition.isPending ? (
+              {nameSaveState === "saving" && !session.transition.isPending ? (
                 <EditorSaveStatus state="saving" />
               ) : null}
-              {persistence.editorState === "failed" ? (
-                <EditorSaveStatus state={persistence.editorState} detail={persistence.label} />
+              {session.persistence.editorState === "failed" ? (
+                <EditorSaveStatus
+                  state={session.persistence.editorState}
+                  detail={session.persistence.label}
+                />
               ) : null}
             </>
           ) : undefined
         }
       >
-        {reviewReady && into ? (
+        {session.reviewReady && into ? (
           <div className="flex flex-wrap items-center gap-3">
             <p className="text-sm text-muted-foreground">
               These steps will be added to{" "}
@@ -521,37 +314,40 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
         ) : null}
       </AuthoringHeader>
 
-      {recording.isPending ? <PageLoading label="Loading the reviewed recording…" /> : null}
+      {session.recording.isPending ? <PageLoading label="Loading the reviewed recording…" /> : null}
       <RecordingReviewProblem
         review={review}
-        failure={failedReplay}
-        canEdit={canEdit}
+        failure={session.failedReplay}
+        canEdit={session.canEdit}
         onEditFailure={inspectFailedStep}
-        {...requestProblem}
+        {...session.requestProblem}
         recovery={
-          transition.isPending || recoverReview.error
+          session.transition.isPending || session.recoverReview.error
             ? undefined
-            : (transition.data?.recovery ?? state?.recovery)
+            : (session.transition.data?.recovery ?? state?.recovery)
         }
         onRetry={reviewStatusRetry(
-          recording.refetch,
-          inspectRecovered,
-          transition,
-          leaveDraft,
-          clearDraftSave,
+          session.recording.refetch,
+          session.inspectRecovered,
+          session.transition,
+          session.leaveDraft,
+          session.clearDraftSave,
         )}
-        retrying={recording.isFetching}
+        retrying={session.recording.isFetching}
         recover={
-          canRecoverReview && !recording.error && !recoverReview.error
-            ? { pending: recoverReview.isPending, onRecover: () => recoverReview.mutate() }
+          canRecoverReview && !session.recording.error && !session.recoverReview.error
+            ? {
+                pending: session.recoverReview.isPending,
+                onRecover: () => session.recoverReview.mutate(),
+              }
             : undefined
         }
       />
 
-      {!recording.isPending && snapshot && review ? (
+      {!session.recording.isPending && snapshot && review ? (
         <>
-          {actions.length &&
-          !actions.some((item) =>
+          {session.actions.length &&
+          !session.actions.some((item) =>
             /^(?:Check “.+” is on screen|Wait until “.+” is gone .+)$/u.test(
               item.label ?? item.intent,
             ),
@@ -568,26 +364,26 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
             outline={
               <RecordingActionsPanel
                 titleEditor={
-                  editing && selectedAction ? (
+                  editing && session.selectedAction ? (
                     <RecordingStepTitleField
-                      action={selectedAction}
-                      value={actionIntent}
-                      onChange={setActionIntent}
-                      canEdit={canEdit}
-                      onEdit={edit}
+                      action={session.selectedAction}
+                      value={session.actionIntent}
+                      onChange={session.setActionIntent}
+                      canEdit={session.canEdit}
+                      onEdit={session.edit}
                       onMove={moveSelected}
                     />
                   ) : undefined
                 }
                 rowTools={
-                  editing && selectedAction ? (
+                  editing && session.selectedAction ? (
                     <RecordingStepMenu
-                      action={selectedAction}
-                      title={reviewActionCopy(selectedAction).title}
-                      index={selectedIndex}
-                      actionCount={actions.length}
-                      canEdit={canEdit}
-                      onEdit={edit}
+                      action={session.selectedAction}
+                      title={reviewActionCopy(session.selectedAction).title}
+                      index={session.selectedIndex}
+                      actionCount={session.actions.length}
+                      canEdit={session.canEdit}
+                      onEdit={session.edit}
                       onMove={moveSelected}
                       target={targetPicking}
                     />
@@ -597,15 +393,16 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
                 inlineEditor={
                   editing ? (
                     <RecordingReviewInspector
-                      selectedAction={selectedAction}
-                      canEdit={canEdit}
+                      selectedAction={session.selectedAction}
+                      canEdit={session.canEdit}
                       failed={Boolean(
-                        selectedAction && failedReplay?.actionId === selectedAction.id,
+                        session.selectedAction &&
+                        session.failedReplay?.actionId === session.selectedAction.id,
                       )}
-                      onEdit={edit}
+                      onEdit={session.edit}
                       onSaveWait={async (edit) => {
-                        const result = await transition.mutateAsync(
-                          reviewEditIntent(edit, currentRevision),
+                        const result = await session.transition.mutateAsync(
+                          reviewEditIntent(edit, session.currentRevision),
                         );
                         if (blocksReview(result))
                           throw new Error("Could not save wait conditions. Try again.");
@@ -614,33 +411,34 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
                     />
                   ) : undefined
                 }
-                actions={actions}
-                selectedActionIds={selectedActionIds}
+                actions={session.actions}
+                selectedActionIds={session.selectedActionIds}
                 optimization={{
-                  isFetching: optimization.isFetching,
-                  isFetched: optimization.isFetched,
-                  suggestions: optimization.data?.proposal?.suggestions ?? [],
+                  isFetching: session.optimization.isFetching,
+                  isFetched: session.optimization.isFetched,
+                  suggestions: session.optimization.data?.proposal?.suggestions ?? [],
                 }}
                 editing={editing}
                 selecting={selecting}
                 selectionActions={
                   <RecordingSelectionActions
-                    selectedActions={selectedActions}
-                    canEdit={canEdit}
-                    selectionIsContiguous={selectionIsContiguous}
-                    onEdit={edit}
+                    selectedActions={session.selectedActions}
+                    canEdit={session.canEdit}
+                    selectionIsContiguous={session.selectionIsContiguous}
+                    onEdit={session.edit}
                   />
                 }
                 onSelectionModeChange={setSelecting}
                 onSelect={(actionId) => {
-                  if (selecting) toggleAction(actionId, !selectedActionIds.includes(actionId));
+                  if (selecting)
+                    toggleAction(actionId, !session.selectedActionIds.includes(actionId));
                   else {
-                    setSelectedActionIds([actionId]);
+                    session.setSelectedActionIds([actionId]);
                     setSelectedEvidenceId(undefined);
                   }
                 }}
                 onToggle={toggleAction}
-                failedActionId={failedReplay?.actionId}
+                failedActionId={session.failedReplay?.actionId}
               />
             }
             stage={
@@ -649,8 +447,8 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
                 target={replayTarget}
                 targetName={replayDeviceName}
                 evidence={evidenceView}
-                action={selectedAction}
-                stepNumber={selectedIndex >= 0 ? selectedIndex + 1 : undefined}
+                action={session.selectedAction}
+                stepNumber={session.selectedIndex >= 0 ? session.selectedIndex + 1 : undefined}
                 evidenceRole={evidenceRole}
                 onEvidenceSelect={setSelectedEvidenceId}
                 onShowReplayFailure={() => setSelectedEvidenceId(failureEvidence?.id)}
@@ -667,7 +465,7 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
               expanded={trimOpen}
               onClose={() => setTrimOpen(false)}
               durationMs={review.timeline.durationMs}
-              moments={actions.map((action) => ({
+              moments={session.actions.map((action) => ({
                 id: action.id,
                 label: action.intent,
                 timeMs: Math.max(
@@ -675,16 +473,16 @@ function RecordingReviewDocument({ recordingId }: { recordingId: string }) {
                   (action.startedAt ?? review.timeline!.startedAt) - review.timeline!.startedAt,
                 ),
               }))}
-              selectedId={selectedAction?.id}
-              onSelect={(id) => setSelectedActionIds([id])}
+              selectedId={session.selectedAction?.id}
+              onSelect={(id) => session.setSelectedActionIds([id])}
               savedStartMs={review.videoClip?.startMs}
               savedEndMs={review.videoClip?.endMs}
               trimStartMs={trimStartMs}
               trimEndMs={trimEndMs}
               setTrimStartMs={setTrimStartMs}
               setTrimEndMs={setTrimEndMs}
-              canEdit={canEdit}
-              onApply={(fromMs, toMs) => edit({ kind: "clip", fromMs, toMs })}
+              canEdit={session.canEdit}
+              onApply={(fromMs, toMs) => session.edit({ kind: "clip", fromMs, toMs })}
             />
           ) : null}
         </>

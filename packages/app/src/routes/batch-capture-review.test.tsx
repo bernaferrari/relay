@@ -115,7 +115,7 @@ async function render(
     );
   });
   for (let index = 0; index < 4; index += 1) {
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
   }
   return host;
 }
@@ -325,7 +325,7 @@ function openCard(host: HTMLElement, label: string) {
 
 async function settleReview() {
   for (let index = 0; index < 4; index += 1) {
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
   }
 }
 

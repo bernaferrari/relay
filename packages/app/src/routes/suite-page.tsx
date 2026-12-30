@@ -1,29 +1,18 @@
+import { useSuitePlan } from "./use-suite-plan";
 /** @jsxImportSource react */
-import { usePlanScheduleActions } from "./use-plan-schedule-actions";
-import { catalogQueryKeys } from "../data/catalog-queries";
 
 import { FieldError } from "@relay/ui-react/components/field";
 import { Button } from "@relay/ui-react/components/button";
 
 import { Checkbox } from "@relay/ui-react/components/checkbox";
 
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { Link, getRouteApi, useNavigate, useRouteContext } from "@tanstack/react-router";
+import { Link, getRouteApi, useRouteContext } from "@tanstack/react-router";
 import { Play, RotateCcw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { LibraryPage, PageHeader } from "../components/page-layout";
 import { EmptyState, RecoveryState } from "../components/product-patterns";
 import { RunConfigurationComposer } from "../components/run-configuration-composer";
-import { useRunConfigurationKey } from "../data/use-persisted-run-configuration";
-import { usePersistedRunConfiguration } from "../data/use-persisted-run-configuration";
-import {
-  compilePlanAccountColumns,
-  compileSuiteTargets,
-  missingPlanAccountMessage,
-} from "../data/paired-configuration";
-import { usePairedConfigurationWorkspace } from "../data/use-paired-configuration-workspace";
 import { PlanDailySchedule } from "./plan-daily-schedule";
-import type { ProductPlanScheduleTiming } from "../data/suite-profile-product-service";
 import { PlanChecklist } from "./plan-checklist";
 import { PlanInputUsageWarnings } from "./plan-input-usage-warnings";
 import { PlanEditDialog, PlanHeaderActions, PlanRemoveDialog } from "./plan-edit-dialog";
@@ -32,8 +21,6 @@ import { friendlySuiteIssue, summarizeSuiteSetup } from "../data/suite-preflight
 import { productLinkClassName } from "../lib/class-names";
 
 const routeApi = getRouteApi("/apps/$appId/suites/$suiteId");
-/** After this long without a setup answer, say so next to the Run button. */
-const PREVIEW_SLOW_MS = 5_000;
 
 // Start with one setup so a saved Plan cannot unexpectedly launch every
 // device, account, and data combination at once.
@@ -52,215 +39,31 @@ export function planRunCountLabel(input: {
 }
 
 export function SuitePage() {
-  const { suiteProfileService, catalogService, queryClient, platform, runAcrossService } =
-    useRouteContext({
-      from: "__root__",
-    });
+  const { suiteProfileService } = useRouteContext({ from: "__root__" });
   const { appId, suiteId } = routeApi.useParams();
-  const navigate = useNavigate();
-  const scope = useRunConfigurationKey(platform, `suite:${suiteId}`, appId);
   const [editOpen, setEditOpen] = useState(false);
   const [removeOpen, setRemoveOpen] = useState(false);
   const [executionMode, setExecutionMode] = useState<"pilot" | "all">(defaultPlanExecutionMode);
-  const suite = useQuery({
-    queryKey: ["suites", appId, suiteId],
-    queryFn: () => suiteProfileService.getSuite(appId, suiteId),
-    staleTime: 10_000,
-  });
-  const environments = useQuery({
-    queryKey: ["environments", appId, suiteId],
-    queryFn: () =>
-      suiteProfileService.listEnvironmentProfiles({ appMapId: appId, combineId: suiteId }),
-    staleTime: 10_000,
-  });
-  const configuration = usePersistedRunConfiguration({
-    storage: platform.storage,
-    key: scope.key,
-    targetOptions: environments.data?.map((item) => ({ id: item.id, label: item.name })),
-  });
-  // Start from where this App's checks ran last time, or the only setup there is.
-  const appRuns = useQuery({
-    queryKey: [...catalogQueryKeys.runs, "app", appId],
-    queryFn: () => catalogService.listRuns({ appMapId: appId }),
-    staleTime: 5_000,
-  });
-  const lastProfileId = [...(appRuns.data ?? [])]
-    .sort((left, right) => right.queuedAt - left.queuedAt)
-    .map(
-      (run) =>
-        run.executionIdentity?.targetProfileId ??
-        // Older runs only name the target they ran on.
-        environments.data?.find((item) => item.targetId === run.executionIdentity?.deviceId)?.id,
-    )
-    .find((id) => id && environments.data?.some((item) => item.id === id));
-  useEffect(() => {
-    if (!configuration.pristine || !environments.data) return;
-    const id =
-      lastProfileId ?? (environments.data.length === 1 ? environments.data[0]!.id : undefined);
-    if (id) configuration.setSelection({ targetProfileIds: [id], targetProfileId: id });
-  }, [configuration.pristine, configuration.setSelection, environments.data, lastProfileId]);
-  const paired = usePairedConfigurationWorkspace(platform);
-  const compiledSuite = compileSuiteTargets(paired.workspace, environments.data ?? []);
-  const accountColumns = compilePlanAccountColumns(paired.workspace, environments.data ?? []);
-  const missingAccountMessage = configuration.selection.usePairedWorkspace
-    ? missingPlanAccountMessage(accountColumns)
-    : undefined;
-  const missingAccountBlockers = missingAccountMessage
-    ? [{ code: "missing-binding", message: missingAccountMessage }]
-    : [];
-  const selectedProfileIds = configuration.selection.usePairedWorkspace
-    ? compiledSuite.profileIds
-    : [
-        ...(configuration.selection.targetProfileIds ??
-          (configuration.selection.targetProfileId
-            ? [configuration.selection.targetProfileId]
-            : [])),
-      ];
-  const selectedEnvironment =
-    selectedProfileIds.length === 1
-      ? environments.data?.find((item) => item.id === selectedProfileIds[0])
-      : undefined;
-  const preview = useQuery({
-    queryKey: [
-      "suites",
-      appId,
-      suiteId,
-      "preview",
-      selectedProfileIds,
-      configuration.selection.usePairedWorkspace ? paired.workspace.rows : [],
-    ],
-    queryFn: () =>
-      suiteProfileService.previewSuite({
-        appMapId: appId,
-        suiteId,
-        profileIds: selectedProfileIds,
-        ...(configuration.selection.usePairedWorkspace
-          ? {
-              accounts: accountColumns.accounts,
-            }
-          : {}),
-      }),
-    enabled: Boolean(suite.data && !configuration.targetUnavailable),
-    retry: false,
-  });
-  const start = useMutation({
-    mutationFn: () => {
-      if (missingAccountMessage) throw new TypeError(missingAccountMessage);
-      return suiteProfileService.startSuite({
-        appMapId: appId,
-        suiteId,
-        profileIds: selectedProfileIds,
-        executionMode,
-        ...(configuration.selection.usePairedWorkspace
-          ? {
-              accounts: accountColumns.accounts,
-            }
-          : {}),
-      });
-    },
-    onSuccess: ({ batchId }) => navigate({ to: "/batches/$batchId", params: { batchId } }),
-  });
-  // A plan runs once at a time. A run lost to a restart keeps the slot until
-  // someone stops it, so offer that right where Run was refused.
-  const restart = useMutation({
-    mutationFn: async (batchId: string) => {
-      await runAcrossService.cancel(batchId);
-      start.reset();
-      await start.mutateAsync();
-    },
-  });
-  const schedule = useMutation({
-    mutationFn: (input: ProductPlanScheduleTiming) => {
-      if (!suiteProfileService.schedulePlan)
-        throw new TypeError("Scheduling this plan is unavailable.");
-      if (missingAccountMessage) throw new TypeError(missingAccountMessage);
-      const profileId = selectedProfileIds[0];
-      if (!profileId) throw new TypeError("Choose a browser or device first.");
-      return suiteProfileService.schedulePlan({
-        appMapId: appId,
-        combineId: suiteId,
-        profileId,
-        profileIds: selectedProfileIds,
-        ...(configuration.selection.usePairedWorkspace
-          ? {
-              accounts: accountColumns.accounts,
-            }
-          : {}),
-        ...input,
-      });
-    },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["suites", appId, suiteId, "schedules"] });
-    },
-  });
-  const { toggleSchedule, removeSchedule } = usePlanScheduleActions(
-    suiteProfileService,
-    appId,
-    suiteId,
-  );
-  const planSchedules = useQuery({
-    queryKey: ["suites", appId, suiteId, "schedules"],
-    queryFn: () => {
-      if (!suiteProfileService.listPlanSchedules)
-        throw new TypeError("Listing schedules is unavailable.");
-      return suiteProfileService.listPlanSchedules({ combineId: suiteId });
-    },
-    enabled: Boolean(suiteProfileService.listPlanSchedules),
-    staleTime: 10_000,
-  });
-  const value = suite.data;
-  const previewBlockers = [...missingAccountBlockers, ...(preview.data?.blockers ?? [])];
-  const unusedInputs = (preview.data?.warnings ?? []).filter(
-    (issue) => issue.code === "unused-input-data-set",
-  );
-  const plannedCases = preview.data?.caseCount ?? 0;
-  const previewWaiting = Boolean(selectedProfileIds.length) && !preview.data && !preview.error;
-  const previewChecking = previewWaiting && preview.isFetching;
-  const [previewSlow, setPreviewSlow] = useState(false);
-  useEffect(() => {
-    if (!previewChecking) {
-      setPreviewSlow(false);
-      return;
-    }
-    const timer = window.setTimeout(() => setPreviewSlow(true), PREVIEW_SLOW_MS);
-    return () => window.clearTimeout(timer);
-  }, [previewChecking]);
-  // The Run button is disabled until the setup check answers; say why instead of going dead.
-  const runHint: { tone: "muted" | "error"; message: string } | null = !selectedProfileIds.length
-    ? null
-    : configuration.targetUnavailable
-      ? {
-          tone: "error",
-          message: "This device or browser is unavailable. Choose another in run setup.",
-        }
-      : preview.error
-        ? {
-            tone: "error",
-            message: `Relay could not check this Plan: ${
-              preview.error instanceof Error ? preview.error.message : "unknown error"
-            }`,
-          }
-        : previewChecking && previewSlow
-          ? { tone: "muted", message: "Still checking this plan's setup…" }
-          : null;
-  const unfinishedBatchId = unfinishedRunOf(start.error);
+  const plan = useSuitePlan(appId, suiteId, executionMode);
+  const value = plan.suite.data;
+  const { unfinishedBatchId } = plan;
 
   return (
     <LibraryPage>
-      {suite.isPending ? <PageLoading label="Loading plan…" /> : null}
-      {suite.error ? (
+      {plan.suite.isPending ? <PageLoading label="Loading plan…" /> : null}
+      {plan.suite.error ? (
         <RecoveryState
           layout="centered"
           title="This plan is unavailable"
           detail="Relay could not load this plan. Try again."
           action={
-            <Button variant="outline" onClick={() => void suite.refetch()}>
+            <Button variant="outline" onClick={() => void plan.suite.refetch()}>
               <RotateCcw aria-hidden="true" /> Try again
             </Button>
           }
         />
       ) : null}
-      {!suite.isPending && !suite.error && !value ? (
+      {!plan.suite.isPending && !plan.suite.error && !value ? (
         <EmptyState
           title="Plan not found"
           detail="It may have been removed from this app."
@@ -290,14 +93,14 @@ export function SuitePage() {
             }
           />
 
-          <PlanInputUsageWarnings issues={unusedInputs} tests={value.tests} appId={appId} />
+          <PlanInputUsageWarnings issues={plan.unusedInputs} tests={value.tests} appId={appId} />
 
           <div className="mt-6 grid min-w-0 items-start gap-6 min-[1100px]:grid-cols-[minmax(0,1fr)_22rem]">
             <PlanChecklist
               appId={appId}
               suiteId={suiteId}
               tests={value.tests}
-              scheduleIds={planSchedules.data?.map((item) => item.id)}
+              scheduleIds={plan.planSchedules.data?.map((item) => item.id)}
             />
 
             <section
@@ -311,16 +114,17 @@ export function SuitePage() {
                 configuration={{
                   frozen: false,
                   values: {
-                    targetProfileId: selectedProfileIds[0],
-                    targetName: environments.data?.find((item) => item.id === selectedProfileIds[0])
-                      ?.name,
+                    targetProfileId: plan.selectedProfileIds[0],
+                    targetName: plan.environments.data?.find(
+                      (item) => item.id === plan.selectedProfileIds[0],
+                    )?.name,
                     dataSetName: value.variableIds.length
                       ? `${value.variableIds.length} saved data sets`
                       : undefined,
                   },
-                  blockers: selectedProfileIds.length
+                  blockers: plan.selectedProfileIds.length
                     ? [
-                        ...(configuration.targetUnavailable
+                        ...(plan.configuration.targetUnavailable
                           ? [
                               {
                                 id: "target",
@@ -329,7 +133,7 @@ export function SuitePage() {
                               },
                             ]
                           : []),
-                        ...missingAccountBlockers.map((blocker) => ({
+                        ...plan.missingAccountBlockers.map((blocker) => ({
                           id: blocker.code,
                           label: "Accounts are missing",
                           detail: blocker.message,
@@ -337,31 +141,31 @@ export function SuitePage() {
                       ]
                     : [],
                   validated: Boolean(
-                    preview.data &&
-                    !previewBlockers.length &&
-                    !unusedInputs.length &&
-                    preview.data.execution?.capacity !== "unavailable",
+                    plan.preview.data &&
+                    !plan.previewBlockers.length &&
+                    !plan.unusedInputs.length &&
+                    plan.preview.data.execution?.capacity !== "unavailable",
                   ),
                 }}
-                targetOptions={environments.data?.map((item) => ({
+                targetOptions={plan.environments.data?.map((item) => ({
                   id: item.id,
                   label: item.name,
                   platform: item.platform,
                   detail: item.target.name === item.name ? undefined : item.target.name,
                 }))}
                 multipleTargets
-                loading={configuration.loading}
-                error={scope.error ?? configuration.error}
-                onRetry={scope.error ? scope.retry : configuration.retry}
-                selection={configuration.selection}
-                onSelectionChange={configuration.setSelection}
+                loading={plan.configuration.loading}
+                error={plan.scope.error ?? plan.configuration.error}
+                onRetry={plan.scope.error ? plan.scope.retry : plan.configuration.retry}
+                selection={plan.configuration.selection}
+                onSelectionChange={plan.configuration.setSelection}
                 pairedWorkspaceLabel={
-                  paired.workspace.rows.length
-                    ? `Use saved workspace · ${paired.workspace.rows.length} paired configurations`
+                  plan.paired.workspace.rows.length
+                    ? `Use saved workspace · ${plan.paired.workspace.rows.length} paired configurations`
                     : undefined
                 }
               />
-              {configuration.selection.usePairedWorkspace ? (
+              {plan.configuration.selection.usePairedWorkspace ? (
                 <div className="mt-3 overflow-hidden rounded-lg border border-border">
                   <table className="w-full table-fixed text-left text-xs [&_td]:wrap-anywhere">
                     <caption className="px-3 py-2 text-left font-medium text-foreground">
@@ -378,7 +182,7 @@ export function SuitePage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border">
-                      {paired.workspace.rows.map((row) => (
+                      {plan.paired.workspace.rows.map((row) => (
                         <tr key={row.id}>
                           <td className="px-3 py-2">
                             {row.browserName} · {row.engine ?? "chromium"}
@@ -393,9 +197,9 @@ export function SuitePage() {
                   </table>
                 </div>
               ) : null}
-              {plannedCases > 1 ? (
+              {plan.plannedCases > 1 ? (
                 <>
-                  {unusedInputs.length ? (
+                  {plan.unusedInputs.length ? (
                     <p className="mt-5 border-t border-border pt-4 text-xs leading-relaxed text-muted-foreground">
                       Connect your prompts before running these combinations.
                     </p>
@@ -409,70 +213,76 @@ export function SuitePage() {
                     <span className="grid gap-0.5">
                       <span className="font-medium">Try one combination first</span>
                       <span className="text-xs text-muted-foreground">
-                        Recommended. If it passes, run the other {plannedCases - 1}.
+                        Recommended. If it passes, run the other {plan.plannedCases - 1}.
                       </span>
                     </span>
                   </label>
                 </>
               ) : null}
-              {(selectedProfileIds.length && preview.data) || missingAccountBlockers.length ? (
+              {(plan.selectedProfileIds.length && plan.preview.data) ||
+              plan.missingAccountBlockers.length ? (
                 <div
                   className={`mt-4 grid gap-1 rounded-lg border p-3 text-xs ${
-                    previewBlockers.length
+                    plan.previewBlockers.length
                       ? "border-border bg-muted/30"
                       : "border-border bg-muted/30"
                   }`}
                   role="status"
                 >
-                  {previewBlockers.length ? (
+                  {plan.previewBlockers.length ? (
                     <strong className="font-semibold text-foreground">
                       Setup needed before running
                     </strong>
                   ) : null}
-                  {preview.data && !previewBlockers.length ? (
+                  {plan.preview.data && !plan.previewBlockers.length ? (
                     <span className="text-muted-foreground">
                       {value.tests.length} {value.tests.length === 1 ? "test" : "tests"}
-                      {plannedCases > 1 ? ` × ${plannedCases} combinations` : ""} ={" "}
-                      {preview.data.checkCount} {preview.data.checkCount === 1 ? "run" : "runs"}
-                      {preview.data.expectedScreenshots === undefined
+                      {plan.plannedCases > 1 ? ` × ${plan.plannedCases} combinations` : ""} ={" "}
+                      {plan.preview.data.checkCount}{" "}
+                      {plan.preview.data.checkCount === 1 ? "run" : "runs"}
+                      {plan.preview.data.expectedScreenshots === undefined
                         ? ""
-                        : ` · about ${preview.data.expectedScreenshots} screenshots to review`}
+                        : ` · about ${plan.preview.data.expectedScreenshots} screenshots to review`}
                     </span>
                   ) : null}
-                  {!previewBlockers.length && preview.data?.execution?.detail ? (
+                  {!plan.previewBlockers.length && plan.preview.data?.execution?.detail ? (
                     <details className="mt-2 text-muted-foreground">
                       <summary className="cursor-pointer py-1">How Relay will run it</summary>
-                      <p className="mt-1 leading-5">{preview.data.execution.detail}</p>
+                      <p className="mt-1 leading-5">{plan.preview.data.execution.detail}</p>
                     </details>
                   ) : null}
-                  {previewBlockers.slice(0, 1).map((blocker) => (
+                  {plan.previewBlockers.slice(0, 1).map((blocker) => (
                     <p
                       className="text-sm leading-6 text-foreground"
                       key={`${blocker.code}:${"suiteCellId" in blocker ? blocker.suiteCellId : "suite"}`}
                     >
                       {friendlySuiteIssue(
                         blocker.message,
-                        environments.data?.map((item) => ({ id: item.targetId, name: item.name })),
+                        plan.environments.data?.map((item) => ({
+                          id: item.targetId,
+                          name: item.name,
+                        })),
                       )}
                     </p>
                   ))}
-                  {previewBlockers.length ? (
+                  {plan.previewBlockers.length ? (
                     <div className="mt-3 flex flex-wrap gap-2">
-                      {selectedProfileIds.length === 1 ? (
+                      {plan.selectedProfileIds.length === 1 ? (
                         <Button
                           nativeButton={false}
                           variant="outline"
                           size="sm"
                           render={
-                            selectedEnvironment && selectedEnvironment.platform !== "browser" ? (
+                            plan.selectedEnvironment &&
+                            plan.selectedEnvironment.platform !== "browser" ? (
                               <Link
                                 to="/devices/$deviceId"
-                                params={{ deviceId: selectedEnvironment.targetId }}
+                                params={{ deviceId: plan.selectedEnvironment.targetId }}
                               />
                             ) : (
                               <Link
                                 to="/environments/$profileId"
-                                params={{ profileId: selectedProfileIds[0]! }}
+                                params={{ profileId: plan.selectedProfileIds[0]! }}
                               />
                             )
                           }
@@ -492,19 +302,19 @@ export function SuitePage() {
                       <Button
                         variant="ghost"
                         size="sm"
-                        disabled={preview.isFetching}
-                        onClick={() => void preview.refetch()}
+                        disabled={plan.preview.isFetching}
+                        onClick={() => void plan.preview.refetch()}
                       >
-                        {preview.isFetching ? "Checking…" : "Recheck setup"}
+                        {plan.preview.isFetching ? "Checking…" : "Recheck setup"}
                       </Button>
                     </div>
                   ) : null}
-                  {previewBlockers.length > 1 ? (
+                  {plan.previewBlockers.length > 1 ? (
                     <details className="mt-2 text-muted-foreground">
                       <summary className="cursor-pointer py-1">Other setup issues</summary>
                       <ul className="mt-2 grid gap-2 text-sm leading-6">
                         {summarizeSuiteSetup(
-                          previewBlockers.slice(1).map((blocker) => blocker.message),
+                          plan.previewBlockers.slice(1).map((blocker) => blocker.message),
                         ).map((message) => (
                           <li key={message}>{message}</li>
                         ))}
@@ -513,20 +323,20 @@ export function SuitePage() {
                   ) : null}
                 </div>
               ) : null}
-              {preview.error ? (
+              {plan.preview.error ? (
                 <FieldError>
-                  {preview.error instanceof Error
-                    ? preview.error.message
+                  {plan.preview.error instanceof Error
+                    ? plan.preview.error.message
                     : "Relay could not check this plan."}
                 </FieldError>
               ) : null}
               <div className="mt-5 grid gap-3 border-t border-border pt-4">
-                {runHint ? (
+                {plan.runHint ? (
                   <p
-                    className={`text-sm leading-5 ${runHint.tone === "error" ? "text-destructive" : "text-muted-foreground"}`}
-                    role={runHint.tone === "error" ? "alert" : "status"}
+                    className={`text-sm leading-5 ${plan.runHint.tone === "error" ? "text-destructive" : "text-muted-foreground"}`}
+                    role={plan.runHint.tone === "error" ? "alert" : "status"}
                   >
-                    {runHint.message}
+                    {plan.runHint.message}
                   </p>
                 ) : null}
                 {unfinishedBatchId ? (
@@ -541,38 +351,38 @@ export function SuitePage() {
                   <Button
                     variant="default"
                     className="w-full"
-                    onClick={() => start.mutate()}
+                    onClick={() => plan.start.mutate()}
                     disabled={
-                      !selectedProfileIds.length ||
-                      !preview.data ||
-                      Boolean(previewBlockers.length) ||
-                      Boolean(unusedInputs.length) ||
-                      preview.data.execution?.capacity === "unavailable" ||
-                      start.isPending
+                      !plan.selectedProfileIds.length ||
+                      !plan.preview.data ||
+                      Boolean(plan.previewBlockers.length) ||
+                      Boolean(plan.unusedInputs.length) ||
+                      plan.preview.data.execution?.capacity === "unavailable" ||
+                      plan.start.isPending
                     }
                   >
                     <Play aria-hidden="true" />
-                    {!selectedProfileIds.length
+                    {!plan.selectedProfileIds.length
                       ? "Choose where to run"
-                      : previewChecking
+                      : plan.previewChecking
                         ? "Checking setup…"
-                        : start.isPending
+                        : plan.start.isPending
                           ? "Starting…"
-                          : plannedCases > 1
+                          : plan.plannedCases > 1
                             ? executionMode === "all"
-                              ? `Run all ${preview.data?.checkCount ?? plannedCases}`
+                              ? `Run all ${plan.preview.data?.checkCount ?? plan.plannedCases}`
                               : `Run ${value.tests.length === 1 ? "test" : `${value.tests.length} tests`} on one combination`
                             : `Run ${value.tests.length === 1 ? "test" : `all ${value.tests.length} tests`}`}
                   </Button>
                 )}
-                {preview.error ? (
+                {plan.preview.error ? (
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={preview.isFetching}
-                    onClick={() => void preview.refetch()}
+                    disabled={plan.preview.isFetching}
+                    onClick={() => void plan.preview.refetch()}
                   >
-                    {preview.isFetching ? "Checking…" : "Retry setup check"}
+                    {plan.preview.isFetching ? "Checking…" : "Retry setup check"}
                   </Button>
                 ) : null}
               </div>
@@ -591,25 +401,25 @@ export function SuitePage() {
                   <div className="flex flex-wrap gap-2">
                     <Button
                       size="sm"
-                      disabled={restart.isPending}
-                      onClick={() => restart.mutate(unfinishedBatchId)}
+                      disabled={plan.restart.isPending}
+                      onClick={() => plan.restart.mutate(unfinishedBatchId)}
                     >
                       <Play aria-hidden="true" />
-                      {restart.isPending ? "Stopping…" : "Stop it and run again"}
+                      {plan.restart.isPending ? "Stopping…" : "Stop it and run again"}
                     </Button>
                   </div>
-                  {restart.error ? (
+                  {plan.restart.error ? (
                     <p className="text-destructive">
-                      {restart.error instanceof Error
-                        ? restart.error.message
+                      {plan.restart.error instanceof Error
+                        ? plan.restart.error.message
                         : "Relay could not stop that run."}
                     </p>
                   ) : null}
                 </div>
-              ) : start.error ? (
+              ) : plan.start.error ? (
                 <FieldError>
-                  {start.error instanceof Error
-                    ? start.error.message
+                  {plan.start.error instanceof Error
+                    ? plan.start.error.message
                     : "Relay could not start this plan."}
                 </FieldError>
               ) : null}
@@ -619,37 +429,41 @@ export function SuitePage() {
           {suiteProfileService.schedulePlan ? (
             <PlanDailySchedule
               disabled={
-                !selectedProfileIds.length ||
-                !preview.data ||
-                Boolean(previewBlockers.length) ||
-                Boolean(unusedInputs.length) ||
-                preview.data.execution?.capacity === "unavailable" ||
-                configuration.targetUnavailable ||
-                planSchedules.isLoading
+                !plan.selectedProfileIds.length ||
+                !plan.preview.data ||
+                Boolean(plan.previewBlockers.length) ||
+                Boolean(plan.unusedInputs.length) ||
+                plan.preview.data.execution?.capacity === "unavailable" ||
+                plan.configuration.targetUnavailable ||
+                plan.planSchedules.isLoading
               }
-              pending={schedule.isPending || removeSchedule.isPending || toggleSchedule.isPending}
+              pending={
+                plan.schedule.isPending ||
+                plan.removeSchedule.isPending ||
+                plan.toggleSchedule.isPending
+              }
               error={
-                toggleSchedule.error ||
-                removeSchedule.error ||
-                schedule.error ||
-                planSchedules.error
+                plan.toggleSchedule.error ||
+                plan.removeSchedule.error ||
+                plan.schedule.error ||
+                plan.planSchedules.error
               }
-              targetName={environments.data
-                ?.filter((item) => selectedProfileIds.includes(item.id))
+              targetName={plan.environments.data
+                ?.filter((item) => plan.selectedProfileIds.includes(item.id))
                 .map((item) => item.name)
                 .join(", ")}
               onRemove={
                 suiteProfileService.removePlanSchedule
-                  ? (id) => removeSchedule.mutate(id)
+                  ? (id) => plan.removeSchedule.mutate(id)
                   : undefined
               }
               onSetEnabled={
                 suiteProfileService.setPlanScheduleEnabled
-                  ? (id, enabled) => toggleSchedule.mutate({ id, enabled })
+                  ? (id, enabled) => plan.toggleSchedule.mutate({ id, enabled })
                   : undefined
               }
-              schedules={planSchedules.data ?? []}
-              onSave={(input) => schedule.mutate(input)}
+              schedules={plan.planSchedules.data ?? []}
+              onSave={(input) => plan.schedule.mutate(input)}
             />
           ) : null}
 
@@ -674,12 +488,4 @@ export function SuitePage() {
       ) : null}
     </LibraryPage>
   );
-}
-
-/** The unfinished plan run that blocked a start, if that is why it failed. */
-function unfinishedRunOf(error: unknown): string | undefined {
-  const body = (error as { body?: { code?: unknown; repeatId?: unknown } } | null)?.body;
-  return body?.code === "ACTIVE_REPEAT_EXISTS" && typeof body.repeatId === "string"
-    ? body.repeatId
-    : undefined;
 }

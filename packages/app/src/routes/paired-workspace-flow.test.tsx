@@ -128,13 +128,19 @@ async function render(platform: Platform, service = browserService()) {
       />,
     );
   });
-  await settle();
+  await vi.waitFor(
+    async () => {
+      await act(async () => {});
+      expect(document.body.textContent).toContain("Compare accounts side by side");
+    },
+    { timeout: 3000 },
+  );
   return { history, service };
 }
 
 async function settle() {
   for (let index = 0; index < 8; index += 1) {
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
   }
 }
 
@@ -188,7 +194,16 @@ describe("saved Browser and Account workspace", () => {
     const { history } = await render(platform, browserService(openSpace));
 
     // The saved accounts survive a restart and show in the preview grid.
-    const preview = document.querySelector('[aria-label="Accounts side by side"]')!;
+    const preview = await vi.waitFor(
+      async () => {
+        await act(async () => {});
+        const grid = document.querySelector('[aria-label="Accounts side by side"]');
+        if (!grid || !grid.textContent?.includes("Member"))
+          throw new Error("Waiting for saved account previews");
+        return grid;
+      },
+      { timeout: 3000 },
+    );
     expect(document.body.textContent).toContain("3 of 4 accounts");
     expect(preview.textContent).toContain("Admin");
     expect(preview.textContent).toContain("Member");
@@ -197,8 +212,16 @@ describe("saved Browser and Account workspace", () => {
     await click("Open side by side");
     expect(history.location.search).toBe("?view=paired");
     expect(openSpace).not.toHaveBeenCalled();
-    expect(document.querySelectorAll('section[aria-label="Chrome · Admin"]')).toHaveLength(1);
-    expect(document.querySelectorAll('section[aria-label="Firefox · Member"]')).toHaveLength(1);
-    expect(document.querySelectorAll('section[aria-label="WebKit · Signed out"]')).toHaveLength(1);
+    await vi.waitFor(
+      async () => {
+        await act(async () => {});
+        expect(document.querySelectorAll('section[aria-label="Chrome · Admin"]')).toHaveLength(1);
+        expect(document.querySelectorAll('section[aria-label="Firefox · Member"]')).toHaveLength(1);
+        expect(document.querySelectorAll('section[aria-label="WebKit · Signed out"]')).toHaveLength(
+          1,
+        );
+      },
+      { timeout: 3000 },
+    );
   });
 });

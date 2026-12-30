@@ -1,22 +1,15 @@
+import { useNewTestDraft } from "./use-new-test-draft";
+import { useRecordingSetupPreview } from "./use-recording-setup-preview";
+import { useCurrentRecording, useRecordingStart } from "./use-recording-start";
 import { useRailDemo } from "./first-test";
-import { useNewTestPreviewSession } from "./use-new-test-preview-session";
 import { createRecordingSetupAdmission } from "../data/recording-setup-admission";
-import { useNativeAppStartContext } from "./use-native-app-start-context";
-import { useNewTestPreviewInput } from "./use-new-test-preview-input";
 import { useNewTestSetup, useNewTestTargets } from "./use-new-test-setup";
-import { NewTestSetupProblem, useNewTestDeviceRecovery } from "./use-new-test-device-recovery";
+import { NewTestSetupProblem } from "./use-new-test-device-recovery";
 import { NewTestDetailedSetup } from "./new-test-detailed-setup";
 import { NewTestTargetMode } from "./new-test-target-mode";
 import { NewTestDesktop } from "./new-test-desktop";
 import { useWebsiteAccountPreference } from "./use-website-account-preference";
-import { useDescribeWebsiteTest, useWebsiteApp } from "./use-website-test-start";
-import {
-  NEW_TEST_DRAFT_KEY,
-  friendlyPreviewIssue,
-  readNewTestDraft,
-  recordingStartHint,
-  websiteAccounts,
-} from "./new-test-setup-helpers";
+import { recordingStartHint, websiteAccounts } from "./new-test-setup-helpers";
 import { startManagedBrowser } from "./new-test-browser-setup";
 import { AuthoringHeader } from "./authoring-header";
 /** @jsxImportSource react */
@@ -26,26 +19,11 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useRouteContext } from "@tanstack/react-router";
 import { CircleDot } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type {
-  LiveTargetBrowserContext,
-  LiveTargetSession,
-  LiveTargetStatus,
-} from "../data/live-target-session";
 import { recordingQueryKeys } from "../data/recording-queries";
 import { WorkbenchPage } from "../components/page-layout";
-import {
-  clearWorkflowPointerIfCurrent,
-  readWorkflowPointer,
-  writeWorkflowPointer,
-} from "../data/workflow-pointer";
 import { PageLoading, RecordingProblem } from "./recording-shared";
 import { ReviewRecordingPage } from "./review-recording-page";
-import {
-  NewTestQuickStart,
-  recentWebsites,
-  websiteHost,
-  type WebsiteAccount,
-} from "./new-test-quick-start";
+import { NewTestQuickStart, recentWebsites, websiteHost } from "./new-test-quick-start";
 
 export function NewTestPage() {
   const {
@@ -75,17 +53,9 @@ export function NewTestPage() {
   const [fallbackAppId, setAppId] = useState(requestedAppId ?? "");
   const appId = requestedAppId ?? fallbackAppId;
   const [targetId, setTargetId] = useState(requestedTargetId ?? "");
-  const [draftRestored, setDraftRestored] = useState(false);
-  const previewCanvas = useRef<HTMLCanvasElement>(null);
-  const previewSession = useRef<LiveTargetSession | undefined>(undefined);
-  const [previewStatus, setPreviewStatus] = useState<LiveTargetStatus>("idle");
-  const [browserContext, setBrowserContext] = useState<LiveTargetBrowserContext>();
-  const [previewIssue, setPreviewIssue] = useState<string>();
-  const [previewAttempt, setPreviewAttempt] = useState(0);
   const [newBrowserOpen, setNewBrowserOpen] = useState(false);
   const [creatingApp, setCreatingApp] = useState(false);
   const [startup] = useState(createRecordingSetupAdmission);
-  const [quickProgress, setQuickProgress] = useState<string>();
   const [desktopBusy, setDesktopBusy] = useState(false);
   const [wantsDevice, setWantsDevice] = useState(
     search.targetKind === "device" ||
@@ -97,24 +67,12 @@ export function NewTestPage() {
     staleTime: 30_000,
   });
   const rememberedAccounts = useWebsiteAccountPreference(platform, accounts.data);
-  const [quickError, setQuickError] = useState<string>();
 
   const apps = useQuery({
     queryKey: recordingQueryKeys.apps,
     queryFn: () => productService.listApps(),
   });
   const app = apps.data?.find((app) => app.id === appId);
-  const appForWebsite = useWebsiteApp(apps.data, requestedAppId);
-  const describeWebsiteTest = useDescribeWebsiteTest({
-    appForWebsite,
-    setProgress: setQuickProgress,
-    setError: setQuickError,
-  });
-  const draft = useQuery({
-    queryKey: ["recording", "new-test-draft"],
-    queryFn: () => readNewTestDraft(platform),
-    staleTime: Infinity,
-  });
   const savedBrowsers = useQuery({
     queryKey: ["browser-spaces"],
     queryFn: () => browserSpacesService.listSpaces(),
@@ -176,63 +134,18 @@ export function NewTestPage() {
   useEffect(() => {
     if (!appId && apps.data?.length === 1) setAppId(apps.data[0]!.id);
   }, [appId, apps.data]);
-  useEffect(() => {
-    if (draftRestored || !draft.isFetched || !targets.isSuccess) return;
-    if (!requestedAppId && !appId && draft.data?.appId) setAppId(draft.data.appId);
-    // A remembered device is a convenience, not an explicit request to wait
-    // for hardware that may no longer be connected.
-    if (!requestedTargetId && !targetId) {
-      const saved = targets.data.targetOptions.find(
-        (target) =>
-          target.targetId === draft.data?.targetId && (!deviceOnly || target.kind === "device"),
-      );
-      if (saved) setTargetId(saved.targetId);
-    }
-    setDraftRestored(true);
-  }, [
+  useNewTestDraft({
     appId,
-    draft.data,
-    draft.isFetched,
-    draftRestored,
+    targetId,
     requestedAppId,
     requestedTargetId,
-    targetId,
-    targets.data,
-    targets.isSuccess,
+    targets,
     deviceOnly,
-  ]);
-  useEffect(() => {
-    if (!draftRestored || targetId || !targets.data || newBrowserOpen) return;
-    const available = targets.data.targetOptions.filter(
-      (target) => !deviceOnly || target.kind === "device",
-    );
-    const preferred = available.length === 1 ? available[0] : undefined;
-    if (preferred) setTargetId(preferred.targetId);
-  }, [draftRestored, targetId, targets.data, newBrowserOpen, deviceOnly]);
-  const activePointer = useQuery({
-    queryKey: recordingQueryKeys.reconciledPointer,
-    queryFn: async () => {
-      const workflowId = await readWorkflowPointer(platform);
-      if (!workflowId) return null;
-      const current = await productService.inspect(workflowId);
-      const stage = current.snapshot?.stage;
-      if (!current.recovery && (stage === "cancelled" || stage === "committed")) {
-        await clearWorkflowPointerIfCurrent(platform, workflowId);
-        queryClient.setQueryData<string | null>(recordingQueryKeys.pointer, null);
-        return null;
-      }
-      return workflowId;
-    },
-    staleTime: Infinity,
+    newBrowserOpen,
+    setAppId,
+    setTargetId,
   });
-  const activeRecording = useQuery({
-    queryKey: recordingQueryKeys.workflow(activePointer.data ?? ""),
-    queryFn: () => productService.inspect(activePointer.data!),
-    enabled: Boolean(activePointer.data),
-  });
-  const blocksNewRecording = Boolean(
-    activePointer.data && activeRecording.data?.snapshot?.stage !== "reviewing",
-  );
+  const { activePointer, blocksNewRecording } = useCurrentRecording();
   const pathContext = useQuery({
     queryKey: ["map", requestedAppId, "recording-path", requestedPathId],
     queryFn: async () => {
@@ -243,163 +156,44 @@ export function NewTestPage() {
     staleTime: 15_000,
   });
 
-  useEffect(() => {
-    if (!draftRestored) return;
-    void Promise.resolve(
-      platform.storage.set(NEW_TEST_DRAFT_KEY, JSON.stringify({ appId, targetId })),
-    );
-  }, [appId, draftRestored, platform, targetId]);
-
-  const selectedTarget = targets.data?.targetOptions.find((target) => target.targetId === targetId);
-  const { originApplication, setOriginApplication, openedApplication, markOpened } =
-    useNativeAppStartContext({
-      service: deviceService,
-      target: selectedTarget,
-      targetId,
-      requestedOriginApplication,
-    });
-  const reconnectPreview = useNewTestDeviceRecovery({
-    deviceService,
+  const {
+    selectedTarget,
+    originApplication,
+    setOriginApplication,
+    openedApplication,
+    reconnectPreview,
+    openedApp,
+    previewInput,
+    previewStatus,
+    browserContext,
+    previewIssue,
+    previewCanvas,
+    retryPreview,
+  } = useRecordingSetupPreview({
+    targets,
     targetId,
-    admission: startup,
-    refetchTargets: () => targets.refetch(),
-    onRecovered: () => setPreviewAttempt((value) => value + 1),
-    onError: () =>
-      setPreviewIssue("Could not connect to this device. Keep it running, then try again."),
-  });
-  useNewTestPreviewSession({
-    target: selectedTarget,
-    canvas: previewCanvas,
-    sessionRef: previewSession,
-    service: productService,
-    attempt: previewAttempt,
-    mode: setupMode,
-    enabled: search.view !== "review" && setupMode !== "desktop",
-    onSnapshot: (state) => {
-      setPreviewStatus(state.status);
-      setPreviewIssue(
-        state.issue
-          ? friendlyPreviewIssue(state.issue)
-          : state.status === "offline" || state.status === "closed" || state.status === "degraded"
-            ? "The live preview stopped. Reopen it to continue."
-            : undefined,
-      );
-      setBrowserContext(state.browserContext);
-    },
-  });
-  function openedApp(application: string) {
-    markOpened(application);
-    if (!application) return;
-    // Launch succeeded; retain input uncertainty while reopening observation only.
-    setPreviewStatus("connecting");
-    setPreviewIssue(undefined);
-    setPreviewAttempt((value) => value + 1);
-  }
-
-  const previewInput = useNewTestPreviewInput({
-    target: selectedTarget,
-    session: previewSession,
-    storage: platform.storage,
-    service: productService,
-    attempt: previewAttempt,
+    startup,
+    setupMode,
+    reviewing: search.view === "review",
+    requestedOriginApplication,
   });
 
-  const begin = useMutation({
-    mutationFn: async (chosen?: {
-      appId: string;
-      targetId: string;
-      targetKind?: "device" | "browser";
-      title: string;
-      authenticationFixtureId?: string;
-    }) => {
-      const recordingTargetKind = chosen?.targetKind ?? selectedTarget?.kind;
-      const suggestedName =
-        chosen?.title ??
-        (pathContext.data
-          ? `${pathContext.data.fromTitle} to ${pathContext.data.toTitle ?? "Finish"}`
-          : `${apps.data?.find((app) => app.id === appId)?.name ?? "New Test"} recording`);
-      const state = await productService.begin({
-        title: suggestedName,
-        appMapId: chosen?.appId ?? appId,
-        targetId: chosen?.targetId ?? targetId,
-        ...(recordingTargetKind ? { targetKind: recordingTargetKind } : {}),
-        ...(chosen?.authenticationFixtureId
-          ? { authenticationFixtureId: chosen.authenticationFixtureId }
-          : {}),
-        ...(originApplication.trim() ? { originApplication: originApplication.trim() } : {}),
-        ...(pathContext.data
-          ? {
-              sourceScreenId: pathContext.data.fromScreenId,
-              pendingConnectionId: pathContext.data.id,
-            }
-          : {}),
-      });
-      const workflowId = state.snapshot?.workflow?.workflowId;
-      if (workflowId) {
-        await writeWorkflowPointer(platform, workflowId);
-        queryClient.setQueryData<string | null>(recordingQueryKeys.pointer, workflowId);
-        queryClient.setQueryData<string | null>(recordingQueryKeys.reconciledPointer, workflowId);
-      } else if (!state.recovery) {
-        throw new TypeError("Relay could not start this recording.");
-      }
-      return state;
-    },
-    onSuccess: async (state) => {
-      if (state.recovery) return;
-      const workflowId = state.snapshot?.workflow?.workflowId;
-      if (!workflowId) return;
-      await Promise.resolve(platform.storage.remove?.(NEW_TEST_DRAFT_KEY));
-      await navigate({ to: "/recordings/$recordingId", params: { recordingId: workflowId } });
-    },
-  });
-
-  /** The app a website's Tests belong to: remembered, else where this browser's
-   * runs were filed, else an app named after the site, else a new one. */
-  async function startWebsiteTest(url: string, account?: WebsiteAccount) {
-    const host = websiteHost(url);
-    setQuickError(undefined);
-    try {
-      if (!accounts.isSuccess || !savedBrowsers.isSuccess) {
-        throw new Error(
-          "Saved accounts or browsers are unavailable. Check the connection and retry.",
-        );
-      }
-      setQuickProgress(account ? `Opening ${host} as ${account.name}…` : `Opening ${host}…`);
-      // Guest starts with an empty browser: even an unsaved login can leave cookies
-      // and a different current page in a previously used browser.
-      const browserTargetId = await startManagedBrowser(
-        browserSpacesService,
-        account?.targetId,
-        url,
-      );
-      setQuickProgress("Preparing recording…");
-      await Promise.resolve(
-        platform.storage.set(`relay:website-account:${host}`, account?.reference ?? ""),
-      );
-      const chosenApp = await appForWebsite(host, browserTargetId);
-      await queryClient.invalidateQueries({ queryKey: ["browser-spaces"] });
-      await queryClient.invalidateQueries({ queryKey: recordingQueryKeys.apps });
-      setAppId(chosenApp);
-      setTargetId(browserTargetId);
-      await startup.run(() =>
-        begin.mutateAsync({
-          appId: chosenApp,
-          targetId: browserTargetId,
-          targetKind: "browser",
-          title: `Test on ${host}`,
-          ...(account ? { authenticationFixtureId: account.reference } : {}),
-        }),
-      );
-    } catch (error) {
-      setQuickError(
-        error instanceof Error && error.message
-          ? `Relay could not start ${host}: ${error.message}`
-          : `Relay could not start ${host}. Try again.`,
-      );
-    } finally {
-      setQuickProgress(undefined);
-    }
-  }
+  const { begin, startWebsiteTest, describeWebsiteTest, quickError, quickProgress, clearError } =
+    useRecordingStart({
+      startup,
+      apps: apps.data,
+      requestedAppId,
+      appId,
+      targetId,
+      targetKind: selectedTarget?.kind,
+      originApplication,
+      path: pathContext.data,
+      websiteReady: accounts.isSuccess && savedBrowsers.isSuccess,
+      onWebsiteReady(app, target) {
+        setAppId(app);
+        setTargetId(target);
+      },
+    });
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -613,7 +407,7 @@ export function NewTestPage() {
             rememberedAccount={(url) => rememberedAccounts.data?.[websiteHost(url)]}
             address={browserUrl}
             onAddressChange={setBrowserUrl}
-            onMethodChange={() => setQuickError(undefined)}
+            onMethodChange={clearError}
             {...(requestedAccount !== undefined
               ? {
                   initialAccount:
@@ -665,7 +459,7 @@ export function NewTestPage() {
             previewIssue={previewInput.issue ?? previewIssue}
             reconnecting={reconnectPreview.isPending}
             onReconnect={(id) => reconnectPreview.mutate(id)}
-            onRetryPreview={() => setPreviewAttempt((value) => value + 1)}
+            onRetryPreview={retryPreview}
             previewCanvas={previewCanvas}
             previewStatus={previewStatus}
             previewBusy={previewInput.busy}

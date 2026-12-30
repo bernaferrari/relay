@@ -1,3 +1,4 @@
+import { fixtureAt } from "../fixture-at";
 /** @jsxImportSource react */
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -638,8 +639,8 @@ describe("LiveTargetCanvas", () => {
     await act(async () => {
       canvases[1]?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     });
-    expect(entries[0].send).not.toHaveBeenCalled();
-    expect(entries[1].send).toHaveBeenCalledWith({ kind: "key", key: "enter" });
-    expect(entries[2].send).not.toHaveBeenCalled();
+    expect(fixtureAt(entries, 0).send).not.toHaveBeenCalled();
+    expect(fixtureAt(entries, 1).send).toHaveBeenCalledWith({ kind: "key", key: "enter" });
+    expect(fixtureAt(entries, 2).send).not.toHaveBeenCalled();
   });
 });

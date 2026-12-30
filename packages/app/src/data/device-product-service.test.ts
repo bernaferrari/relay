@@ -76,9 +76,9 @@ it("explains missing screen controls without calling a connected iPad disconnect
   };
   const [device] = projectDevices([summary]);
   expect(device).toMatchObject({ status: "needs-attention", runnable: false });
-  expect(device.recovery).toContain("connected");
-  expect(device.recovery).toContain("screen controls");
-  expect(device.recovery).not.toMatch(/Reconnect the Apple device/);
+  expect(device?.recovery).toContain("connected");
+  expect(device?.recovery).toContain("screen controls");
+  expect(device?.recovery).not.toMatch(/Reconnect the Apple device/);
   expect(deviceLivePreviewAvailable(device)).toBe(true);
   // Physical iOS discovery reports USB/developer availability without a
   // connectionState field. Missing labels still must not suppress its pixels.
@@ -124,8 +124,8 @@ it.each(["input-changed", "visual-changed"] as const)(
     summary.readiness!.semanticControl.invalidated!.reason = reason;
     const [device] = projectDevices([summary]);
     expect(device).toMatchObject({ status: "ready", runnable: true });
-    expect(device.device.readiness).toBe(summary.readiness);
-    expect(device.device.readiness?.semanticControl).toMatchObject({
+    expect(device?.device.readiness).toBe(summary.readiness);
+    expect(device?.device.readiness?.semanticControl).toMatchObject({
       state: "proven",
       freshness: "stale",
       invalidated: { reason },
@@ -154,10 +154,10 @@ it.each(["previewPixels", "evidenceCapture"] as const)(
 it("keeps unexplained stale labels and stale pixel evidence blocked", () => {
   const unexplained = currentPixelsWithStaleLabels();
   delete unexplained.readiness!.semanticControl.invalidated;
-  expect(projectDevices([unexplained])[0].runnable).toBe(false);
+  expect(projectDevices([unexplained])[0]?.runnable).toBe(false);
   const stalePixels = currentPixelsWithStaleLabels();
   stalePixels.readiness!.previewPixels.freshness = "stale";
-  expect(projectDevices([stalePixels])[0].runnable).toBe(false);
+  expect(projectDevices([stalePixels])[0]?.runnable).toBe(false);
 });
 
 it.each([

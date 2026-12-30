@@ -89,7 +89,7 @@ describe("BatchFindingsPanel flaky filter", () => {
     );
     if (!toggle) throw new Error("Hide flaky tests control missing");
     await act(async () => toggle.click());
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
     expect([...host.querySelectorAll("h3")].map((item) => item.textContent)).toEqual(["Home"]);
     expect(host.textContent).toContain("expect-screen missed Login");
     expect(host.textContent).not.toContain("approve-new-baseline");

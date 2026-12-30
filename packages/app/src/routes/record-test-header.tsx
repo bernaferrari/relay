@@ -104,6 +104,7 @@ export function RecordTestHeader({
               </Button>
             ) : (
               <DialogTrigger
+                disabled={stopping}
                 render={
                   <Button
                     className="inline-flex w-fit [-webkit-app-region:no-drag]"

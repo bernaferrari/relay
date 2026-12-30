@@ -85,7 +85,7 @@ function StateBadge({ item }: { item: CaptureReviewItem }) {
   return null;
 }
 
-export function ReviewPage() {
+function useReviewInbox() {
   const { platform } = useRouteContext({ from: "__root__" });
   const service = useMemo<ReviewProductService>(
     () => createReviewProductService(platform),
@@ -135,7 +135,6 @@ export function ReviewPage() {
   useEffect(() => {
     selectedRow.current?.scrollIntoView({ block: "nearest" });
   }, [selected?.key]);
-  const [mode, setMode] = useState<CompareMode>("side");
   const [editingIgnore, setEditingIgnore] = useState(false);
   const [reporting, setReporting] = useState(false);
   const [note, setNote] = useState("");
@@ -158,6 +157,14 @@ export function ReviewPage() {
     void queryClient.invalidateQueries({ queryKey: catalogQueryKeys.runs });
   }, [queryClient]);
 
+  function restore(card: Card) {
+    setDone((current) => {
+      const next = new Set(current);
+      next.delete(card.key);
+      return next;
+    });
+    setSelectedKey(card.key);
+  }
   const decide = useMutation({
     mutationFn: (input: { card: Card; action: CaptureReviewAction; note?: string }) =>
       service.review(input.card.entry.runId, input.card.item, input.action, input.note),
@@ -171,22 +178,12 @@ export function ReviewPage() {
       setMessage(undefined);
     },
     onError: (error, { card }) => {
-      setDone((current) => {
-        const next = new Set(current);
-        next.delete(card.key);
-        return next;
-      });
-      setSelectedKey(card.key);
+      restore(card);
       setMessage(error instanceof Error ? error.message : "The decision was not saved.");
     },
     onSuccess: (result, { card }) => {
       if (result.referenceUpdate?.status !== "failed") return;
-      setDone((current) => {
-        const next = new Set(current);
-        next.delete(card.key);
-        return next;
-      });
-      setSelectedKey(card.key);
+      restore(card);
       setMessage(
         result.referenceUpdate.message ??
           "The review was saved, but the reference could not be updated. Retry the review.",
@@ -216,6 +213,62 @@ export function ReviewPage() {
       setMessage(error instanceof Error ? error.message : "The ignore areas were not saved."),
     onSettled: refresh,
   });
+  return {
+    service,
+    location,
+    filter,
+    inbox,
+    done,
+    setDone,
+    cards,
+    setSelectedKey,
+    setFilter,
+    index,
+    selected,
+    selectedRow,
+    editingIgnore,
+    setEditingIgnore,
+    reporting,
+    setReporting,
+    note,
+    setNote,
+    noteRef,
+    message,
+    move,
+    refresh,
+    decide,
+    ignore,
+  };
+}
+
+export function ReviewPage() {
+  const [mode, setMode] = useState<CompareMode>("side");
+  const {
+    service,
+    location,
+    filter,
+    inbox,
+    done,
+    setDone,
+    cards,
+    setSelectedKey,
+    setFilter,
+    index,
+    selected,
+    selectedRow,
+    editingIgnore,
+    setEditingIgnore,
+    reporting,
+    setReporting,
+    note,
+    setNote,
+    noteRef,
+    message,
+    move,
+    refresh,
+    decide,
+    ignore,
+  } = useReviewInbox();
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {

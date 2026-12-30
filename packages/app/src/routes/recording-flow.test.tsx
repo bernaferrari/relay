@@ -1659,7 +1659,7 @@ describe("record, review, replay, and save", () => {
   });
 
   it.each([false, true, undefined])(
-    "keeps app context and respects an explicit saved account choice (%s)",
+    "provisions one browser on repeated submission and preserves the saved account choice (%s)",
     async (useAccount) => {
       const fake = fakeService();
       const begin = vi.spyOn(fake.service, "begin");
@@ -1721,7 +1721,16 @@ describe("record, review, replay, and save", () => {
           )!,
         );
       }
-      await click(button("Start recording"));
+      // Both submits arrive before React can render the busy state. The first
+      // must own setup from browser provisioning through the recording receipt.
+      const start = button("Start recording");
+      await act(async () => {
+        start.click();
+        start.click();
+      });
+      await settle();
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(begin).toHaveBeenCalledTimes(1);
       expect(begin).toHaveBeenCalledWith(expect.objectContaining({ targetKind: "browser" }));
       expect(create).toHaveBeenCalledTimes(useAccount ? 0 : 1);
       if (!useAccount)
@@ -2134,6 +2143,49 @@ describe("record, review, replay, and save", () => {
       ]),
     );
     expect(fake.calls.filter((call) => call === "input:key").length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("closes input, capture and cancel as soon as Stop starts checking the recording", async () => {
+    const fake = fakeService();
+    fake.service.cancel = vi.fn(async () => state("cancelled", []));
+    fake.service.captureFullPage = vi.fn(async () => state("recording", []));
+    await renderJourney("/recordings/workflow-1", fake.service, platformWithStorage().platform);
+    const inspect = fake.service.inspect;
+    let release!: () => void;
+    const checking = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const read = vi.spyOn(fake.service, "inspect").mockImplementationOnce(async (id) => {
+      await checking;
+      return inspect(id);
+    });
+    const stop = button("Stop and review");
+    const back = button("Android Back");
+    const capture = button("Full page");
+    expect(back.disabled).toBe(false);
+    expect(capture.disabled).toBe(false);
+    await act(async () => {
+      stop.click();
+      // These callbacks still see the render from before Stop.
+      back.click();
+      capture.click();
+      stop.click();
+    });
+    await settle();
+    expect(read).toHaveBeenCalledOnce();
+    expect(fake.calls).not.toContain("stop");
+    expect(button("Finishing interaction…").disabled).toBe(true);
+    expect(button("Cancel").disabled).toBe(true);
+    expect(button("Save screenshot").disabled).toBe(true);
+    expect(back.disabled).toBe(true);
+    expect(capture.disabled).toBe(true);
+    await tapLiveTarget();
+    expect(fake.calls.filter((call) => call.startsWith("input:"))).toEqual([]);
+    expect(fake.service.captureFullPage).not.toHaveBeenCalled();
+    expect(fake.service.cancel).not.toHaveBeenCalled();
+    await act(async () => release());
+    await settle();
+    expect(fake.calls.filter((call) => call === "stop")).toEqual(["stop"]);
   });
 
   it("drains a delayed live input before Stop and review", async () => {

@@ -150,7 +150,13 @@ describe("App routes", () => {
       }),
     );
 
-    expect(document.body.textContent).toContain("Checkout");
+    await vi.waitFor(
+      async () => {
+        await act(async () => {});
+        expect(document.body.textContent).toContain("Checkout");
+      },
+      { timeout: 3000 },
+    );
     expect(document.body.textContent).toContain("1 test · Last run");
     expect(document.querySelector('a[href="/tests?app=checkout-app"]')).not.toBeNull();
     await click(button("Add app"));
@@ -167,7 +173,7 @@ describe("App routes", () => {
     await render("/apps", resources(), {
       listApps: async () => Promise.reject(new Error("offline")),
     } as RecordingProductService);
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 1_100))));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 1_100)));
     await settle();
 
     const alert = document.querySelector('[role="alert"]');
@@ -207,6 +213,6 @@ async function fill(target: HTMLInputElement, value: string) {
 
 async function settle() {
   for (let index = 0; index < 5; index += 1) {
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
   }
 }

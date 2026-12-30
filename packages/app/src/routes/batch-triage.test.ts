@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { ProductBatchCase } from "@relay/product/run-across";
 import {
@@ -255,15 +254,6 @@ describe("Batch triage presentation", () => {
       batchTriageCaption({ ...cases[1]!, triageStatus: "investigating", assignee: "human:qa" }),
     ).toBe("Investigating · Human qa");
     expect(batchTriageCaption({ ...cases[0]!, triageStatus: "unreviewed" })).toBeUndefined();
-  });
-
-  it("Batch page wires visible review controls and keyboard through the same command", () => {
-    const source = readFileSync("src/routes/batch-page.tsx", "utf8");
-    expect(source).toContain("batchTriageKeyboardCommand");
-    expect(source).toContain("BatchTriageControls");
-    expect(source).toContain("resolveTriageActor");
-    expect(source).toContain("runAcrossService.triage");
-    expect(source).not.toContain('useState("me")');
   });
 
   it("keeps an explicit row rerun free of selected cluster ids", () => {

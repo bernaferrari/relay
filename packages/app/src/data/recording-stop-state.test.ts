@@ -1,3 +1,4 @@
+import { fixtureAt } from "../fixture-at";
 import { describe, expect, it, vi } from "vitest";
 import type { RecordingRecoveryLedger } from "./recording-input-outcome";
 import type { ProductRecordingState } from "./recording-product-service";
@@ -19,7 +20,7 @@ describe("recording Stop admission", () => {
     const inspect = vi.fn(async () => ready);
     await expect(
       prepareRecordingStop({
-        outcome: Promise.resolve(ledger.mutations[0]),
+        outcome: Promise.resolve(fixtureAt(ledger.mutations, 0)),
         ledger: () => ledger,
         refreshOnly: vi.fn(),
         inspect,
@@ -43,7 +44,7 @@ describe("recording Stop admission", () => {
     const inspect = vi.fn(async () => ready);
     await expect(
       prepareRecordingStop({
-        outcome: Promise.resolve(ledger.mutations[0]),
+        outcome: Promise.resolve(fixtureAt(ledger.mutations, 0)),
         ledger: () => ledger,
         refreshOnly: vi.fn(),
         inspect,
@@ -55,7 +56,7 @@ describe("recording Stop admission", () => {
     let ledger: RecordingRecoveryLedger = {
       mutations: [{ kind: "refresh-failed", mutationId: "one", message: "Refresh failed" }],
     };
-    const outcome = ledger.mutations[0];
+    const outcome = fixtureAt(ledger.mutations, 0);
     expect(recordingStopBlockedReason(ledger)).toBe("Refresh the recorded steps before stopping.");
     const refreshOnly = vi.fn(async () => {
       ledger = { mutations: [{ kind: "confirmed", mutationId: "one" }] };

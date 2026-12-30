@@ -63,7 +63,7 @@ async function harness(service: DeviceProductService) {
           .find((button) => button.textContent === "Launch app")!
           .click();
     });
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
   }
   return { host, render, launch, opened, changed, submitted };
 }

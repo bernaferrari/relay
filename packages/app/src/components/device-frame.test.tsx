@@ -24,7 +24,7 @@ it.each(["ios", "android"] as const)(
       [0, 834],
       [NaN, 834],
       [1112, Infinity],
-    ]) {
+    ] as const) {
       expect(shapeForSize(width, height, platform)).toBe("phone");
     }
   },
