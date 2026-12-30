@@ -36,6 +36,26 @@ import {
 } from "./app-map-route-mutations.js";
 import { HttpError, json, matchPath, parseJsonBody } from "../http.js";
 
+function proofRuntime(input: AppMapRouteInput, reference?: string) {
+  const fixtureId = reference?.trim();
+  const options: AuthoringDeviceOptions = fixtureId
+    ? { authenticationFixtureId: fixtureId, projectId: input.scope.projectId, headless: true }
+    : {};
+  return input.authoringRuntime ?? createAuthoringRuntime(options);
+}
+
+// A temporary observation must never leave a pending review behind.
+async function finishObservation(
+  session: AuthoringSession | undefined,
+  runtime: ReturnType<typeof proofRuntime>,
+) {
+  if (!session) return;
+  if (!["committed", "cancelled", "failed"].includes(session.state)) {
+    await authoringSessions.cancel(session.id, runtime).catch(() => undefined);
+  }
+  await authoringSessions.cleanup(session.id).catch(() => undefined);
+}
+
 /**
  * Routes that borrow an Authoring Session to observe or teach a screen. The
  * top-level App Map router stays a dispatcher; this module owns the temporary
@@ -43,18 +63,18 @@ import { HttpError, json, matchPath, parseJsonBody } from "../http.js";
  */
 export async function handleAppMapCaptureRoute(input: AppMapRouteInput): Promise<boolean> {
   if (await handleAppMapScreenRefreshRoute(input)) return true;
-  const { method, pathname, request, response, scope } = input;
-  const proofRuntime = (reference?: string) => {
-    const fixtureId = reference?.trim();
-    const options: AuthoringDeviceOptions = fixtureId
-      ? { authenticationFixtureId: fixtureId, projectId: scope.projectId, headless: true }
-      : {};
-    return input.authoringRuntime ?? createAuthoringRuntime(options);
-  };
-  const authoringRuntime = proofRuntime();
+  if (await inferMapVariables(input)) return true;
+  if (await captureMapScreen(input)) return true;
+  if (await observeScreenAlias(input)) return true;
+  if (await teachConnection(input)) return true;
+  return false;
+}
 
+async function inferMapVariables(input: AppMapRouteInput): Promise<boolean> {
+  const { method, pathname, request, response, scope } = input;
   const variableInfer = matchPath(pathname, "/app-maps/:appMapId/variables/:variableId/infer");
   if (method === "POST" && variableInfer) {
+    const authoringRuntime = proofRuntime(input);
     const body = (await parseJsonBody(request)) as Omit<
       OperationInput<"app-map.variable.infer">,
       "appMapId" | "variableId"
@@ -132,16 +152,15 @@ export async function handleAppMapCaptureRoute(input: AppMapRouteInput): Promise
         mutation,
       });
     } finally {
-      if (session) {
-        if (!["committed", "cancelled", "failed"].includes(session.state)) {
-          await authoringSessions.cancel(session.id, authoringRuntime).catch(() => undefined);
-        }
-        await authoringSessions.cleanup(session.id).catch(() => undefined);
-      }
+      await finishObservation(session, authoringRuntime);
     }
     return true;
   }
+  return false;
+}
 
+async function captureMapScreen(input: AppMapRouteInput): Promise<boolean> {
+  const { method, pathname, request, response, scope } = input;
   const screenCapture = matchPath(pathname, "/app-maps/:appMapId/screens/capture");
   if (method === "POST" && screenCapture) {
     const body = (await parseJsonBody(request)) as Omit<
@@ -153,7 +172,7 @@ export async function handleAppMapCaptureRoute(input: AppMapRouteInput): Promise
     if (!current) throw new HttpError(404, `App Map ${screenCapture.appMapId} not found`);
     const expectedRevision =
       current.revision !== body.expectedRevision ? current.revision : body.expectedRevision;
-    const captureRuntime = proofRuntime(body.authenticationFixtureReference);
+    const captureRuntime = proofRuntime(input, body.authenticationFixtureReference);
 
     let session: AuthoringSession | undefined;
     try {
@@ -249,23 +268,21 @@ export async function handleAppMapCaptureRoute(input: AppMapRouteInput): Promise
         ...(reviewProposalId ? { reviewProposalId } : {}),
       });
     } finally {
-      if (session) {
-        // Screenshot-only capture borrows the Authoring Session observation boundary, but it is
-        // not a path proposal. Finish its temporary review before cleanup to avoid phantom reviews.
-        if (!["committed", "cancelled", "failed"].includes(session.state)) {
-          await authoringSessions.cancel(session.id, captureRuntime).catch(() => undefined);
-        }
-        await authoringSessions.cleanup(session.id).catch(() => undefined);
-      }
+      await finishObservation(session, captureRuntime);
     }
     return true;
   }
+  return false;
+}
 
+async function observeScreenAlias(input: AppMapRouteInput): Promise<boolean> {
+  const { method, pathname, request, response, scope } = input;
   const screenAliasObserve = matchPath(
     pathname,
     "/app-maps/:appMapId/screens/:screenId/alias-observe",
   );
   if (method === "POST" && screenAliasObserve) {
+    const authoringRuntime = proofRuntime(input);
     const body = (await parseJsonBody(request)) as Omit<
       OperationInput<"app-map.screen.alias-observe">,
       "appMapId" | "screenId"
@@ -347,16 +364,15 @@ export async function handleAppMapCaptureRoute(input: AppMapRouteInput): Promise
         },
       });
     } finally {
-      if (session) {
-        if (!["committed", "cancelled", "failed"].includes(session.state)) {
-          await authoringSessions.cancel(session.id, authoringRuntime).catch(() => undefined);
-        }
-        await authoringSessions.cleanup(session.id).catch(() => undefined);
-      }
+      await finishObservation(session, authoringRuntime);
     }
     return true;
   }
+  return false;
+}
 
+async function teachConnection(input: AppMapRouteInput): Promise<boolean> {
+  const { method, pathname, request, response, scope } = input;
   const teach = matchPath(pathname, "/app-maps/:appMapId/teach");
   if (method === "POST" && teach) {
     const body = (await parseJsonBody(request)) as Omit<
@@ -375,7 +391,7 @@ export async function handleAppMapCaptureRoute(input: AppMapRouteInput): Promise
       throw new HttpError(404, `Screen ${body.fromScreenId} not found`);
     }
     teachHandoff.assertValidTeachHandoff(body);
-    const teachRuntime = proofRuntime(body.authenticationFixtureReference);
+    const teachRuntime = proofRuntime(input, body.authenticationFixtureReference);
     let session: AuthoringSession | undefined;
     try {
       if (body.interaction) {
@@ -649,6 +665,5 @@ export async function handleAppMapCaptureRoute(input: AppMapRouteInput): Promise
     }
     return true;
   }
-
   return false;
 }

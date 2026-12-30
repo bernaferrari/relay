@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -199,7 +199,8 @@ test("GET /meta exposes the registry manifest, not a handwritten endpoint list",
   // Isolated state dir: parallel test files each boot a real server against
   // the shared workspace .relay, and the state-dir lease is single-owner.
   const previousStateDir = process.env.RELAY_STATE_DIR;
-  process.env.RELAY_STATE_DIR = await mkdtemp(join(tmpdir(), "relay-server-operations-meta-"));
+  const stateDir = await mkdtemp(join(tmpdir(), "relay-server-operations-meta-"));
+  process.env.RELAY_STATE_DIR = stateDir;
   const server = await startServer({ host: "127.0.0.1", port: 0 });
   try {
     const response = await fetch(`http://127.0.0.1:${server.port}/meta`);
@@ -260,7 +261,7 @@ test("GET /meta exposes the registry manifest, not a handwritten endpoint list",
     assert.match(userInfoHost, /^HTTP\/1\.1 400 /u);
   } finally {
     await server.close();
-    await rm(previousStateDir ?? "", { recursive: true, force: true }).catch(() => {});
+    await rm(stateDir, { recursive: true, force: true });
     if (previousStateDir === undefined) delete process.env.RELAY_STATE_DIR;
     else process.env.RELAY_STATE_DIR = previousStateDir;
   }
@@ -280,7 +281,8 @@ test("a network service token receives its configured role and actionable denial
   process.env.RELAY_AUTH_PROJECT_IDS = "project-network";
   // Isolated state dir: parallel test files each boot a real server against
   // the shared workspace .relay, and the state-dir lease is single-owner.
-  process.env.RELAY_STATE_DIR = await mkdtemp(join(tmpdir(), "relay-server-operations-token-"));
+  const stateDir = await mkdtemp(join(tmpdir(), "relay-server-operations-token-"));
+  process.env.RELAY_STATE_DIR = stateDir;
   const token = "test-service-token-with-32-characters";
   const server = await startServer({ host: "0.0.0.0", port: 0, token });
   const headers = { authorization: `Bearer ${token}` };
@@ -320,7 +322,7 @@ test("a network service token receives its configured role and actionable denial
     else process.env.RELAY_AUTH_ORGANIZATION_ID = previous.organization;
     if (previous.projects === undefined) delete process.env.RELAY_AUTH_PROJECT_IDS;
     else process.env.RELAY_AUTH_PROJECT_IDS = previous.projects;
-    await rm(previous.stateDir ?? "", { recursive: true, force: true }).catch(() => {});
+    await rm(stateDir, { recursive: true, force: true });
     if (previous.stateDir === undefined) delete process.env.RELAY_STATE_DIR;
     else process.env.RELAY_STATE_DIR = previous.stateDir;
   }
@@ -331,7 +333,16 @@ function normalizedRoute(method: string, path: string): string {
 }
 
 async function discoverPublicMutationRoutes(): Promise<Set<string>> {
-  const files = ["index.ts", "job-routes.ts", "run/run-routes.ts", "authoring/authoring-routes.ts"];
+  const files = [
+    "index.ts",
+    "authoring/authoring-routes.ts",
+    ...(await readdir(new URL(".", import.meta.url))).filter((name) =>
+      /^job-.*routes\.ts$/u.test(name),
+    ),
+    ...(await readdir(new URL("./run/", import.meta.url)))
+      .filter((name) => /^run-.*routes\.ts$/u.test(name))
+      .map((name) => "run/" + name),
+  ];
   const routes = new Set<string>();
   for (const file of files) {
     const source = await readFile(new URL(file, import.meta.url), "utf8");

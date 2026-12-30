@@ -20,6 +20,14 @@ const CHROME =
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const SATURATED_SUITE_CLIENT_TIMEOUT_MS = 45_000;
 
+function gate() {
+  let release!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { ready, release };
+}
+
 test(
   "Browser Device routes bind input to the painted page sequence",
   { timeout: 90_000 },
@@ -37,18 +45,34 @@ test(
     process.env.RELAY_STATE_DIR = root;
     process.env.RELAY_WORKSPACE_ROOT = root;
     resetControlDatabaseCache();
-    let releaseSlowNavigation: (() => void) | undefined;
-    const slowNavigation = new Promise<void>((resolve) => {
-      releaseSlowNavigation = resolve;
-    });
+    const slowNavigation = gate();
+    const mutate = gate();
+    const paintedMutation = gate();
     const product = http.createServer(async (request, response) => {
-      if (request.url === "/slow") await slowNavigation;
+      if (request.url === "/slow") await slowNavigation.ready;
+      if (request.url === "/wait-for-mutation") {
+        await mutate.ready;
+        response.end();
+        return;
+      }
+      if (request.url === "/mutation-painted") {
+        paintedMutation.release();
+        response.end();
+        return;
+      }
       response.setHeader("content-type", "text/html");
       response.end(
         request.url === "/animated"
           ? `<!doctype html><form action="/submitted"><input name="q" aria-label="Prompt" /><button>Send</button></form><div id="ticker"></div><script>setTimeout(() => document.getElementById("ticker").textContent = "changed", 40)</script>`
           : request.url === "/mutating"
-            ? "<!doctype html><title>Browser Device test</title><button>Continue</button><script>setTimeout(() => { document.body.style.background = 'rgb(255, 0, 0)'; document.querySelector('button').textContent = 'Changed'; }, 600)</script>"
+            ? `<!doctype html><title>Browser Device test</title><button>Continue</button>
+              <script>
+                fetch("/wait-for-mutation").then(() => {
+                  document.body.style.background = "rgb(255, 0, 0)";
+                  document.querySelector("button").textContent = "Changed";
+                  requestAnimationFrame(() => requestAnimationFrame(() => fetch("/mutation-painted")));
+                });
+              </script>`
             : "<!doctype html><title>Browser Device test</title><button>Continue</button>",
       );
     });
@@ -182,7 +206,9 @@ test(
         targetId: target.id,
         afterSequence: first.frame.sequence,
       });
-      await new Promise((resolve) => setTimeout(resolve, 800));
+      // The mutation must land after the frame, even when capture is slow.
+      mutate.release();
+      await paintedMutation.ready;
       await assert.rejects(
         client.invoke("target.browser-device.inspect", {
           targetId: target.id,
@@ -313,7 +339,7 @@ test(
           error.status === 429 &&
           (error.body as { code?: unknown } | undefined)?.code === "BROWSER_INPUT_OVERLOADED",
       );
-      releaseSlowNavigation?.();
+      slowNavigation.release();
       await Promise.all([slowInputSettled, queuedInputsSettled]);
       const binary = await client.binaryResource(
         `/targets/${encodeURIComponent(target.id)}/browser-device/frame.bin?afterSequence=${controlFrame.frame.sequence}`,
@@ -467,7 +493,8 @@ test(
         (error) => error instanceof ApiError && error.status === 404,
       );
     } finally {
-      releaseSlowNavigation?.();
+      mutate.release();
+      slowNavigation.release();
       await closeBrowserTarget(undefined, { mode: "authoring" });
       resetBrowserDeviceSessionsForTests();
       resetBrowserMutationAdmissionsForTests();

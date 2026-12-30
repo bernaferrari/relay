@@ -1,4 +1,3 @@
-import { InputNotDispatchedError } from "@relay/core";
 import { parseAppMapRuntimeTargetProfile } from "@relay/core/app-map-runtime-target-profile";
 import type http from "node:http";
 import {
@@ -32,11 +31,6 @@ import {
   executeControlledAuthoringTransition,
 } from "../authoring/authoring-routes.js";
 import {
-  authoringActionIsAllowed,
-  authoringIdentityAfterMutation,
-  authoringIdentityFromSession,
-  authoringIsTerminal,
-  authoringRecordFailureIsProven,
   reconcileAuthoring,
   type AuthoringWorkflowTransitionInput,
 } from "./workflow-authoring-reconciliation.js";
@@ -50,7 +44,9 @@ import {
   type RepeatWorkflowTransitionInput,
 } from "./workflow-repeat-transition.js";
 import { handleWorkflowCreateRoute } from "./workflow-create-route.js";
-import { trackAuthoringDispatch } from "./workflow-authoring-dispatch.js";
+import { jsonRecord, workflowNotFound } from "./workflow-identity.js";
+import type { OperationInput } from "@relay/protocol";
+import { transitionAuthoring } from "./workflow-authoring-transition.js";
 
 const terminalJobStatuses = new Set([
   "ok",
@@ -115,22 +111,10 @@ const defaultRuntime: WorkflowRouteRuntime = {
   projectRepeatCampaign: projectCombineCampaign,
 };
 
-type JsonRecord = Record<string, WorkflowJsonValue>;
-
-function jsonRecord(value: WorkflowJsonValue | undefined): JsonRecord | undefined {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as JsonRecord)
-    : undefined;
-}
-
 function artifact(job: TestJob, kind: string): Record<string, unknown> | undefined {
   return job.artifacts.find((candidate) => candidate.kind === kind)?.data as
     | Record<string, unknown>
     | undefined;
-}
-
-function workflowNotFound(): never {
-  throw new HttpError(404, "Workflow not found");
 }
 
 function runIdentityFromJob(
@@ -318,14 +302,48 @@ async function reconcileRun(
   return { workflow, ...(job ? { job } : {}) };
 }
 
-export async function handleWorkflowRoute(input: {
+type WorkflowRequest = {
   method: string;
   pathname: string;
   request: http.IncomingMessage;
   response: http.ServerResponse;
   scope: RequestContext;
   runtime?: Partial<WorkflowRouteRuntime>;
-}): Promise<boolean> {
+};
+
+export type WorkflowTransition = {
+  input: WorkflowRequest;
+  runtime: WorkflowRouteRuntime;
+  current: DurableWorkflowRead;
+  body: OperationInput<"workflow.transition">;
+  actorId: string;
+  at: number;
+};
+
+async function loadScopedWorkflow(
+  scope: RequestContext,
+  runtime: WorkflowRouteRuntime,
+  workflowId: string,
+  actorId: string,
+) {
+  const stored = await readDurableWorkflow({
+    organizationId: scope.organizationId,
+    projectId: scope.projectId,
+    workflowId,
+  });
+  if (!stored) workflowNotFound();
+  if (stored.record.kind === "author-test") {
+    const frozen = jsonRecord(stored.record.frozenIdentity);
+    if (!frozen || frozen.actorId !== actorId) workflowNotFound();
+  }
+  const repeatCampaign =
+    stored.record.kind === "repeat-test"
+      ? await assertRepeatWorkflowAccess(scope, runtime, stored, actorId)
+      : undefined;
+  return { stored, repeatCampaign };
+}
+
+export async function handleWorkflowRoute(input: WorkflowRequest): Promise<boolean> {
   const runtime = { ...defaultRuntime, ...input.runtime };
   const actorId = currentOperationContext()?.actorId ?? input.scope.subject;
   const at = runtime.now();
@@ -342,20 +360,12 @@ export async function handleWorkflowRoute(input: {
 
   const workflowMatch = matchPath(input.pathname, "/workflows/:workflowId");
   if (input.method === "GET" && workflowMatch) {
-    const stored = await readDurableWorkflow({
-      organizationId: input.scope.organizationId,
-      projectId: input.scope.projectId,
-      workflowId: workflowMatch.workflowId!,
-    });
-    if (!stored) workflowNotFound();
-    if (stored.record.kind === "author-test") {
-      const frozen = jsonRecord(stored.record.frozenIdentity);
-      if (!frozen || frozen.actorId !== actorId) workflowNotFound();
-    }
-    const repeatCampaign =
-      stored.record.kind === "repeat-test"
-        ? await assertRepeatWorkflowAccess(input.scope, runtime, stored, actorId)
-        : undefined;
+    const { stored, repeatCampaign } = await loadScopedWorkflow(
+      input.scope,
+      runtime,
+      workflowMatch.workflowId!,
+      actorId,
+    );
     const reconciled =
       stored.record.kind === "author-test"
         ? await reconcileAuthoring(input.scope, runtime, stored, actorId, at)
@@ -380,20 +390,12 @@ export async function handleWorkflowRoute(input: {
       new URL(input.request.url ?? input.pathname, "http://relay.local"),
       { workflowId: transitionMatch.workflowId! },
     );
-    const stored = await readDurableWorkflow({
-      organizationId: input.scope.organizationId,
-      projectId: input.scope.projectId,
-      workflowId: transitionMatch.workflowId!,
-    });
-    if (!stored) workflowNotFound();
-    if (stored.record.kind === "author-test") {
-      const frozen = jsonRecord(stored.record.frozenIdentity);
-      if (!frozen || frozen.actorId !== actorId) workflowNotFound();
-    }
-    const repeatCampaign =
-      stored.record.kind === "repeat-test"
-        ? await assertRepeatWorkflowAccess(input.scope, runtime, stored, actorId)
-        : undefined;
+    const { stored, repeatCampaign } = await loadScopedWorkflow(
+      input.scope,
+      runtime,
+      transitionMatch.workflowId!,
+      actorId,
+    );
     const current = await expireIfNeeded(input.scope, stored, actorId, at);
     if (current.record.status === "expired") throw new HttpError(410, "Workflow expired");
     if (current.record.version !== body.expectedVersion) {
@@ -423,458 +425,168 @@ export async function handleWorkflowRoute(input: {
       json(input.response, 200, result);
       return true;
     }
-    if (current.record.kind === "author-test") {
-      const finishDispatch = trackAuthoringDispatch(input.scope, current.record.workflowId);
-      try {
-        const frozen = jsonRecord(current.record.frozenIdentity);
-        if (!frozen) workflowNotFound();
-        if (body.action === "start-authoring") {
-          if (current.record.resource || current.record.lastTransition !== "created") {
-            throw new HttpError(409, "Authoring start has already been dispatched");
-          }
-          const target = jsonRecord(frozen.target);
-          if (
-            typeof frozen.workflowRequestId !== "string" ||
-            typeof frozen.title !== "string" ||
-            (frozen.originApplication !== undefined &&
-              (typeof frozen.originApplication !== "string" || !frozen.originApplication.trim())) ||
-            typeof frozen.appMapId !== "string" ||
-            typeof frozen.appMapRevision !== "number" ||
-            !Number.isSafeInteger(frozen.appMapRevision) ||
-            !target ||
-            (target.kind !== "device" && target.kind !== "browser") ||
-            typeof target.platform !== "string" ||
-            typeof target.targetId !== "string"
-          ) {
-            throw new HttpError(409, "Authoring workflow identity is invalid");
-          }
-          await runtime.assertAuthoringStartAccess(input.scope, target.targetId, body.leaseId);
-          const reserved = await runtime.transitionWorkflow({
-            organizationId: input.scope.organizationId,
-            projectId: input.scope.projectId,
-            workflowId: current.record.workflowId,
-            expectedVersion: body.expectedVersion,
-            actorId,
-            transition: "start-authoring-requested",
-            status: "active",
-            at,
-          });
-          if (reserved.status !== "updated") {
-            throw new HttpError(409, "Workflow version changed before Authoring began");
-          }
-          let session: AuthoringSession;
-          try {
-            session = await runtime.beginAuthoringSession(
-              input.scope,
-              {
-                appMapId: frozen.appMapId,
-                workflowRequestId: frozen.workflowRequestId,
-                testName: frozen.title,
-                ...(typeof frozen.originApplication === "string"
-                  ? { originApplication: frozen.originApplication }
-                  : {}),
-                target: {
-                  kind: target.kind,
-                  platform: target.platform as "android" | "ios" | "browser",
-                  targetId: target.targetId,
-                  // A browser recording keeps the saved login it was started with.
-                  ...(target.kind === "browser" &&
-                  typeof target.authenticationFixtureId === "string" &&
-                  target.authenticationFixtureId.trim()
-                    ? { authenticationFixtureId: target.authenticationFixtureId.trim() }
-                    : {}),
-                  ...(target.kind === "browser" &&
-                  typeof target.liveSessionId === "string" &&
-                  target.liveSessionId.trim()
-                    ? { liveSessionId: target.liveSessionId.trim() }
-                    : {}),
-                } as CreateAuthoringSessionInput["target"],
-                leaseId: body.leaseId,
-                expectedAppMapRevision: frozen.appMapRevision,
-                ...(typeof frozen.sourceScreenId === "string"
-                  ? { sourceScreenId: frozen.sourceScreenId }
-                  : {}),
-                ...(typeof frozen.pendingConnectionId === "string"
-                  ? { pendingConnectionId: frozen.pendingConnectionId }
-                  : {}),
-                ...(typeof frozen.group === "string" ? { group: frozen.group } : {}),
-              },
-              runtime.authoringRuntime,
-            );
-          } catch (error) {
-            await runtime.transitionWorkflow({
-              organizationId: input.scope.organizationId,
-              projectId: input.scope.projectId,
-              workflowId: current.record.workflowId,
-              expectedVersion: reserved.workflow.record.version,
-              actorId,
-              transition: "start-authoring-outcome-unknown",
-              status: "needs-attention",
-              at: runtime.now(),
-            });
-            throw new HttpError(
-              409,
-              error instanceof Error ? error.message : "Authoring start outcome is unknown",
-            );
-          }
-          if (!authoringIdentityFromSession(current.record, session)) {
-            throw new HttpError(409, "Authoring start returned a different canonical session");
-          }
-          const attached = await runtime.transitionWorkflow({
-            organizationId: input.scope.organizationId,
-            projectId: input.scope.projectId,
-            workflowId: current.record.workflowId,
-            expectedVersion: reserved.workflow.record.version,
-            actorId,
-            transition: "authoring-started",
-            status: authoringIsTerminal(session) ? "terminal" : "active",
-            resource: { kind: "authoring-session", id: session.id },
-            at: runtime.now(),
-          });
-          if (attached.status !== "updated") {
-            throw new HttpError(409, "Authoring began but workflow reconciliation changed");
-          }
-          json(input.response, 200, { workflow: attached.workflow, session });
-          return true;
-        }
-        if (body.action === "authoring-abandon") {
-          const hasCanonicalSession = current.record.resource?.kind === "authoring-session";
-          const unprovenStart =
-            !hasCanonicalSession &&
-            (current.record.lastTransition === "start-authoring-requested" ||
-              current.record.lastTransition === "start-authoring-outcome-unknown");
-          const unresolvedWithoutSession =
-            !hasCanonicalSession && current.record.status === "needs-attention";
-          if (!unprovenStart && !unresolvedWithoutSession) {
-            throw new HttpError(
-              409,
-              "Authoring can be abandoned only when no canonical session can be safely continued",
-            );
-          }
-          const abandoned = await runtime.transitionWorkflow({
-            organizationId: input.scope.organizationId,
-            projectId: input.scope.projectId,
-            workflowId: current.record.workflowId,
-            expectedVersion: body.expectedVersion,
-            actorId,
-            transition: "authoring-abandoned",
-            status: "terminal",
-            ...(current.record.resource ? { resource: current.record.resource } : {}),
-            resolution: { kind: "abandoned", reason: body.reason, at },
-            at,
-          });
-          if (abandoned.status !== "updated") {
-            throw new HttpError(409, "Workflow version changed before Authoring was abandoned");
-          }
-          const session =
-            current.record.resource?.kind === "authoring-session"
-              ? await runtime.getAuthoringSession(current.record.resource.id).catch(() => undefined)
-              : undefined;
-          recordAudit(input.scope, {
-            action: "workflow.authoring.abandon",
-            resource: current.record.workflowId,
-            result: "allow",
-          });
-          json(input.response, 200, {
-            workflow: abandoned.workflow,
-            ...(session ? { session } : {}),
-          });
-          return true;
-        }
-        if (body.action === "attach-run" || body.action === "cancel-run") {
-          throw new HttpError(409, "This transition does not apply to Authoring");
-        }
-        if (current.record.status === "terminal") {
-          throw new HttpError(409, "This Authoring workflow is already finished");
-        }
-        const resource = current.record.resource;
-        if (resource?.kind !== "authoring-session") {
-          throw new HttpError(409, "Authoring workflow has no proven canonical session");
-        }
-        const session = await runtime.getAuthoringSession(resource.id).catch(() => undefined);
-        if (!session || !authoringIdentityFromSession(current.record, session)) workflowNotFound();
-        if (
-          current.record.status === "needs-attention" ||
-          current.record.lastTransition.endsWith("-requested") ||
-          current.record.lastTransition.endsWith("-outcome-unknown")
-        ) {
-          throw new HttpError(409, "Authoring outcome requires inspection; it will not be retried");
-        }
-        if (!authoringActionIsAllowed(session, body.action)) {
-          throw new HttpError(409, `Authoring action is not allowed while ${session.state}`);
-        }
-        await runtime.assertAuthoringAccess(input.scope, session, body.action);
-        const reserved = await runtime.transitionWorkflow({
-          organizationId: input.scope.organizationId,
-          projectId: input.scope.projectId,
-          workflowId: current.record.workflowId,
-          expectedVersion: body.expectedVersion,
-          actorId,
-          transition: `${body.action}-requested`,
-          status: "active",
-          resource,
-          at,
-        });
-        if (reserved.status !== "updated") {
-          throw new HttpError(409, "Workflow version changed before Authoring mutation");
-        }
-        const recordInteraction = body.action === "authoring-record" ? body.interaction : undefined;
-        let next: AuthoringSession;
-        try {
-          next = await runtime.transitionAuthoringSession(
-            input.scope,
-            session.id,
-            body,
-            runtime.authoringRuntime,
-            {
-              workflowId: current.record.workflowId,
-              transitionVersion: reserved.workflow.record.version,
-              action: body.action,
-              ...(body.action === "authoring-record" && body.mutationId
-                ? { mutationId: body.mutationId }
-                : {}),
-              completedAt: runtime.now(),
-            },
-          );
-        } catch (error) {
-          const failedSession = recordInteraction
-            ? await runtime.getAuthoringSession(session.id).catch(() => undefined)
-            : undefined;
-          if (
-            failedSession &&
-            recordInteraction &&
-            authoringIdentityFromSession(current.record, failedSession) &&
-            authoringRecordFailureIsProven(session, failedSession, recordInteraction)
-          ) {
-            const failed = await runtime.transitionWorkflow({
-              organizationId: input.scope.organizationId,
-              projectId: input.scope.projectId,
-              workflowId: current.record.workflowId,
-              expectedVersion: reserved.workflow.record.version,
-              actorId,
-              transition: `${body.action}-failed`,
-              status: "active",
-              resource,
-              at: runtime.now(),
-            });
-            if (failed.status !== "updated") {
-              throw new HttpError(
-                409,
-                "Authoring interaction failed but workflow reconciliation changed",
-              );
-            }
-            throw new HttpError(
-              422,
-              error instanceof Error ? error.message : "The target interaction failed",
-              {
-                code:
-                  error instanceof InputNotDispatchedError
-                    ? "input-not-dispatched"
-                    : "AUTHORING_INTERACTION_FAILED",
-                ...(error instanceof InputNotDispatchedError ? { dispatched: false } : {}),
-                workflow: failed.workflow,
-                session: failedSession,
-              },
-            );
-          }
-          await runtime.transitionWorkflow({
-            organizationId: input.scope.organizationId,
-            projectId: input.scope.projectId,
-            workflowId: current.record.workflowId,
-            expectedVersion: reserved.workflow.record.version,
-            actorId,
-            transition: `${body.action}-outcome-unknown`,
-            status: "needs-attention",
-            resource,
-            at: runtime.now(),
-          });
-          throw new HttpError(
-            409,
-            error instanceof Error ? error.message : "Authoring mutation outcome is unknown",
-          );
-        }
-        if (
-          !authoringIdentityAfterMutation(current.record, next, {
-            action: body.action,
-            transitionVersion: reserved.workflow.record.version,
-            ...(body.action === "authoring-record" && body.mutationId
-              ? { mutationId: body.mutationId }
-              : {}),
-          })
-        ) {
-          throw new HttpError(409, "Authoring mutation returned a different canonical session");
-        }
-        const committed = await runtime.transitionWorkflow({
-          organizationId: input.scope.organizationId,
-          projectId: input.scope.projectId,
-          workflowId: current.record.workflowId,
-          expectedVersion: reserved.workflow.record.version,
-          actorId,
-          transition: `${body.action}-completed`,
-          status: authoringIsTerminal(next) ? "terminal" : "active",
-          resource,
-          at: runtime.now(),
-        });
-        if (committed.status !== "updated") {
-          throw new HttpError(
-            409,
-            "Authoring mutation completed but workflow reconciliation changed",
-          );
-        }
-        json(input.response, 200, { workflow: committed.workflow, session: next });
-        return true;
-      } finally {
-        finishDispatch();
-      }
-    }
-    if (current.record.kind !== "run-test") {
-      throw new HttpError(409, "This workflow kind is not supported yet");
-    }
+    const transition = { input, runtime, current, body, actorId, at };
+    return current.record.kind === "author-test"
+      ? transitionAuthoring(transition)
+      : transitionRun(transition);
+  }
+  return false;
+}
 
-    if (body.action === "abandon-run") {
-      if (
-        current.record.status !== "active" ||
-        current.record.lastTransition !== "created" ||
-        current.record.resource
-      ) {
-        throw new HttpError(409, "Only an unattached Run reservation can be abandoned");
-      }
-      const abandoned = await transitionDurableWorkflow({
-        organizationId: input.scope.organizationId,
-        projectId: input.scope.projectId,
-        workflowId: current.record.workflowId,
-        expectedVersion: body.expectedVersion,
-        actorId,
-        transition: "run-abandoned",
-        status: "terminal",
-        resolution: { kind: "abandoned", reason: body.reason!, at },
-        at,
-      });
-      if (abandoned.status !== "updated")
-        throw new HttpError(409, "Workflow version changed", {
-          workflow: "current" in abandoned ? abandoned.current : undefined,
-        });
-      recordAudit(input.scope, {
-        action: "workflow.transition",
-        resource: current.record.workflowId,
-        result: "allow",
-      });
-      json(input.response, 200, { workflow: abandoned.workflow });
-      return true;
-    }
+async function transitionRun({
+  input,
+  runtime,
+  current,
+  body,
+  actorId,
+  at,
+}: WorkflowTransition): Promise<boolean> {
+  if (current.record.kind !== "run-test") {
+    throw new HttpError(409, "This workflow kind is not supported yet");
+  }
 
-    if (body.action === "attach-run") {
-      const job = runtime.getJob(body.jobId!);
-      assertJobAccess(input.scope, job);
-      const frozenIdentity = job ? runIdentityFromJob(current.record, job) : undefined;
-      if (!job || !frozenIdentity) throw new HttpError(409, "Job does not match this workflow");
-      const attached = await transitionDurableWorkflow({
-        organizationId: input.scope.organizationId,
-        projectId: input.scope.projectId,
-        workflowId: current.record.workflowId,
-        expectedVersion: body.expectedVersion,
-        actorId,
-        transition: "run-attached",
-        status: terminalJobStatuses.has(job.status) ? "terminal" : "active",
-        resource: { kind: "job", id: job.id },
-        frozenIdentity,
-        at,
-      });
-      if (attached.status !== "updated") {
-        throw new HttpError(409, "Workflow version changed", {
-          workflow: "current" in attached ? attached.current : undefined,
-        });
-      }
-      json(input.response, 200, { workflow: attached.workflow, job });
-      return true;
-    }
-
-    const job = scopedJob(input.scope, runtime, current);
-    if (!job) {
-      const reconciled = await reconcileRun(input.scope, runtime, current, actorId, at);
-      throw new HttpError(409, "Workflow has no uniquely proven Run to cancel", {
-        workflow: reconciled.workflow,
-      });
-    }
-    assertJobAccess(input.scope, job);
+  if (body.action === "abandon-run") {
     if (
-      current.record.status === "needs-attention" ||
-      current.record.lastTransition === "cancel-requested" ||
-      current.record.lastTransition === "cancel-outcome-unknown"
+      current.record.status !== "active" ||
+      current.record.lastTransition !== "created" ||
+      current.record.resource
     ) {
-      const reconciled = await reconcileRun(input.scope, runtime, current, actorId, at);
-      if (reconciled.workflow.record.status === "terminal") {
-        json(input.response, 200, reconciled);
-        return true;
-      }
-      throw new HttpError(409, "Cancellation outcome requires inspection; it will not be retried", {
-        workflow: reconciled.workflow,
-      });
+      throw new HttpError(409, "Only an unattached Run reservation can be abandoned");
     }
-    if (terminalJobStatuses.has(job.status)) {
-      const reconciled = await reconcileRun(input.scope, runtime, current, actorId, at);
-      json(input.response, 200, reconciled);
-      return true;
-    }
-    const targetId = job.browserTargetId ?? job.serial;
-    if (!targetId) throw new HttpError(409, "Run target is unavailable for cancellation");
-    await runtime.assertTargetControl(input.scope, targetId);
-    const reserved = await transitionDurableWorkflow({
+    const abandoned = await transitionDurableWorkflow({
       organizationId: input.scope.organizationId,
       projectId: input.scope.projectId,
       workflowId: current.record.workflowId,
       expectedVersion: body.expectedVersion,
       actorId,
-      transition: "cancel-requested",
-      status: "active",
-      resource: { kind: "job", id: job.id },
+      transition: "run-abandoned",
+      status: "terminal",
+      resolution: { kind: "abandoned", reason: body.reason!, at },
       at,
     });
-    if (reserved.status !== "updated") {
-      throw new HttpError(409, "Workflow version changed before cancellation");
-    }
-    let cancelled: TestJob;
-    try {
-      cancelled = runtime.cancelJob(job.id);
-    } catch (error) {
-      await transitionDurableWorkflow({
-        organizationId: input.scope.organizationId,
-        projectId: input.scope.projectId,
-        workflowId: current.record.workflowId,
-        expectedVersion: reserved.workflow.record.version,
-        actorId,
-        transition: "cancel-outcome-unknown",
-        status: "needs-attention",
-        resource: { kind: "job", id: job.id },
-        at: runtime.now(),
+    if (abandoned.status !== "updated")
+      throw new HttpError(409, "Workflow version changed", {
+        workflow: "current" in abandoned ? abandoned.current : undefined,
       });
-      throw new HttpError(
-        409,
-        error instanceof Error ? error.message : "Cancellation outcome is unknown",
-      );
+    recordAudit(input.scope, {
+      action: "workflow.transition",
+      resource: current.record.workflowId,
+      result: "allow",
+    });
+    json(input.response, 200, { workflow: abandoned.workflow });
+    return true;
+  }
+
+  if (body.action === "attach-run") {
+    const job = runtime.getJob(body.jobId!);
+    assertJobAccess(input.scope, job);
+    const frozenIdentity = job ? runIdentityFromJob(current.record, job) : undefined;
+    if (!job || !frozenIdentity) throw new HttpError(409, "Job does not match this workflow");
+    const attached = await transitionDurableWorkflow({
+      organizationId: input.scope.organizationId,
+      projectId: input.scope.projectId,
+      workflowId: current.record.workflowId,
+      expectedVersion: body.expectedVersion,
+      actorId,
+      transition: "run-attached",
+      status: terminalJobStatuses.has(job.status) ? "terminal" : "active",
+      resource: { kind: "job", id: job.id },
+      frozenIdentity,
+      at,
+    });
+    if (attached.status !== "updated") {
+      throw new HttpError(409, "Workflow version changed", {
+        workflow: "current" in attached ? attached.current : undefined,
+      });
     }
-    const committed = await transitionDurableWorkflow({
+    json(input.response, 200, { workflow: attached.workflow, job });
+    return true;
+  }
+
+  const job = scopedJob(input.scope, runtime, current);
+  if (!job) {
+    const reconciled = await reconcileRun(input.scope, runtime, current, actorId, at);
+    throw new HttpError(409, "Workflow has no uniquely proven Run to cancel", {
+      workflow: reconciled.workflow,
+    });
+  }
+  assertJobAccess(input.scope, job);
+  if (
+    current.record.status === "needs-attention" ||
+    current.record.lastTransition === "cancel-requested" ||
+    current.record.lastTransition === "cancel-outcome-unknown"
+  ) {
+    const reconciled = await reconcileRun(input.scope, runtime, current, actorId, at);
+    if (reconciled.workflow.record.status === "terminal") {
+      json(input.response, 200, reconciled);
+      return true;
+    }
+    throw new HttpError(409, "Cancellation outcome requires inspection; it will not be retried", {
+      workflow: reconciled.workflow,
+    });
+  }
+  if (terminalJobStatuses.has(job.status)) {
+    const reconciled = await reconcileRun(input.scope, runtime, current, actorId, at);
+    json(input.response, 200, reconciled);
+    return true;
+  }
+  const targetId = job.browserTargetId ?? job.serial;
+  if (!targetId) throw new HttpError(409, "Run target is unavailable for cancellation");
+  await runtime.assertTargetControl(input.scope, targetId);
+  const reserved = await transitionDurableWorkflow({
+    organizationId: input.scope.organizationId,
+    projectId: input.scope.projectId,
+    workflowId: current.record.workflowId,
+    expectedVersion: body.expectedVersion,
+    actorId,
+    transition: "cancel-requested",
+    status: "active",
+    resource: { kind: "job", id: job.id },
+    at,
+  });
+  if (reserved.status !== "updated") {
+    throw new HttpError(409, "Workflow version changed before cancellation");
+  }
+  let cancelled: TestJob;
+  try {
+    cancelled = runtime.cancelJob(job.id);
+  } catch (error) {
+    await transitionDurableWorkflow({
       organizationId: input.scope.organizationId,
       projectId: input.scope.projectId,
       workflowId: current.record.workflowId,
       expectedVersion: reserved.workflow.record.version,
       actorId,
-      transition: "run-cancelled",
-      status: terminalJobStatuses.has(cancelled.status) ? "terminal" : "needs-attention",
-      resource: { kind: "job", id: cancelled.id },
-      frozenIdentity: runIdentityFromJob(current.record, cancelled),
+      transition: "cancel-outcome-unknown",
+      status: "needs-attention",
+      resource: { kind: "job", id: job.id },
       at: runtime.now(),
     });
-    if (committed.status !== "updated") {
-      throw new HttpError(409, "Cancellation completed but workflow reconciliation changed");
-    }
-    recordAudit(input.scope, {
-      action: "workflow.cancel",
-      resource: current.record.workflowId,
-      result: "allow",
-    });
-    json(input.response, 200, { workflow: committed.workflow, job: cancelled });
-    return true;
+    throw new HttpError(
+      409,
+      error instanceof Error ? error.message : "Cancellation outcome is unknown",
+    );
   }
-  return false;
+  const committed = await transitionDurableWorkflow({
+    organizationId: input.scope.organizationId,
+    projectId: input.scope.projectId,
+    workflowId: current.record.workflowId,
+    expectedVersion: reserved.workflow.record.version,
+    actorId,
+    transition: "run-cancelled",
+    status: terminalJobStatuses.has(cancelled.status) ? "terminal" : "needs-attention",
+    resource: { kind: "job", id: cancelled.id },
+    frozenIdentity: runIdentityFromJob(current.record, cancelled),
+    at: runtime.now(),
+  });
+  if (committed.status !== "updated") {
+    throw new HttpError(409, "Cancellation completed but workflow reconciliation changed");
+  }
+  recordAudit(input.scope, {
+    action: "workflow.cancel",
+    resource: current.record.workflowId,
+    result: "allow",
+  });
+  json(input.response, 200, { workflow: committed.workflow, job: cancelled });
+  return true;
 }

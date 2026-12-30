@@ -1,5 +1,6 @@
 import {
   AppMapCombineWorldError,
+  InsufficientProofEvidenceError,
   currentOperationContext,
   bindRegisteredWebDeploymentToProof,
   unsignedBrowserLaneId,
@@ -44,6 +45,9 @@ import { browserTestRunOverlapAdmission } from "./app-map-test-run-overlap.js";
 import { queuedAppMapTestArtifacts } from "./app-map-test-run-artifacts.js";
 import { assertAppMapTestBrowserIdentity } from "./app-map-browser-identity-admission.js";
 import { handleAppMapFlowOrConnectionRun } from "./app-map-flow-run-routes.js";
+import type { AppMap, AuthoringTarget } from "@relay/protocol";
+import type { AppMapTestRunRouteRuntime } from "./app-map-test-run-runtime.js";
+import { rejectActiveRepeat } from "../combine/combine-start-prepare.js";
 
 export {
   frozenTestRunTargetProfile,
@@ -59,601 +63,602 @@ export async function handleAppMapRunRoute(input: AppMapRunRouteContext): Promis
   if (input.method !== "POST") return false;
   const runtime = { ...defaultTestRunRuntime, ...input.runtime };
   const testMatch = matchPath(input.pathname, "/app-maps/:appMapId/tests/:testId/run");
-  if (testMatch) {
-    const body = await parseLaneAwareTestRunBody(
-      input.request,
-      input.scope.projectId,
-      testMatch.appMapId!,
-      testMatch.testId!,
+  if (!testMatch) return handleAppMapFlowOrConnectionRun(input, runtime);
+  const body = await parseLaneAwareTestRunBody(
+    input.request,
+    input.scope.projectId,
+    testMatch.appMapId!,
+    testMatch.testId!,
+  );
+  if (body.repeatRecovery?.workflowMutation) {
+    await assertRepeatWorkflowMutation({
+      scope: input.scope,
+      mutation: body.repeatRecovery.workflowMutation,
+    });
+  }
+  const map = await readAppMap(input.scope.projectId, testMatch.appMapId!);
+  if (!map) throw new HttpError(404, `App Map ${testMatch.appMapId} not found`);
+  if (map.revision !== body.expectedRevision) {
+    throw new HttpError(
+      409,
+      `Expected App Map revision ${body.expectedRevision}, current revision is ${map.revision}`,
+      {
+        code: "revision-conflict",
+        currentRevision: map.revision,
+        recovery: "Reload the Test and run its current saved revision.",
+      },
     );
-    if (body.repeatRecovery?.workflowMutation) {
-      await assertRepeatWorkflowMutation({
-        scope: input.scope,
-        mutation: body.repeatRecovery.workflowMutation,
-      });
-    }
-    const map = await readAppMap(input.scope.projectId, testMatch.appMapId!);
-    if (!map) throw new HttpError(404, `App Map ${testMatch.appMapId} not found`);
-    if (map.revision !== body.expectedRevision) {
-      throw new HttpError(
-        409,
-        `Expected App Map revision ${body.expectedRevision}, current revision is ${map.revision}`,
-        {
-          code: "revision-conflict",
-          currentRevision: map.revision,
-          recovery: "Reload the Test and run its current saved revision.",
-        },
-      );
-    }
-    const test = map.tests[testMatch.testId!];
-    if (!test) throw new HttpError(404, `Test ${testMatch.testId} not found`);
+  }
+  const test = map.tests[testMatch.testId!];
+  if (!test) throw new HttpError(404, `Test ${testMatch.testId} not found`);
 
-    if (body.in) {
-      const repeatEntry = Object.entries(body.in);
-      if (
-        body.repeatRecovery &&
-        (repeatEntry.length === 0 || (body.lens !== "visual" && body.lens !== "smoke"))
-      ) {
-        throw new HttpError(
-          400,
-          "Repeat recovery requires dimensions and an explicit visual or smoke evidence lens",
-        );
-      }
-      let upserted;
-      try {
-        upserted = upsertAppMapCombineFromTest({
-          map,
-          testId: test.id,
-          selected: body.in,
-          variableIds: body.repeatRecovery?.resolved.dimensions.map((dimension) => dimension.id),
-          strategy: body.strategy,
-          ...(body.repeatRecovery?.spec.pilot ||
-          body.repeatRecovery?.spec.resume ||
-          body.repeatRecovery?.spec.dimensions.some((dimension) => !Array.isArray(dimension.values))
-            ? {
-                repeatPolicy: {
-                  ...(body.repeatRecovery.spec.pilot
-                    ? { pilot: structuredClone(body.repeatRecovery.spec.pilot) }
-                    : {}),
-                  ...(body.repeatRecovery.spec.resume
-                    ? { resume: body.repeatRecovery.spec.resume }
-                    : {}),
-                  valueModes: Object.fromEntries(
-                    body.repeatRecovery.spec.dimensions.flatMap((dimension) =>
-                      Array.isArray(dimension.values)
-                        ? []
-                        : [[dimension.id, dimension.values] as const],
-                    ),
-                  ),
-                },
-              }
-            : {}),
-          ...(body.lens ? { lens: body.lens } : {}),
-        });
-      } catch (error) {
-        if (error instanceof AppMapCombineWorldError) {
-          throw new HttpError(409, error.message, { code: error.code });
+  if (body.in) return startRepeat(input, { ...body, in: body.in }, map, test.id);
+  const targetProfileId = body.targetProfileId?.trim() || undefined;
+  let observedDevices: Awaited<ReturnType<typeof listDevices>> | undefined;
+  if (
+    !targetProfileId &&
+    body.target.kind === "device" &&
+    frozenRawAccessibilityTargetProfiles(map).filter(
+      (profile) =>
+        profile.targetId === body.target.targetId && profile.platform === body.target.platform,
+    ).length > 1
+  ) {
+    observedDevices = await runtime.listDevices().catch(() => undefined);
+  }
+  // One target snapshot ties compile identity to post-preflight validation.
+  const observedTargets = await listTargets();
+  const prepared = await prepareAppMapCompanionTestRun({
+    map,
+    test,
+    target: body.target,
+    ...(targetProfileId ? { targetProfileId } : {}),
+    projectId: input.scope.projectId,
+    ...(body.target.kind === "browser"
+      ? {
+          browserTarget: observedTargets.find(
+            (target) => target.id === body.target.targetId && target.kind === "browser",
+          ),
         }
-        throw error;
-      }
-      const activeRepeat = await findActiveCombineCampaignForCombine(
-        input.scope.projectId,
-        map.id,
-        upserted.combine.id,
-      );
-      if (activeRepeat) {
-        throw new HttpError(409, "This Repeat already has unfinished work", {
-          code: "ACTIVE_REPEAT_EXISTS",
-          repeatId: activeRepeat.id,
+      : {}),
+    observedDevice: observedDevices?.find(
+      (device) =>
+        device.serial === body.target.targetId && device.platform === body.target.platform,
+    ),
+    nativeProfileObservation: {
+      observeViewport: async (serial, originApplication) => {
+        assertTargetObservation(input.scope, serial);
+        return runtime.observeIosNativeViewport(serial, originApplication);
+      },
+      validateInputs: async (preliminary, preflight) => {
+        appMapProofExecutionAdmission({ authority: input.proofExecutionAuthority, preflight });
+        await assertTestRunInputAvailability({
+          projectId: input.scope.projectId,
+          recipeGraph: preliminary.graph,
+          variables: body.variables,
+          readProjectVariables: runtime.readProjectVariables,
+        });
+      },
+    },
+    compileOptions: {
+      forceRecaptureSurfaceScreenIds: body.surfaceCapture?.forceRecaptureScreenIds,
+      entryCheckpointScreenId:
+        body.startup?.mode === "verified-checkpoint" ? body.startup.screenId : undefined,
+      startupMode:
+        body.startup?.mode === "cold" || body.startup?.mode === "warm" ? body.startup.mode : "warm",
+    },
+  });
+  const compiled = prepared.compiled;
+  const runtimeTargetProfile = prepared.runtimeTargetProfile;
+  const executionTarget = prepared.executionTarget;
+  const targetId = executionTarget.targetId.trim();
+  const requestedTarget = { targetId, platform: executionTarget.platform };
+  await assertAppMapTestBrowserIdentity({
+    projectId: input.scope.projectId,
+    targetId,
+    platform: executionTarget.platform,
+    savedBrowser: runtimeTargetProfile?.browserCaseProfile,
+    ...(body.account ? { account: body.account } : {}),
+    ...(body.engine ? { engine: body.engine } : {}),
+  });
+  const plan = compiled.plan;
+  const preflight = preflightCompiledAppMapTestOffline(
+    plan,
+    await loadFrozenRawAccessibilityEvidence(plan),
+    runtimeTargetProfile ? { targetProfileId: runtimeTargetProfile.id } : {},
+  );
+  if (preflight.summary.blockers) {
+    throw new HttpError(
+      409,
+      "Offline Test preflight is blocked; Relay did not control the target",
+      {
+        code: "TEST_OFFLINE_PREFLIGHT_BLOCKED",
+        ...(runtimeTargetProfile ? { runtimeTargetProfile } : {}),
+        preflight,
+        recovery: offlinePreflightProfileRecovery({
+          runtimeTargetProfile,
+          explicit: Boolean(targetProfileId),
+          candidates: savedAppMapTargetProfileIdsForTarget(prepared.executionMap, requestedTarget),
+          target: requestedTarget,
+        }),
+      },
+    );
+  }
+
+  const proofEvidencePolicy = appMapProofExecutionAdmission({
+    authority: input.proofExecutionAuthority,
+    preflight,
+  });
+
+  // Freeze and validate every executable byte before target control or lease admission.
+  const recipeGraph: Record<string, Recipe> = Object.fromEntries(
+    Object.values(compiled.graph).map((recipe) => [recipe.id, structuredClone(recipe)]),
+  );
+  const recipeSnapshot = recipeGraph[plan.rootRecipeId];
+  if (!recipeSnapshot) throw new HttpError(500, "Compiled Test has no root recipe");
+  const signInAdmission = await assertRunSavedSignInsAvailable({
+    projectId: input.scope.projectId,
+    recipeGraph,
+  });
+  const operation = currentOperationContext();
+  if (!operation) throw new HttpError(500, "App Map execution context is unavailable");
+  const queuedAt = Date.now();
+  const frozenInputs = await prepareTestRunInputs({
+    projectId: input.scope.projectId,
+    recipeGraph,
+    variables: body.variables,
+    queuedAt,
+    readProjectVariables: runtime.readProjectVariables,
+  });
+  let executionIntent;
+  try {
+    executionIntent = runtime.createAppMapTestExecutionIntent({
+      plan,
+      recipeGraph,
+      preflight,
+      frozenInputs: frozenInputs.receipt,
+      ...(body.laneId?.trim() ? { laneId: body.laneId.trim() } : {}),
+    });
+  } catch (error) {
+    throw new HttpError(
+      409,
+      "Offline Test execution intent is invalid; Relay did not control the target",
+      {
+        code: "TEST_OFFLINE_PREFLIGHT_BLOCKED",
+        detail: error instanceof Error ? error.message : String(error),
+        recovery: "Review the frozen Test plan and evidence, then start a new scoped Test run.",
+      },
+    );
+  }
+
+  if (executionTarget.kind === "device") {
+    const operation = currentOperationContext();
+    const activeLease = operation
+      ? (await listDeviceLeases(input.scope.projectId)).some(
+          (lease) =>
+            lease.deviceSerial === targetId &&
+            targetLeaseBelongsToCaller(input.scope, lease, operation.actorId) &&
+            lease.status === "leased" &&
+            lease.expiresAt > Date.now(),
+        )
+      : false;
+    // A durable Proof must bind to a fresh target observation on every
+    // admission. An actor-owned lease proves control authority, not that the
+    // device still has the reviewed OS/runtime identity.
+    if (!activeLease || input.proofExecutionAuthority) {
+      try {
+        observedDevices = await runtime.listDevices();
+      } catch (error) {
+        throw new HttpError(503, "Relay cannot verify the selected device", {
+          code: "TARGET_DISCOVERY_UNAVAILABLE",
+          targetId,
+          detail: error instanceof Error ? error.message : String(error),
           recovery:
-            "Return to the Test to inspect, continue, or stop the existing Repeat before starting another pilot.",
+            "Reconnect the device or restart Relay, then refresh the target list before retrying.",
+          recoveryAction: {
+            operationId: "target.devices.list",
+            cli: { argv: ["device", "list"] },
+          },
         });
       }
-      const saved = await applyAppMapMutation(
-        input.scope,
-        map.id,
-        body.expectedRevision,
-        undefined,
-        (current, context) => saveAppMapCombine(current, upserted.combine, context),
-      );
-      const started = await executeCombineStart(
-        input.scope,
-        { ...defaultJobRouteRuntime, ...input.combineRuntime },
-        {
-          appMapId: saved.id,
-          combineId: upserted.combine.id,
-          serial: body.target.kind === "device" ? body.target.targetId : undefined,
-          browserTargetId: body.target.kind === "browser" ? body.target.targetId : undefined,
-          platform: body.target.platform === "browser" ? undefined : body.target.platform,
-          targetKind: body.target.kind,
-          selected: body.in,
-          strategy: body.strategy,
-          ...(body.pilotCase ? { pilotCase: body.pilotCase } : {}),
-          capture: upserted.capture,
-          ...(body.surfaceCapture ? { surfaceCapture: body.surfaceCapture } : {}),
-          executionMode: body.executionMode ?? "pilot",
-          cell: body.cell,
-          defaultTargetProfileId: body.targetProfileId,
-          title: upserted.combine.name,
-          ...(body.laneId?.trim() ? { laneId: body.laneId.trim() } : {}),
-          ...(body.sourceRevision ? { sourceRevision: body.sourceRevision } : {}),
-          ...(body.repeatRecovery
-            ? {
-                repeatRecovery: {
-                  schemaVersion: 1,
-                  requestedAppMapRevision: body.expectedRevision,
-                  testId: test.id,
-                  testPlanDigest: body.repeatRecovery.testPlanDigest,
-                  target: structuredClone(body.target),
-                  spec: structuredClone(body.repeatRecovery.spec),
-                  resolved: structuredClone(body.repeatRecovery.resolved),
-                  evidence: body.lens === "smoke" ? "smoke" : "visual",
-                  ...(body.sourceRevision
-                    ? { sourceRevision: structuredClone(body.sourceRevision) }
-                    : {}),
-                  ...(body.surfaceCapture
-                    ? {
-                        capture: {
-                          fullSurfaceScreenIds: [...body.surfaceCapture.forceRecaptureScreenIds],
-                        },
-                      }
-                    : {}),
-                },
-              }
-            : {}),
-        },
-      );
-      const job = started.jobs[0];
-      if (!job) throw new HttpError(500, "Combine start returned no jobs");
-      json(input.response, 202, {
-        planIdentity: {
-          appMapId: started.plan.appMapId,
-          appMapRevision: started.plan.appMapRevision,
-          testId: started.plan.test.id,
-          rootRecipeId: started.plan.rootRecipeId,
-        },
-        plan: started.plan,
-        job,
-        jobs: started.jobs,
-        combine: { id: upserted.combine.id, revision: saved.revision },
-        ...(started.campaign
-          ? {
-              campaign: {
-                id: started.campaign.id,
-                selectedCellIds: started.selectedCellIds,
-              },
-            }
-          : {}),
-        ...(started.nativeCompanion ? { nativeCompanion: started.nativeCompanion } : {}),
-      });
-      return true;
+      const availability = explicitTargetAvailability(targetId, observedDevices);
+      if (availability === "missing") {
+        throw new HttpError(409, `Target ${targetId} is not connected`, {
+          code: "TARGET_NOT_CONNECTED",
+          targetId,
+          recovery: "Connect the device, unlock it, and refresh the target list before retrying.",
+          recoveryAction: {
+            operationId: "target.devices.list",
+            cli: { argv: ["device", "list"] },
+          },
+        });
+      }
+      if (availability === "not-ready") {
+        throw new HttpError(409, `Target ${targetId} is not ready for control`, {
+          code: "TARGET_NOT_READY",
+          targetId,
+          recovery: "Unlock or authorize the device, then refresh the target list before retrying.",
+          recoveryAction: {
+            operationId: "target.devices.list",
+            cli: { argv: ["device", "list"] },
+          },
+        });
+      }
     }
-
-    const targetProfileId = body.targetProfileId?.trim() || undefined;
-    let observedDevices: Awaited<ReturnType<typeof listDevices>> | undefined;
-    if (
-      !targetProfileId &&
-      body.target.kind === "device" &&
-      frozenRawAccessibilityTargetProfiles(map).filter(
-        (profile) =>
-          profile.targetId === body.target.targetId && profile.platform === body.target.platform,
-      ).length > 1
-    ) {
-      observedDevices = await runtime.listDevices().catch(() => undefined);
-    }
-    // One target snapshot ties compile identity to post-preflight validation.
-    const observedTargets = await listTargets();
-    const prepared = await prepareAppMapCompanionTestRun({
+  }
+  const observedTargetProfile = buildTargetProfiles({
+    devices: (observedDevices ?? (await runtime.listDevices().catch(() => []))).map((device) =>
+      prepared.observedDevice?.viewport &&
+      device.serial === targetId &&
+      device.platform === executionTarget.platform
+        ? { ...device, viewport: prepared.observedDevice.viewport }
+        : device,
+    ),
+    targets: observedTargets,
+  }).find(
+    (profile) =>
+      profile.targetId === targetId &&
+      profile.platform === executionTarget.platform &&
+      profile.source === executionTarget.kind,
+  );
+  const targetProfile = queuedAppMapTestTargetProfile({
+    runtimeTargetProfile,
+    observedTargetProfile,
+    target: executionTarget,
+  });
+  const selectedSurface = plan.testFamily?.targetSurface;
+  const isReviewedRoute = plan.testFamily?.mode === "reviewed-route-variant";
+  if (isReviewedRoute && selectedSurface?.platform === "browser") {
+    assertReviewedBrowserTargetProfile({
+      targetId,
+      targetSurface: selectedSurface,
+      observedBrowser: targetProfile?.browserCaseProfile,
+      routeVariantId: plan.testFamily?.selectedRouteVariant?.id,
+    });
+  }
+  const { buildProvenance, webBuildBinding, queuedSourceRevision } = await bindProofBuild(
+    input,
+    runtime,
+    body,
+    executionTarget,
+    observedDevices,
+  );
+  await runtime.assertTargetControl(input.scope, targetId);
+  const planIdentity = {
+    appMapId: plan.appMapId,
+    appMapRevision: plan.appMapRevision,
+    testId: plan.test.id,
+    rootRecipeId: plan.rootRecipeId,
+  };
+  const unsignedLaneId = unsignedBrowserLaneId({
+    laneId: body.laneId,
+    authenticationFixtureId: targetProfile?.browserCaseProfile?.authenticationFixtureId,
+    accountKind: body.account?.kind,
+    targetKind: executionTarget.kind,
+  });
+  const laneId = invokedBrowserLaneId({
+    laneId: body.laneId,
+    unsignedLaneId,
+  });
+  const fixtureReference = targetProfile?.browserCaseProfile?.authenticationFixtureId?.trim();
+  const authenticationHealth = fixtureReference
+    ? await rememberedBrowserAuthenticationHealth(fixtureReference)
+    : undefined;
+  // Effects-aware overlap. Unsigned independent tests fan out as readers.
+  // Runtime sign-in tests instead carry their project-scoped logical account
+  // keys: distinct local accounts may overlap, while same-account overlap is
+  // allowed only by a proof-carrying sharing classification. The
+  // `collectTestEffects` result below is a mix of author declarations,
+  // narrow dest-end inference, and the safe default for absent leftover; it
+  // is not compiled-effect proof, so no proof token is passed here.
+  // Restrictive declarations and Lane/fixture-bound work keep the legacy
+  // serialization.
+  const testEffects = collectTestEffects(map, test);
+  const overlapAdmission = browserTestRunOverlapAdmission({
+    targetKind: executionTarget.kind,
+    ...(body.laneId ? { laneId: body.laneId } : {}),
+    ...(fixtureReference ? { authenticationFixtureId: fixtureReference } : {}),
+    signIns: signInAdmission,
+    sharing: effectiveSharingPolicy(testEffects),
+    ...(testEffects.accountIsolation ? { accountIsolation: testEffects.accountIsolation } : {}),
+  });
+  const browserIsolation = overlapAdmission.browserIsolation;
+  const browserAccountOverlap = overlapAdmission.browserAccountOverlap;
+  const job = runtime.enqueueJob({
+    recipe: recipeSnapshot.id,
+    title: recipeSnapshot.title,
+    recipeSnapshot,
+    recipeGraph,
+    variables: frozenInputs.variables,
+    sensitiveInputNames: frozenInputs.sensitiveInputNames,
+    serial: executionTarget.kind === "device" ? targetId : undefined,
+    platform: executionTarget.kind === "device" ? executionTarget.platform : undefined,
+    targetKind: executionTarget.kind,
+    browserTargetId: executionTarget.kind === "browser" ? targetId : undefined,
+    ...(targetProfile ? { targetProfile } : {}),
+    ...(laneId ? { laneId } : {}),
+    ...(unsignedLaneId ? { unsignedLaneId } : {}),
+    ...(browserIsolation ? { browserIsolation } : {}),
+    ...(browserAccountOverlap ? { browserAccountOverlap } : {}),
+    ...(authenticationHealth ? { authenticationHealth } : {}),
+    ...(queuedSourceRevision ? { sourceRevision: queuedSourceRevision } : {}),
+    ...(proofEvidencePolicy ? { evidencePolicy: proofEvidencePolicy } : {}),
+    artifacts: queuedAppMapTestArtifacts({
       map,
-      test,
-      target: body.target,
-      ...(targetProfileId ? { targetProfileId } : {}),
-      projectId: input.scope.projectId,
-      ...(body.target.kind === "browser"
+      plan,
+      executionIntent,
+      preflight,
+      runtimeTargetProfile,
+      queuedAt,
+      targetId,
+      workflowRequestId: body.workflowRequestId,
+      proofExecutionAuthority: input.proofExecutionAuthority,
+      buildProvenance,
+      webBuildBinding,
+      queuedSourceRevision,
+      inputArtifacts: frozenInputs.artifacts,
+    }),
+    projectId: input.scope.projectId,
+    ownerId: operation.actorId,
+  });
+  json(input.response, 202, {
+    planIdentity,
+    plan,
+    job,
+    ...(compiled.nativeCompanion ? { nativeCompanion: compiled.nativeCompanion } : {}),
+  });
+  return true;
+}
+
+type TestRunBody = Awaited<ReturnType<typeof parseLaneAwareTestRunBody>>;
+
+async function startRepeat(
+  input: AppMapRunRouteContext,
+  body: TestRunBody & { in: NonNullable<TestRunBody["in"]> },
+  map: AppMap,
+  testId: string,
+): Promise<boolean> {
+  const repeatEntry = Object.entries(body.in);
+  if (
+    body.repeatRecovery &&
+    (repeatEntry.length === 0 || (body.lens !== "visual" && body.lens !== "smoke"))
+  ) {
+    throw new HttpError(
+      400,
+      "Repeat recovery requires dimensions and an explicit visual or smoke evidence lens",
+    );
+  }
+  let upserted;
+  try {
+    upserted = upsertAppMapCombineFromTest({
+      map,
+      testId,
+      selected: body.in,
+      variableIds: body.repeatRecovery?.resolved.dimensions.map((dimension) => dimension.id),
+      strategy: body.strategy,
+      ...(body.repeatRecovery?.spec.pilot ||
+      body.repeatRecovery?.spec.resume ||
+      body.repeatRecovery?.spec.dimensions.some((dimension) => !Array.isArray(dimension.values))
         ? {
-            browserTarget: observedTargets.find(
-              (target) => target.id === body.target.targetId && target.kind === "browser",
-            ),
+            repeatPolicy: {
+              ...(body.repeatRecovery.spec.pilot
+                ? { pilot: structuredClone(body.repeatRecovery.spec.pilot) }
+                : {}),
+              ...(body.repeatRecovery.spec.resume
+                ? { resume: body.repeatRecovery.spec.resume }
+                : {}),
+              valueModes: Object.fromEntries(
+                body.repeatRecovery.spec.dimensions.flatMap((dimension) =>
+                  Array.isArray(dimension.values)
+                    ? []
+                    : [[dimension.id, dimension.values] as const],
+                ),
+              ),
+            },
           }
         : {}),
-      observedDevice: observedDevices?.find(
-        (device) =>
-          device.serial === body.target.targetId && device.platform === body.target.platform,
-      ),
-      nativeProfileObservation: {
-        observeViewport: async (serial, originApplication) => {
-          assertTargetObservation(input.scope, serial);
-          return runtime.observeIosNativeViewport(serial, originApplication);
-        },
-        validateInputs: async (preliminary, preflight) => {
-          appMapProofExecutionAdmission({ authority: input.proofExecutionAuthority, preflight });
-          await assertTestRunInputAvailability({
-            projectId: input.scope.projectId,
-            recipeGraph: preliminary.graph,
-            variables: body.variables,
-            readProjectVariables: runtime.readProjectVariables,
-          });
-        },
-      },
-      compileOptions: {
-        forceRecaptureSurfaceScreenIds: body.surfaceCapture?.forceRecaptureScreenIds,
-        entryCheckpointScreenId:
-          body.startup?.mode === "verified-checkpoint" ? body.startup.screenId : undefined,
-        startupMode:
-          body.startup?.mode === "cold" || body.startup?.mode === "warm"
-            ? body.startup.mode
-            : "warm",
-      },
+      ...(body.lens ? { lens: body.lens } : {}),
     });
-    const compiled = prepared.compiled;
-    const runtimeTargetProfile = prepared.runtimeTargetProfile;
-    const executionTarget = prepared.executionTarget;
-    const targetId = executionTarget.targetId.trim();
-    const requestedTarget = { targetId, platform: executionTarget.platform };
-    await assertAppMapTestBrowserIdentity({
-      projectId: input.scope.projectId,
-      targetId,
-      platform: executionTarget.platform,
-      savedBrowser: runtimeTargetProfile?.browserCaseProfile,
-      ...(body.account ? { account: body.account } : {}),
-      ...(body.engine ? { engine: body.engine } : {}),
-    });
-    const plan = compiled.plan;
-    const preflight = preflightCompiledAppMapTestOffline(
-      plan,
-      await loadFrozenRawAccessibilityEvidence(plan),
-      runtimeTargetProfile ? { targetProfileId: runtimeTargetProfile.id } : {},
-    );
-    if (preflight.summary.blockers) {
-      throw new HttpError(
-        409,
-        "Offline Test preflight is blocked; Relay did not control the target",
-        {
-          code: "TEST_OFFLINE_PREFLIGHT_BLOCKED",
-          ...(runtimeTargetProfile ? { runtimeTargetProfile } : {}),
-          preflight,
-          recovery: offlinePreflightProfileRecovery({
-            runtimeTargetProfile,
-            explicit: Boolean(targetProfileId),
-            candidates: savedAppMapTargetProfileIdsForTarget(
-              prepared.executionMap,
-              requestedTarget,
-            ),
-            target: requestedTarget,
-          }),
-        },
-      );
+  } catch (error) {
+    if (error instanceof AppMapCombineWorldError) {
+      throw new HttpError(409, error.message, { code: error.code });
     }
-
-    const proofEvidencePolicy = appMapProofExecutionAdmission({
-      authority: input.proofExecutionAuthority,
-      preflight,
-    });
-
-    // Freeze and validate every executable byte before target control or lease admission.
-    const recipeGraph: Record<string, Recipe> = Object.fromEntries(
-      Object.values(compiled.graph).map((recipe) => [recipe.id, structuredClone(recipe)]),
-    );
-    const recipeSnapshot = recipeGraph[plan.rootRecipeId];
-    if (!recipeSnapshot) throw new HttpError(500, "Compiled Test has no root recipe");
-    const signInAdmission = await assertRunSavedSignInsAvailable({
-      projectId: input.scope.projectId,
-      recipeGraph,
-    });
-    const operation = currentOperationContext();
-    if (!operation) throw new HttpError(500, "App Map execution context is unavailable");
-    const queuedAt = Date.now();
-    const frozenInputs = await prepareTestRunInputs({
-      projectId: input.scope.projectId,
-      recipeGraph,
-      variables: body.variables,
-      queuedAt,
-      readProjectVariables: runtime.readProjectVariables,
-    });
-    let executionIntent;
-    try {
-      executionIntent = runtime.createAppMapTestExecutionIntent({
-        plan,
-        recipeGraph,
-        preflight,
-        frozenInputs: frozenInputs.receipt,
-        ...(body.laneId?.trim() ? { laneId: body.laneId.trim() } : {}),
-      });
-    } catch (error) {
-      throw new HttpError(
-        409,
-        "Offline Test execution intent is invalid; Relay did not control the target",
-        {
-          code: "TEST_OFFLINE_PREFLIGHT_BLOCKED",
-          detail: error instanceof Error ? error.message : String(error),
-          recovery: "Review the frozen Test plan and evidence, then start a new scoped Test run.",
-        },
-      );
-    }
-
-    if (executionTarget.kind === "device") {
-      const operation = currentOperationContext();
-      const activeLease = operation
-        ? (await listDeviceLeases(input.scope.projectId)).some(
-            (lease) =>
-              lease.deviceSerial === targetId &&
-              targetLeaseBelongsToCaller(input.scope, lease, operation.actorId) &&
-              lease.status === "leased" &&
-              lease.expiresAt > Date.now(),
-          )
-        : false;
-      // A durable Proof must bind to a fresh target observation on every
-      // admission. An actor-owned lease proves control authority, not that the
-      // device still has the reviewed OS/runtime identity.
-      if (!activeLease || input.proofExecutionAuthority) {
-        try {
-          observedDevices = await runtime.listDevices();
-        } catch (error) {
-          throw new HttpError(503, "Relay cannot verify the selected device", {
-            code: "TARGET_DISCOVERY_UNAVAILABLE",
-            targetId,
-            detail: error instanceof Error ? error.message : String(error),
-            recovery:
-              "Reconnect the device or restart Relay, then refresh the target list before retrying.",
-            recoveryAction: {
-              operationId: "target.devices.list",
-              cli: { argv: ["device", "list"] },
+    throw error;
+  }
+  const activeRepeat = await findActiveCombineCampaignForCombine(
+    input.scope.projectId,
+    map.id,
+    upserted.combine.id,
+  );
+  rejectActiveRepeat(activeRepeat);
+  const saved = await applyAppMapMutation(
+    input.scope,
+    map.id,
+    body.expectedRevision,
+    undefined,
+    (current, context) => saveAppMapCombine(current, upserted.combine, context),
+  );
+  const started = await executeCombineStart(
+    input.scope,
+    { ...defaultJobRouteRuntime, ...input.combineRuntime },
+    {
+      appMapId: saved.id,
+      combineId: upserted.combine.id,
+      serial: body.target.kind === "device" ? body.target.targetId : undefined,
+      browserTargetId: body.target.kind === "browser" ? body.target.targetId : undefined,
+      platform: body.target.platform === "browser" ? undefined : body.target.platform,
+      targetKind: body.target.kind,
+      selected: body.in,
+      strategy: body.strategy,
+      ...(body.pilotCase ? { pilotCase: body.pilotCase } : {}),
+      capture: upserted.capture,
+      ...(body.surfaceCapture ? { surfaceCapture: body.surfaceCapture } : {}),
+      executionMode: body.executionMode ?? "pilot",
+      cell: body.cell,
+      defaultTargetProfileId: body.targetProfileId,
+      title: upserted.combine.name,
+      ...(body.laneId?.trim() ? { laneId: body.laneId.trim() } : {}),
+      ...(body.sourceRevision ? { sourceRevision: body.sourceRevision } : {}),
+      ...(body.repeatRecovery
+        ? {
+            repeatRecovery: {
+              schemaVersion: 1,
+              requestedAppMapRevision: body.expectedRevision,
+              testId,
+              testPlanDigest: body.repeatRecovery.testPlanDigest,
+              target: structuredClone(body.target),
+              spec: structuredClone(body.repeatRecovery.spec),
+              resolved: structuredClone(body.repeatRecovery.resolved),
+              evidence: body.lens === "smoke" ? "smoke" : "visual",
+              ...(body.sourceRevision
+                ? { sourceRevision: structuredClone(body.sourceRevision) }
+                : {}),
+              ...(body.surfaceCapture
+                ? {
+                    capture: {
+                      fullSurfaceScreenIds: [...body.surfaceCapture.forceRecaptureScreenIds],
+                    },
+                  }
+                : {}),
             },
-          });
-        }
-        const availability = explicitTargetAvailability(targetId, observedDevices);
-        if (availability === "missing") {
-          throw new HttpError(409, `Target ${targetId} is not connected`, {
-            code: "TARGET_NOT_CONNECTED",
-            targetId,
-            recovery: "Connect the device, unlock it, and refresh the target list before retrying.",
-            recoveryAction: {
-              operationId: "target.devices.list",
-              cli: { argv: ["device", "list"] },
-            },
-          });
-        }
-        if (availability === "not-ready") {
-          throw new HttpError(409, `Target ${targetId} is not ready for control`, {
-            code: "TARGET_NOT_READY",
-            targetId,
-            recovery:
-              "Unlock or authorize the device, then refresh the target list before retrying.",
-            recoveryAction: {
-              operationId: "target.devices.list",
-              cli: { argv: ["device", "list"] },
-            },
-          });
-        }
-      }
-    }
-    const observedTargetProfile = buildTargetProfiles({
-      devices: (observedDevices ?? (await runtime.listDevices().catch(() => []))).map((device) =>
-        prepared.observedDevice?.viewport &&
-        device.serial === targetId &&
-        device.platform === executionTarget.platform
-          ? { ...device, viewport: prepared.observedDevice.viewport }
-          : device,
-      ),
-      targets: observedTargets,
-    }).find(
-      (profile) =>
-        profile.targetId === targetId &&
-        profile.platform === executionTarget.platform &&
-        profile.source === executionTarget.kind,
-    );
-    const targetProfile = queuedAppMapTestTargetProfile({
-      runtimeTargetProfile,
-      observedTargetProfile,
-      target: executionTarget,
-    });
-    const selectedSurface = plan.testFamily?.targetSurface;
-    const isReviewedRoute = plan.testFamily?.mode === "reviewed-route-variant";
-    if (isReviewedRoute && selectedSurface?.platform === "browser") {
-      assertReviewedBrowserTargetProfile({
-        targetId,
-        targetSurface: selectedSurface,
-        observedBrowser: targetProfile?.browserCaseProfile,
-        routeVariantId: plan.testFamily?.selectedRouteVariant?.id,
-      });
-    }
-    let buildProvenance: Awaited<ReturnType<typeof prepareRegisteredBuildForProof>> | undefined;
-    let webBuildBinding:
-      | {
-          id: string;
-          platform: "web";
-          artifactDigest: `sha256:${string}`;
-          sourceSha: string;
-          configuration: string;
-          environmentRevision: string;
-        }
-      | undefined;
-    const sourceRevision = body.sourceRevision;
-    const buildId = sourceRevision?.buildId;
-    if (input.proofExecutionAuthority && executionTarget.kind === "browser") {
-      const authority = input.proofExecutionAuthority;
-      if (
-        !sourceRevision ||
-        !sourceRevision.buildId ||
-        !authority.buildId ||
-        sourceRevision.buildId !== authority.buildId ||
-        (authority.sourceSha !== undefined && sourceRevision.sha !== authority.sourceSha) ||
-        (authority.artifactDigest !== undefined &&
-          sourceRevision.artifactDigest !== authority.artifactDigest)
-      ) {
-        throw new HttpError(
-          409,
-          "Browser Proof execution is missing its exact frozen deployment identity",
-          {
-            code: "PROOF_INSUFFICIENT_EVIDENCE",
-            targetId,
-            recovery:
-              "Create a new Proof with a provider-verified web deployment bound to the exact tested revision.",
+          }
+        : {}),
+    },
+  );
+  const job = started.jobs[0];
+  if (!job) throw new HttpError(500, "Combine start returned no jobs");
+  json(input.response, 202, {
+    planIdentity: {
+      appMapId: started.plan.appMapId,
+      appMapRevision: started.plan.appMapRevision,
+      testId: started.plan.test.id,
+      rootRecipeId: started.plan.rootRecipeId,
+    },
+    plan: started.plan,
+    job,
+    jobs: started.jobs,
+    combine: { id: upserted.combine.id, revision: saved.revision },
+    ...(started.campaign
+      ? {
+          campaign: {
+            id: started.campaign.id,
+            selectedCellIds: started.selectedCellIds,
           },
-        );
-      }
+        }
+      : {}),
+    ...(started.nativeCompanion ? { nativeCompanion: started.nativeCompanion } : {}),
+  });
+  return true;
+}
+
+async function bindProofBuild(
+  input: AppMapRunRouteContext,
+  runtime: AppMapTestRunRouteRuntime,
+  body: TestRunBody,
+  executionTarget: AuthoringTarget,
+  observedDevices: Awaited<ReturnType<typeof listDevices>> | undefined,
+) {
+  const targetId = executionTarget.targetId.trim();
+  let buildProvenance: Awaited<ReturnType<typeof prepareRegisteredBuildForProof>> | undefined;
+  let webBuildBinding: ReturnType<typeof bindRegisteredWebDeploymentToProof> | undefined;
+  const sourceRevision = body.sourceRevision;
+  const buildId = sourceRevision?.buildId;
+  if (input.proofExecutionAuthority && executionTarget.kind === "browser") {
+    const authority = input.proofExecutionAuthority;
+    if (
+      !sourceRevision ||
+      !sourceRevision.buildId ||
+      !authority.buildId ||
+      sourceRevision.buildId !== authority.buildId ||
+      (authority.sourceSha !== undefined && sourceRevision.sha !== authority.sourceSha) ||
+      (authority.artifactDigest !== undefined &&
+        sourceRevision.artifactDigest !== authority.artifactDigest)
+    ) {
+      throw new HttpError(
+        409,
+        "Browser Proof execution is missing its exact frozen deployment identity",
+        {
+          code: "PROOF_INSUFFICIENT_EVIDENCE",
+          targetId,
+          recovery:
+            "Create a new Proof with a provider-verified web deployment bound to the exact tested revision.",
+        },
+      );
     }
-    if (buildId) {
-      const build = await runtime.readBuild(input.scope.projectId, buildId);
-      if (!build) {
-        throw new HttpError(409, `Registered Proof build ${buildId} was not found`, {
-          code: "PROOF_BUILD_NOT_FOUND",
+  }
+  if (buildId) {
+    const build = await runtime.readBuild(input.scope.projectId, buildId);
+    if (!build) {
+      throw new HttpError(409, `Registered Proof build ${buildId} was not found`, {
+        code: "PROOF_BUILD_NOT_FOUND",
+        buildId,
+      });
+    }
+    if (executionTarget.kind === "browser") {
+      try {
+        const bound = bindRegisteredWebDeploymentToProof({
+          build,
+          changeTestedSha: sourceRevision!.sha,
+        });
+        if (
+          sourceRevision!.buildId !== bound.id ||
+          sourceRevision!.artifactDigest !== bound.artifactDigest ||
+          (input.proofExecutionAuthority?.buildId !== undefined &&
+            input.proofExecutionAuthority.buildId !== bound.id) ||
+          (input.proofExecutionAuthority?.sourceSha !== undefined &&
+            input.proofExecutionAuthority.sourceSha !== bound.sourceSha) ||
+          (input.proofExecutionAuthority?.artifactDigest !== undefined &&
+            input.proofExecutionAuthority.artifactDigest !== bound.artifactDigest)
+        ) {
+          throw new Error("browser deployment does not match the frozen Proof build identity");
+        }
+        webBuildBinding = bound;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        throw new HttpError(409, message, {
+          code: "PROOF_BUILD_INVALID",
           buildId,
+          targetId,
+          recovery:
+            "Bind a provider-verified deployment URL and digest to the exact Proof tested SHA before retrying.",
         });
       }
-      if (executionTarget.kind === "browser") {
-        try {
-          const bound = bindRegisteredWebDeploymentToProof({
-            build,
-            changeTestedSha: sourceRevision!.sha,
-          });
-          if (
-            sourceRevision!.buildId !== bound.id ||
-            sourceRevision!.artifactDigest !== bound.artifactDigest ||
-            (input.proofExecutionAuthority?.buildId !== undefined &&
-              input.proofExecutionAuthority.buildId !== bound.id) ||
-            (input.proofExecutionAuthority?.sourceSha !== undefined &&
-              input.proofExecutionAuthority.sourceSha !== bound.sourceSha) ||
-            (input.proofExecutionAuthority?.artifactDigest !== undefined &&
-              input.proofExecutionAuthority.artifactDigest !== bound.artifactDigest)
-          ) {
-            throw new Error("browser deployment does not match the frozen Proof build identity");
-          }
-          webBuildBinding = bound;
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          throw new HttpError(409, message, {
-            code: "PROOF_BUILD_INVALID",
-            buildId,
-            targetId,
-            recovery:
-              "Bind a provider-verified deployment URL and digest to the exact Proof tested SHA before retrying.",
-          });
-        }
-      } else {
-        const targetKind = observedDevices?.find((device) => device.serial === targetId)?.kind;
-        try {
-          buildProvenance = await runtime.prepareBuildForProof({
-            build,
-            target: { kind: "device", platform: executionTarget.platform, serial: targetId },
-            targetKind,
-            sourceSha: sourceRevision!.sha,
-            artifactDigest: sourceRevision!.artifactDigest ?? "",
-          });
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          throw new HttpError(409, message, {
-            code: message.startsWith("PROOF_INSUFFICIENT_EVIDENCE")
-              ? "PROOF_INSUFFICIENT_EVIDENCE"
-              : "PROOF_BUILD_INVALID",
-            buildId,
-            targetId,
-            recovery: "Install and verify the exact registered build before retrying this Proof.",
-          });
-        }
+    } else {
+      const targetKind = observedDevices?.find((device) => device.serial === targetId)?.kind;
+      try {
+        buildProvenance = await runtime.prepareBuildForProof({
+          build,
+          target: { kind: "device", platform: executionTarget.platform, serial: targetId },
+          targetKind,
+          sourceSha: sourceRevision!.sha,
+          artifactDigest: sourceRevision!.artifactDigest ?? "",
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        throw new HttpError(409, message, {
+          code:
+            error instanceof InsufficientProofEvidenceError ? error.code : "PROOF_BUILD_INVALID",
+          buildId,
+          targetId,
+          recovery: "Install and verify the exact registered build before retrying this Proof.",
+        });
       }
     }
-    if (input.proofExecutionAuthority && executionTarget.kind === "browser" && !webBuildBinding) {
-      throw new HttpError(409, "Browser Proof execution requires a verified deployment binding", {
-        code: "PROOF_INSUFFICIENT_EVIDENCE",
-        targetId,
-        recovery:
-          "Bind a provider-verified deployment URL and digest to the exact Proof tested SHA before retrying.",
-      });
-    }
-    const queuedSourceRevision = webBuildBinding
-      ? {
-          vcs: "git" as const,
-          sha: webBuildBinding.sourceSha,
-          artifactDigest: webBuildBinding.artifactDigest,
-          buildId: webBuildBinding.id,
-        }
-      : sourceRevision;
-    await runtime.assertTargetControl(input.scope, targetId);
-    const planIdentity = {
-      appMapId: plan.appMapId,
-      appMapRevision: plan.appMapRevision,
-      testId: plan.test.id,
-      rootRecipeId: plan.rootRecipeId,
-    };
-    const unsignedLaneId = unsignedBrowserLaneId({
-      laneId: body.laneId,
-      authenticationFixtureId: targetProfile?.browserCaseProfile?.authenticationFixtureId,
-      accountKind: body.account?.kind,
-      targetKind: executionTarget.kind,
-    });
-    const laneId = invokedBrowserLaneId({
-      laneId: body.laneId,
-      unsignedLaneId,
-    });
-    const fixtureReference = targetProfile?.browserCaseProfile?.authenticationFixtureId?.trim();
-    const authenticationHealth = fixtureReference
-      ? await rememberedBrowserAuthenticationHealth(fixtureReference)
-      : undefined;
-    // Effects-aware overlap. Unsigned independent tests fan out as readers.
-    // Runtime sign-in tests instead carry their project-scoped logical account
-    // keys: distinct local accounts may overlap, while same-account overlap is
-    // allowed only by a proof-carrying sharing classification. The
-    // `collectTestEffects` result below is a mix of author declarations,
-    // narrow dest-end inference, and the safe default for absent leftover; it
-    // is not compiled-effect proof, so no proof token is passed here.
-    // Restrictive declarations and Lane/fixture-bound work keep the legacy
-    // serialization.
-    const testEffects = collectTestEffects(map, test);
-    const overlapAdmission = browserTestRunOverlapAdmission({
-      targetKind: executionTarget.kind,
-      ...(body.laneId ? { laneId: body.laneId } : {}),
-      ...(fixtureReference ? { authenticationFixtureId: fixtureReference } : {}),
-      signIns: signInAdmission,
-      sharing: effectiveSharingPolicy(testEffects),
-      ...(testEffects.accountIsolation ? { accountIsolation: testEffects.accountIsolation } : {}),
-    });
-    const browserIsolation = overlapAdmission.browserIsolation;
-    const browserAccountOverlap = overlapAdmission.browserAccountOverlap;
-    const job = runtime.enqueueJob({
-      recipe: recipeSnapshot.id,
-      title: recipeSnapshot.title,
-      recipeSnapshot,
-      recipeGraph,
-      variables: frozenInputs.variables,
-      sensitiveInputNames: frozenInputs.sensitiveInputNames,
-      serial: executionTarget.kind === "device" ? targetId : undefined,
-      platform: executionTarget.kind === "device" ? executionTarget.platform : undefined,
-      targetKind: executionTarget.kind,
-      browserTargetId: executionTarget.kind === "browser" ? targetId : undefined,
-      ...(targetProfile ? { targetProfile } : {}),
-      ...(laneId ? { laneId } : {}),
-      ...(unsignedLaneId ? { unsignedLaneId } : {}),
-      ...(browserIsolation ? { browserIsolation } : {}),
-      ...(browserAccountOverlap ? { browserAccountOverlap } : {}),
-      ...(authenticationHealth ? { authenticationHealth } : {}),
-      ...(queuedSourceRevision ? { sourceRevision: queuedSourceRevision } : {}),
-      ...(proofEvidencePolicy ? { evidencePolicy: proofEvidencePolicy } : {}),
-      artifacts: queuedAppMapTestArtifacts({
-        map,
-        plan,
-        executionIntent,
-        preflight,
-        runtimeTargetProfile,
-        queuedAt,
-        targetId,
-        workflowRequestId: body.workflowRequestId,
-        proofExecutionAuthority: input.proofExecutionAuthority,
-        buildProvenance,
-        webBuildBinding,
-        queuedSourceRevision,
-        inputArtifacts: frozenInputs.artifacts,
-      }),
-      projectId: input.scope.projectId,
-      ownerId: operation.actorId,
-    });
-    json(input.response, 202, {
-      planIdentity,
-      plan,
-      job,
-      ...(compiled.nativeCompanion ? { nativeCompanion: compiled.nativeCompanion } : {}),
-    });
-    return true;
   }
-  return handleAppMapFlowOrConnectionRun(input, runtime);
+  if (input.proofExecutionAuthority && executionTarget.kind === "browser" && !webBuildBinding) {
+    throw new HttpError(409, "Browser Proof execution requires a verified deployment binding", {
+      code: "PROOF_INSUFFICIENT_EVIDENCE",
+      targetId,
+      recovery:
+        "Bind a provider-verified deployment URL and digest to the exact Proof tested SHA before retrying.",
+    });
+  }
+  const queuedSourceRevision = webBuildBinding
+    ? {
+        vcs: "git" as const,
+        sha: webBuildBinding.sourceSha,
+        artifactDigest: webBuildBinding.artifactDigest,
+        buildId: webBuildBinding.id,
+      }
+    : sourceRevision;
+  return { buildProvenance, webBuildBinding, queuedSourceRevision };
 }

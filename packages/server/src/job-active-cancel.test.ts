@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { TestJob } from "@relay/core";
-import { scopedActiveJob } from "./job-routes.js";
+import { ServerResponse, type IncomingMessage } from "node:http";
+import { Readable } from "node:stream";
+import { handleJobRoute, scopedActiveJob } from "./job-routes.js";
 
 function job(partial: Partial<TestJob> & Pick<TestJob, "id">): TestJob {
   return { status: "queued", ...partial } as TestJob;
@@ -77,4 +79,28 @@ test("a local server still cancels the running job", () => {
     { localTrusted: true, projectId: "local", subject: "local" },
   );
   assert.equal(selected?.id, "running");
+});
+
+test("POST /jobs/active/cancel selects by target before matching the generic job id route", async () => {
+  const url = new URL("http://relay.local/jobs/active/cancel");
+  const request = Object.assign(Readable.from([Buffer.from('{"targetId":"no-such-device"}')]), {
+    headers: {},
+  }) as IncomingMessage;
+  await assert.rejects(
+    handleJobRoute({
+      method: "POST",
+      pathname: url.pathname,
+      url,
+      request,
+      response: new ServerResponse(request),
+      scope: {
+        ...member,
+        organizationId: "org",
+        allowedProjects: [member.projectId],
+        role: "admin",
+        tokenKind: "local",
+      },
+    }),
+    { message: "No active job" },
+  );
 });

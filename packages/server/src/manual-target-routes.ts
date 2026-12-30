@@ -78,18 +78,16 @@ function manualNavigationOutcomeUnknownReview(serial: string) {
  * concrete device transport boundary.
  */
 export async function handleManualTargetRoute(input: ManualTargetRouteInput): Promise<boolean> {
-  const {
-    method,
-    pathname,
-    url,
-    request: req,
-    response: res,
-    scope,
-    liveVideoStream,
-    captureTargetScreenshot,
-    captureTargetSnapshot = captureSnapshot,
-  } = input;
+  if (await handleDeviceSetup(input)) return true;
+  if (await handleManualCapture(input)) return true;
+  if (await handleDeviceVideo(input)) return true;
+  if (await handleDeviceInput(input)) return true;
+  if (await handleManualNavigation(input)) return true;
+  return false;
+}
 
+async function handleDeviceSetup(input: ManualTargetRouteInput): Promise<boolean> {
+  const { method, pathname, request: req, response: res, scope } = input;
   if (method === "POST" && pathname === "/device/boot") {
     const body = (await parseJsonBody(req)) as {
       serial?: string;
@@ -131,7 +129,20 @@ export async function handleManualTargetRoute(input: ManualTargetRouteInput): Pr
     json(res, 200, { ok: true, serial: body.serial });
     return true;
   }
+  return false;
+}
 
+async function handleManualCapture(input: ManualTargetRouteInput): Promise<boolean> {
+  const {
+    method,
+    pathname,
+    url,
+    request: req,
+    response: res,
+    scope,
+    captureTargetScreenshot,
+    captureTargetSnapshot = captureSnapshot,
+  } = input;
   if (method === "GET" && pathname === "/snapshot") {
     const serial = url.searchParams.get("serial") ?? undefined;
     const laneId = url.searchParams.get("laneId")?.trim() || undefined;
@@ -303,7 +314,11 @@ export async function handleManualTargetRoute(input: ManualTargetRouteInput): Pr
     }
     return true;
   }
+  return false;
+}
 
+async function handleDeviceVideo(input: ManualTargetRouteInput): Promise<boolean> {
+  const { method, pathname, url, request: req, response: res, scope, liveVideoStream } = input;
   if (method === "GET" && pathname === "/device/stream") {
     const serial = url.searchParams.get("serial")?.trim();
     if (!serial) throw new HttpError(400, "serial is required");
@@ -387,7 +402,11 @@ export async function handleManualTargetRoute(input: ManualTargetRouteInput): Pr
     }
     return true;
   }
+  return false;
+}
 
+async function handleDeviceInput(input: ManualTargetRouteInput): Promise<boolean> {
+  const { method, pathname, request: req, response: res, scope } = input;
   if (method === "POST" && pathname === "/device/touch") {
     const body = (await parseJsonBody(req)) as {
       serial?: unknown;
@@ -487,7 +506,11 @@ export async function handleManualTargetRoute(input: ManualTargetRouteInput): Pr
     json(res, 200, { ok: true });
     return true;
   }
+  return false;
+}
 
+async function handleManualNavigation(input: ManualTargetRouteInput): Promise<boolean> {
+  const { method, pathname, url, request: req, response: res, scope } = input;
   if (method === "GET" && pathname === "/target/ui") {
     const serial = url.searchParams.get("serial") ?? undefined;
     if (!serial) throw new HttpError(400, "serial is required");
@@ -550,6 +573,5 @@ export async function handleManualTargetRoute(input: ManualTargetRouteInput): Pr
     json(res, 200, { controls: collected.controls, count: collected.controls.length });
     return true;
   }
-
   return false;
 }

@@ -189,7 +189,7 @@ const defaultRuntime: TargetRuntimeRouteRuntime = {
   recordTargetRecovery: () => {},
 };
 
-export async function handleTargetRuntimeRoute(context: {
+type TargetRuntimeRequest = {
   method: string;
   pathname: string;
   request: http.IncomingMessage;
@@ -197,10 +197,22 @@ export async function handleTargetRuntimeRoute(context: {
   scope: RequestContext;
   runtime?: Partial<TargetRuntimeRouteRuntime>;
   campaignDurationRuntime?: CampaignDurationRouteRuntime;
-}): Promise<boolean> {
-  const { method, pathname, request, response, scope } = context;
+};
+export async function handleTargetRuntimeRoute(context: TargetRuntimeRequest): Promise<boolean> {
   const runtime = { ...defaultRuntime, ...context.runtime };
 
+  if (await handleRuntimeHealth(context, runtime)) return true;
+  if (await handleAppLifecycle(context, runtime)) return true;
+  if (await handleDeviceRecovery(context, runtime)) return true;
+  if (await handleRuntimeBuilds(context, runtime)) return true;
+  return false;
+}
+
+async function handleRuntimeHealth(
+  context: TargetRuntimeRequest,
+  runtime: TargetRuntimeRouteRuntime,
+): Promise<boolean> {
+  const { method, pathname, request, response, scope } = context;
   if (
     await handleCampaignDurationRoute({
       method,
@@ -268,7 +280,14 @@ export async function handleTargetRuntimeRoute(context: {
     json(response, 200, { preflight });
     return true;
   }
+  return false;
+}
 
+async function handleAppLifecycle(
+  context: TargetRuntimeRequest,
+  runtime: TargetRuntimeRouteRuntime,
+): Promise<boolean> {
+  const { method, pathname, request, response, scope } = context;
   if (method === "GET" && pathname === "/device/apps") {
     const url = new URL(request.url ?? pathname, "http://relay.local");
     const serial = url.searchParams.get("serial")?.trim() ?? "";
@@ -412,7 +431,14 @@ export async function handleTargetRuntimeRoute(context: {
     });
     return true;
   }
+  return false;
+}
 
+async function handleDeviceRecovery(
+  context: TargetRuntimeRequest,
+  runtime: TargetRuntimeRouteRuntime,
+): Promise<boolean> {
+  const { method, pathname, request, response, scope } = context;
   if (method === "POST" && pathname === "/device/recover") {
     const body = (await parseJsonBody(request)) as {
       serial?: unknown;
@@ -641,7 +667,14 @@ export async function handleTargetRuntimeRoute(context: {
     });
     return true;
   }
+  return false;
+}
 
+async function handleRuntimeBuilds(
+  context: TargetRuntimeRequest,
+  runtime: TargetRuntimeRouteRuntime,
+): Promise<boolean> {
+  const { method, pathname, request, response, scope } = context;
   const poolPreflight = matchPath(pathname, "/device-pools/:id/preflight");
   if (method === "POST" && poolPreflight) {
     const pool = await readDevicePool(scope.projectId, poolPreflight.id!);
@@ -760,6 +793,5 @@ export async function handleTargetRuntimeRoute(context: {
     json(response, 200, { launched });
     return true;
   }
-
   return false;
 }

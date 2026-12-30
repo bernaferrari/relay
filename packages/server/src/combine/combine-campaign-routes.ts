@@ -138,281 +138,243 @@ function queuedProfileTarget(
   };
 }
 
-export async function handleCombineCampaignRoute(context: JobRouteContext): Promise<boolean> {
-  const { method, pathname, request, response, scope } = context;
-  const clusterMatch = matchPath(pathname, "/jobs/combine/:batchId/repeat/clusters");
-  if (method === "GET" && clusterMatch) {
-    const campaign = await readCombineCampaign(scope.projectId, clusterMatch.batchId!);
-    if (!campaign || (!scope.localTrusted && campaign.ownerId !== scope.subject)) {
-      throw new HttpError(404, "Combine campaign not found");
-    }
-    const projected = await projectCombineCampaign(campaign);
-    const search = new URL(request.url ?? pathname, "http://relay.local").searchParams;
-    const rawFailureKind = search.get("failureKind");
-    const parsedFailureKind = rawFailureKind
-      ? repeatFailureKindSchema.safeParse(rawFailureKind)
-      : undefined;
-    if (rawFailureKind && !parsedFailureKind?.success) {
-      throw new HttpError(400, "failureKind is unsupported", {
-        code: "REPEAT_FAILURE_FILTER_INVALID",
-      });
-    }
-    const failureKind = parsedFailureKind?.success ? parsedFailureKind.data : undefined;
-    const cohort = search.get("cohort")?.trim() || undefined;
-    const runs = (
-      await Promise.all(
-        projected.cases.filter((item) => item.runId).map((item) => readPersistedRun(item.runId!)),
-      )
-    ).filter((run): run is NonNullable<typeof run> => Boolean(run));
-    const report = buildRepeatFailureClusters(projected, runs, {
-      ...(failureKind ? { failureKind } : {}),
-      ...(cohort ? { cohort } : {}),
-    });
-    json(response, 200, report);
-    return true;
+async function loadScopedCampaign(scope: JobRouteContext["scope"], campaignId: string) {
+  const campaign = await readCombineCampaign(scope.projectId, campaignId);
+  if (!campaign || (!scope.localTrusted && campaign.ownerId !== scope.subject)) {
+    throw new HttpError(404, "Combine campaign not found");
   }
-  if (method === "GET" && pathname === "/jobs/combine/repeat/active") {
-    const search = new URL(request.url ?? pathname, "http://relay.local").searchParams;
-    const appMapId = search.get("appMapId")?.trim() ?? "";
-    const testId = search.get("testId")?.trim() ?? "";
-    if (!appMapId || !testId) throw new HttpError(400, "appMapId and testId are required");
-    const visible = (await findActiveRepeatCampaigns(scope.projectId, appMapId, testId)).filter(
-      (campaign) => scope.localTrusted || campaign.ownerId === scope.subject,
-    );
-    if (visible.length > 1) {
-      throw new HttpError(409, "More than one unfinished Repeat matches this Test", {
-        code: "AMBIGUOUS_ACTIVE_REPEAT",
-        recovery: "Open Runs and choose the Repeat to inspect or stop.",
-      });
-    }
-    json(response, 200, {
-      campaign: visible[0] ? await projectCombineCampaign(visible[0]) : null,
-    });
-    return true;
-  }
-  const getMatch = matchPath(pathname, "/jobs/combine/:batchId/campaign");
-  if (method === "GET" && getMatch) {
-    const campaign = await readCombineCampaign(scope.projectId, getMatch.batchId!);
-    if (!campaign || (!scope.localTrusted && campaign.ownerId !== scope.subject)) {
-      throw new HttpError(404, "Combine campaign not found");
-    }
-    json(response, 200, { campaign: await projectCombineCampaign(campaign) });
-    return true;
-  }
+  return campaign;
+}
 
+async function campaignRuns(projected: Pick<CombineCampaign, "cases">) {
+  return (
+    await Promise.all(
+      projected.cases.filter((item) => item.runId).map((item) => readPersistedRun(item.runId!)),
+    )
+  ).filter((run): run is NonNullable<typeof run> => Boolean(run));
+}
+
+type CampaignResumeRequest = {
+  reviewed?: boolean;
+  expectedAppMapRevision?: number;
+  cellIds?: string[];
+  executionCaseIds?: string[];
+  clusterIds?: string[];
+  workflowMutation?: NonNullable<
+    NonNullable<CombineCampaign["execution"]>["repeat"]
+  >["workflowMutation"];
+};
+
+async function loadResumableCampaign(
+  scope: JobRouteContext["scope"],
+  campaignId: string,
+  body: CampaignResumeRequest,
+) {
+  const existing = await loadScopedCampaign(scope, campaignId);
+  if (body.workflowMutation) {
+    await assertRepeatWorkflowMutation({
+      scope,
+      mutation: body.workflowMutation,
+      campaignId,
+    });
+  }
+  const projected = await projectCombineCampaign(existing);
+  const hasExplicitRerunScope =
+    body.cellIds !== undefined ||
+    body.executionCaseIds !== undefined ||
+    body.clusterIds !== undefined;
+  let explicitRerunCellIds: string[] | undefined;
+  if (hasExplicitRerunScope) {
+    const runs = await campaignRuns(projected);
+    const report = buildRepeatFailureClusters(projected, runs);
+    explicitRerunCellIds = repeatRerunCellIds(body, report);
+    if (body.reviewed !== true) {
+      throw new HttpError(409, "Selective Repeat reruns require explicit evidence review.", {
+        code: "REPEAT_TERMINAL_REVIEW_REQUIRED",
+        cellIds: body.executionCaseIds ? undefined : explicitRerunCellIds,
+        executionCaseIds: body.executionCaseIds,
+        recovery:
+          "Inspect the immutable representative and member Runs, then resume with reviewed=true.",
+      });
+    }
+  }
+  if (projected.status === "pilot-running" || projected.status === "running") {
+    throw new HttpError(409, "Combine campaign is still running");
+  }
+  if (projected.status === "needs-review" && body.reviewed !== true) {
+    const repeatResume = projected.execution.repeat?.resolved.resume;
+    throw new HttpError(
+      409,
+      "Pilot needs review. Repair or accept the observed difference, then resume with reviewed=true.",
+      repeatResume === "failed" || repeatResume === "all"
+        ? {
+            code: "REPEAT_TERMINAL_REVIEW_REQUIRED",
+            recovery:
+              "Inspect the immutable Runs, then resume with reviewed=true to retry only eligible non-passing results.",
+          }
+        : undefined,
+    );
+  }
+  if (projected.status === "cancelled") {
+    throw new HttpError(409, "Combine campaign is cancelled");
+  }
+  const map = await readAppMap(scope.projectId, projected.appMapId);
+  if (!map) throw new HttpError(409, "The campaign App Map no longer exists");
+  if (body.expectedAppMapRevision !== undefined && map.revision !== body.expectedAppMapRevision) {
+    throw new HttpError(
+      409,
+      `Expected App Map revision ${body.expectedAppMapRevision}, current revision is ${map.revision}`,
+      {
+        code: "revision-conflict",
+        currentRevision: map.revision,
+        recovery:
+          "Inspect the changed Test and start a new Repeat. Relay will not continue a frozen Repeat against different App Map content.",
+      },
+    );
+  }
+  const combine = map.combines?.[projected.combineId];
+  if (!combine) throw new HttpError(409, "The campaign Combine no longer exists");
+  return { projected, explicitRerunCellIds, map, combine };
+}
+
+async function preparePendingCases(
+  {
+    projected,
+    explicitRerunCellIds,
+    map,
+    combine,
+  }: Awaited<ReturnType<typeof loadResumableCampaign>>,
+  body: CampaignResumeRequest,
+) {
+  const reviewedDocumentOrigins = await activeReviewedDocumentOriginsForAppMap(map);
+  const compilationMap = await resolveFrozenCampaignCompilationMap(map, projected);
+  const prepared = await prepareAppMapCombineCells({
+    map: compilationMap,
+    combine,
+    selected: projected.execution.selected ?? combine.selected,
+    strategy: projected.execution.strategy ?? combine.strategy,
+    seed: projected.execution.seed,
+    cellRuntimeProfiles: projected.cases.map((item) => ({
+      testId: item.testId,
+      values: { ...item.values },
+      targetProfileId: item.targetProfileId,
+    })),
+    // Reconcile every already-frozen case; queue selection stays in resumePlan.
+    selectedCellIds: projected.cases.map((item) => item.cellId),
+    frozenCellIds: projected.cases.map((item) => item.cellId),
+    cellTargetBindings: targetBindingsForCampaign(projected),
+    compileOptions: { reviewedDocumentOrigins },
+    ...(projected.execution.laneId ? { laneId: projected.execution.laneId } : {}),
+  });
+  if (
+    compilationMap !== map &&
+    prepared.cells.some((cell) => cell.childIntent.sourcePlan.appMapId !== map.id)
+  ) {
+    throw new HttpError(409, "Start a new Plan Run for the changed companion App Map.", {
+      code: "APP_MAP_COMBINE_CELL_CONTRACT",
+    });
+  }
+  restoreCombineRunInputs(prepared.cells, projected.cases);
+  const preparedById = new Map(
+    prepared.cells.map((cell) => [
+      cell.executionCaseId ??
+        projected.cases.find(
+          (item) => item.cellId === cell.cellId && item.targetProfileId === cell.targetProfileId,
+        )?.executionCaseId ??
+        cell.cellId,
+      cell,
+    ]),
+  );
+  const causalRerun = reconcileCausalCombineRerun(
+    projected,
+    map,
+    prepared.cells.map((cell) => ({
+      cellId: cell.cellId,
+      testId: cell.testId,
+      plannedCaptures: structuredClone(cell.childIntent.plan.plannedSlots ?? []),
+      childIntentDigest: digestAppMapTestExecutionValue(cell.childIntent),
+      outerIntentDigest: cell.outerIntent.digest,
+      wrapperGraphDigest: cell.outerIntent.wrapper.recipeGraphDigest,
+      staticInputDigest: digestAppMapTestExecutionValue(cell.staticInputs),
+    })),
+    explicitRerunCellIds ? { onlyCellIds: explicitRerunCellIds } : {},
+  );
+  const resumePlan = prepareSelectedCombineCampaignResume(
+    causalRerun.campaign,
+    body.executionCaseIds
+      ? { executionCaseIds: body.executionCaseIds }
+      : explicitRerunCellIds
+        ? { cellIds: explicitRerunCellIds }
+        : {},
+  );
+  if (resumePlan.retriedTerminalCellIds.length && body.reviewed !== true) {
+    throw new HttpError(
+      409,
+      "Retrying completed Repeat results requires explicit evidence review.",
+      {
+        code: "REPEAT_TERMINAL_REVIEW_REQUIRED",
+        cellIds: resumePlan.retriedTerminalCellIds,
+        recovery:
+          "Inspect the immutable Runs, then resume with reviewed=true to retry only eligible non-passing results.",
+      },
+    );
+  }
+  const resumeCampaign = resumePlan.campaign;
+  for (const item of resumeCampaign.cases) {
+    const preparedCell =
+      preparedById.get(item.executionCaseId ?? item.cellId) ?? preparedById.get(item.cellId);
+    if (!preparedCell) {
+      throw new HttpError(409, `Campaign cell ${item.cellId} is no longer on this Combine.`, {
+        code: "APP_MAP_COMBINE_CELL_CONTRACT",
+        cellId: item.cellId,
+        testId: item.testId,
+      });
+    }
+    if (preparedCell.outerIntent.digest !== item.outerIntentDigest) {
+      throw new HttpError(409, `Campaign cell ${item.cellId} identity changed since the pilot.`, {
+        code: "APP_MAP_COMBINE_CELL_CONTRACT",
+        cellId: item.cellId,
+        testId: item.testId,
+        recovery:
+          "Start a new Combine campaign. Resume will not accept a tampered selector or profile.",
+      });
+    }
+    if (digestAppMapTestExecutionValue(preparedCell.staticInputs) !== item.staticInputDigest) {
+      throw new HttpError(
+        409,
+        `Campaign cell ${item.cellId} static inputs changed since the pilot.`,
+        {
+          code: "APP_MAP_COMBINE_CELL_CONTRACT",
+          cellId: item.cellId,
+          testId: item.testId,
+        },
+      );
+    }
+  }
+  const pendingIds = new Set(resumePlan.selectedExecutionCaseIds);
+  const pending = resumeCampaign.cases.filter(
+    (item) => item.status === "pending" && pendingIds.has(item.executionCaseId ?? item.cellId),
+  );
+  return { prepared, preparedById, causalRerun, resumeCampaign, pending };
+}
+
+async function handleCampaignResume(context: JobRouteContext): Promise<boolean> {
+  const { method, pathname, request, response, scope } = context;
   const resumeMatch = matchPath(pathname, "/jobs/combine/:batchId/resume");
   if (method === "POST" && resumeMatch) {
-    const body = (await parseJsonBody(request)) as {
-      reviewed?: boolean;
-      expectedAppMapRevision?: number;
-      cellIds?: string[];
-      executionCaseIds?: string[];
-      clusterIds?: string[];
-      workflowMutation?: NonNullable<
-        NonNullable<CombineCampaign["execution"]>["repeat"]
-      >["workflowMutation"];
-    };
+    const body = (await parseJsonBody(request)) as CampaignResumeRequest;
     const campaignId = resumeMatch.batchId!;
     return campaignDecisionLocks.run(`${scope.projectId}:${campaignId}`, async () => {
-      const existing = await readCombineCampaign(scope.projectId, campaignId);
-      if (!existing || (!scope.localTrusted && existing.ownerId !== scope.subject)) {
-        throw new HttpError(404, "Combine campaign not found");
-      }
-      if (body.workflowMutation) {
-        await assertRepeatWorkflowMutation({
-          scope,
-          mutation: body.workflowMutation,
-          campaignId,
-        });
-      }
-      const projected = await projectCombineCampaign(existing);
-      const hasExplicitRerunScope =
-        body.cellIds !== undefined ||
-        body.executionCaseIds !== undefined ||
-        body.clusterIds !== undefined;
-      let explicitRerunCellIds: string[] | undefined;
-      if (hasExplicitRerunScope) {
-        const runs = (
-          await Promise.all(
-            projected.cases
-              .filter((item) => item.runId)
-              .map((item) => readPersistedRun(item.runId!)),
-          )
-        ).filter((run): run is NonNullable<typeof run> => Boolean(run));
-        const report = buildRepeatFailureClusters(projected, runs);
-        explicitRerunCellIds = repeatRerunCellIds(body, report);
-        if (body.reviewed !== true) {
-          throw new HttpError(409, "Selective Repeat reruns require explicit evidence review.", {
-            code: "REPEAT_TERMINAL_REVIEW_REQUIRED",
-            cellIds: body.executionCaseIds ? undefined : explicitRerunCellIds,
-            executionCaseIds: body.executionCaseIds,
-            recovery:
-              "Inspect the immutable representative and member Runs, then resume with reviewed=true.",
-          });
-        }
-      }
-      if (projected.status === "pilot-running" || projected.status === "running") {
-        throw new HttpError(409, "Combine campaign is still running");
-      }
-      if (projected.status === "needs-review" && body.reviewed !== true) {
-        const repeatResume = projected.execution.repeat?.resolved.resume;
-        throw new HttpError(
-          409,
-          "Pilot needs review. Repair or accept the observed difference, then resume with reviewed=true.",
-          repeatResume === "failed" || repeatResume === "all"
-            ? {
-                code: "REPEAT_TERMINAL_REVIEW_REQUIRED",
-                recovery:
-                  "Inspect the immutable Runs, then resume with reviewed=true to retry only eligible non-passing results.",
-              }
-            : undefined,
-        );
-      }
-      if (projected.status === "cancelled") {
-        throw new HttpError(409, "Combine campaign is cancelled");
-      }
-      const map = await readAppMap(scope.projectId, projected.appMapId);
-      if (!map) throw new HttpError(409, "The campaign App Map no longer exists");
-      if (
-        body.expectedAppMapRevision !== undefined &&
-        map.revision !== body.expectedAppMapRevision
-      ) {
-        throw new HttpError(
-          409,
-          `Expected App Map revision ${body.expectedAppMapRevision}, current revision is ${map.revision}`,
-          {
-            code: "revision-conflict",
-            currentRevision: map.revision,
-            recovery:
-              "Inspect the changed Test and start a new Repeat. Relay will not continue a frozen Repeat against different App Map content.",
-          },
-        );
-      }
-      const combine = map.combines?.[projected.combineId];
-      if (!combine) throw new HttpError(409, "The campaign Combine no longer exists");
+      const resume = await loadResumableCampaign(scope, campaignId, body);
+      const { map, projected } = resume;
       const runtime = { ...context.runtime };
       let staged: ReturnType<typeof stagePreparedAppMapCombineCells> | undefined;
       let admission: LocalCombineCampaignAdmission | undefined;
       let resumePersisted = false;
       let resumedCellIds = new Set<string>();
       try {
-        const reviewedDocumentOrigins = await activeReviewedDocumentOriginsForAppMap(map);
-        const compilationMap = await resolveFrozenCampaignCompilationMap(map, projected);
-        const prepared = await prepareAppMapCombineCells({
-          map: compilationMap,
-          combine,
-          selected: projected.execution.selected ?? combine.selected,
-          strategy: projected.execution.strategy ?? combine.strategy,
-          seed: projected.execution.seed,
-          cellRuntimeProfiles: projected.cases.map((item) => ({
-            testId: item.testId,
-            values: { ...item.values },
-            targetProfileId: item.targetProfileId,
-          })),
-          // Reconcile every already-frozen case; queue selection stays in resumePlan.
-          selectedCellIds: projected.cases.map((item) => item.cellId),
-          frozenCellIds: projected.cases.map((item) => item.cellId),
-          cellTargetBindings: targetBindingsForCampaign(projected),
-          compileOptions: { reviewedDocumentOrigins },
-          ...(projected.execution.laneId ? { laneId: projected.execution.laneId } : {}),
-        });
-        if (
-          compilationMap !== map &&
-          prepared.cells.some((cell) => cell.childIntent.sourcePlan.appMapId !== map.id)
-        ) {
-          throw new HttpError(409, "Start a new Plan Run for the changed companion App Map.", {
-            code: "APP_MAP_COMBINE_CELL_CONTRACT",
-          });
-        }
-        restoreCombineRunInputs(prepared.cells, projected.cases);
-        const preparedById = new Map(
-          prepared.cells.map((cell) => [
-            cell.executionCaseId ??
-              projected.cases.find(
-                (item) =>
-                  item.cellId === cell.cellId && item.targetProfileId === cell.targetProfileId,
-              )?.executionCaseId ??
-              cell.cellId,
-            cell,
-          ]),
-        );
-        const causalRerun = reconcileCausalCombineRerun(
-          projected,
-          map,
-          prepared.cells.map((cell) => ({
-            cellId: cell.cellId,
-            testId: cell.testId,
-            plannedCaptures: structuredClone(cell.childIntent.plan.plannedSlots ?? []),
-            childIntentDigest: digestAppMapTestExecutionValue(cell.childIntent),
-            outerIntentDigest: cell.outerIntent.digest,
-            wrapperGraphDigest: cell.outerIntent.wrapper.recipeGraphDigest,
-            staticInputDigest: digestAppMapTestExecutionValue(cell.staticInputs),
-          })),
-          explicitRerunCellIds ? { onlyCellIds: explicitRerunCellIds } : {},
-        );
-        const resumePlan = prepareSelectedCombineCampaignResume(
-          causalRerun.campaign,
-          body.executionCaseIds
-            ? { executionCaseIds: body.executionCaseIds }
-            : explicitRerunCellIds
-              ? { cellIds: explicitRerunCellIds }
-              : {},
-        );
-        if (resumePlan.retriedTerminalCellIds.length && body.reviewed !== true) {
-          throw new HttpError(
-            409,
-            "Retrying completed Repeat results requires explicit evidence review.",
-            {
-              code: "REPEAT_TERMINAL_REVIEW_REQUIRED",
-              cellIds: resumePlan.retriedTerminalCellIds,
-              recovery:
-                "Inspect the immutable Runs, then resume with reviewed=true to retry only eligible non-passing results.",
-            },
-          );
-        }
-        const resumeCampaign = resumePlan.campaign;
-        for (const item of resumeCampaign.cases) {
-          const preparedCell =
-            preparedById.get(item.executionCaseId ?? item.cellId) ?? preparedById.get(item.cellId);
-          if (!preparedCell) {
-            throw new HttpError(409, `Campaign cell ${item.cellId} is no longer on this Combine.`, {
-              code: "APP_MAP_COMBINE_CELL_CONTRACT",
-              cellId: item.cellId,
-              testId: item.testId,
-            });
-          }
-          if (preparedCell.outerIntent.digest !== item.outerIntentDigest) {
-            throw new HttpError(
-              409,
-              `Campaign cell ${item.cellId} identity changed since the pilot.`,
-              {
-                code: "APP_MAP_COMBINE_CELL_CONTRACT",
-                cellId: item.cellId,
-                testId: item.testId,
-                recovery:
-                  "Start a new Combine campaign. Resume will not accept a tampered selector or profile.",
-              },
-            );
-          }
-          if (
-            digestAppMapTestExecutionValue(preparedCell.staticInputs) !== item.staticInputDigest
-          ) {
-            throw new HttpError(
-              409,
-              `Campaign cell ${item.cellId} static inputs changed since the pilot.`,
-              {
-                code: "APP_MAP_COMBINE_CELL_CONTRACT",
-                cellId: item.cellId,
-                testId: item.testId,
-              },
-            );
-          }
-        }
-        const pendingIds = new Set(resumePlan.selectedExecutionCaseIds);
-        const pending = resumeCampaign.cases.filter(
-          (item) =>
-            item.status === "pending" && pendingIds.has(item.executionCaseId ?? item.cellId),
-        );
+        const { prepared, preparedById, causalRerun, resumeCampaign, pending } =
+          await preparePendingCases(resume, body);
         if (!pending.length) {
           const noOp = body.workflowMutation
             ? await updateCombineCampaign(scope.projectId, campaignId, (current) => ({
@@ -648,6 +610,62 @@ export async function handleCombineCampaignRoute(context: JobRouteContext): Prom
     });
   }
 
+  return false;
+}
+
+export async function handleCombineCampaignRoute(context: JobRouteContext): Promise<boolean> {
+  const { method, pathname, request, response, scope } = context;
+  const clusterMatch = matchPath(pathname, "/jobs/combine/:batchId/repeat/clusters");
+  if (method === "GET" && clusterMatch) {
+    const campaign = await loadScopedCampaign(scope, clusterMatch.batchId!);
+    const projected = await projectCombineCampaign(campaign);
+    const search = new URL(request.url ?? pathname, "http://relay.local").searchParams;
+    const rawFailureKind = search.get("failureKind");
+    const parsedFailureKind = rawFailureKind
+      ? repeatFailureKindSchema.safeParse(rawFailureKind)
+      : undefined;
+    if (rawFailureKind && !parsedFailureKind?.success) {
+      throw new HttpError(400, "failureKind is unsupported", {
+        code: "REPEAT_FAILURE_FILTER_INVALID",
+      });
+    }
+    const failureKind = parsedFailureKind?.success ? parsedFailureKind.data : undefined;
+    const cohort = search.get("cohort")?.trim() || undefined;
+    const runs = await campaignRuns(projected);
+    const report = buildRepeatFailureClusters(projected, runs, {
+      ...(failureKind ? { failureKind } : {}),
+      ...(cohort ? { cohort } : {}),
+    });
+    json(response, 200, report);
+    return true;
+  }
+  if (method === "GET" && pathname === "/jobs/combine/repeat/active") {
+    const search = new URL(request.url ?? pathname, "http://relay.local").searchParams;
+    const appMapId = search.get("appMapId")?.trim() ?? "";
+    const testId = search.get("testId")?.trim() ?? "";
+    if (!appMapId || !testId) throw new HttpError(400, "appMapId and testId are required");
+    const visible = (await findActiveRepeatCampaigns(scope.projectId, appMapId, testId)).filter(
+      (campaign) => scope.localTrusted || campaign.ownerId === scope.subject,
+    );
+    if (visible.length > 1) {
+      throw new HttpError(409, "More than one unfinished Repeat matches this Test", {
+        code: "AMBIGUOUS_ACTIVE_REPEAT",
+        recovery: "Open Runs and choose the Repeat to inspect or stop.",
+      });
+    }
+    json(response, 200, {
+      campaign: visible[0] ? await projectCombineCampaign(visible[0]) : null,
+    });
+    return true;
+  }
+  const getMatch = matchPath(pathname, "/jobs/combine/:batchId/campaign");
+  if (method === "GET" && getMatch) {
+    const campaign = await loadScopedCampaign(scope, getMatch.batchId!);
+    json(response, 200, { campaign: await projectCombineCampaign(campaign) });
+    return true;
+  }
+
+  if (await handleCampaignResume(context)) return true;
   const cancelMatch = matchPath(pathname, "/jobs/combine/:batchId/cancel");
   if (method === "POST" && cancelMatch) {
     const campaignId = cancelMatch.batchId!;
@@ -657,10 +675,7 @@ export async function handleCombineCampaignRoute(context: JobRouteContext): Prom
       >["workflowMutation"];
     };
     return campaignDecisionLocks.run(`${scope.projectId}:${campaignId}`, async () => {
-      const existing = await readCombineCampaign(scope.projectId, campaignId);
-      if (!existing || (!scope.localTrusted && existing.ownerId !== scope.subject)) {
-        throw new HttpError(404, "Combine campaign not found");
-      }
+      const existing = await loadScopedCampaign(scope, campaignId);
       if (body.workflowMutation) {
         await assertRepeatWorkflowMutation({ scope, mutation: body.workflowMutation, campaignId });
       }
@@ -714,10 +729,7 @@ export async function handleCombineCampaignRoute(context: JobRouteContext): Prom
       assignee?: unknown;
     };
     return campaignDecisionLocks.run(`${scope.projectId}:${campaignId}`, async () => {
-      const existing = await readCombineCampaign(scope.projectId, campaignId);
-      if (!existing || (!scope.localTrusted && existing.ownerId !== scope.subject)) {
-        throw new HttpError(404, "Combine campaign not found");
-      }
+      await loadScopedCampaign(scope, campaignId);
       const caseIds = Array.isArray(body.caseIds)
         ? body.caseIds.filter((id): id is string => typeof id === "string")
         : [];

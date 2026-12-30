@@ -144,10 +144,15 @@ function decideTrustedProof(input: {
 export async function handleChangeProofExecutionRoutes(
   input: ChangeProofExecutionRoutesInput,
 ): Promise<boolean> {
-  const runMatch = matchPath(input.pathname, "/proofs/:proofId/run");
-  const confirmMatch = matchPath(input.pathname, "/proofs/:proofId/run/confirm");
-  const humanEvidenceMatch = matchPath(input.pathname, "/proofs/:proofId/run/human-evidence");
+  if (await confirmProofRun(input)) return true;
+  if (await recordProofEvidence(input)) return true;
+  if (await executeProofRun(input)) return true;
+  if (await continueProofRun(input)) return true;
+  return false;
+}
 
+async function confirmProofRun(input: ChangeProofExecutionRoutesInput): Promise<boolean> {
+  const confirmMatch = matchPath(input.pathname, "/proofs/:proofId/run/confirm");
   if (input.method === "POST" && confirmMatch) {
     if (!input.requestId) throw new HttpError(400, "Actor-aware operation context is required");
     if (input.operation?.actorKind !== "human") {
@@ -214,6 +219,11 @@ export async function handleChangeProofExecutionRoutes(
     }
     return true;
   }
+  return false;
+}
+
+async function recordProofEvidence(input: ChangeProofExecutionRoutesInput): Promise<boolean> {
+  const humanEvidenceMatch = matchPath(input.pathname, "/proofs/:proofId/run/human-evidence");
 
   if (input.method === "POST" && humanEvidenceMatch) {
     if (!input.requestId) throw new HttpError(400, "Actor-aware operation context is required");
@@ -352,7 +362,11 @@ export async function handleChangeProofExecutionRoutes(
     });
     return true;
   }
+  return false;
+}
 
+async function executeProofRun(input: ChangeProofExecutionRoutesInput): Promise<boolean> {
+  const runMatch = matchPath(input.pathname, "/proofs/:proofId/run");
   if (input.method === "POST" && runMatch) {
     if (!input.requestId) throw new HttpError(400, "Actor-aware operation context is required");
     const body = (await parseJsonBody(input.request)) as OperationInput<"proof.run">;
@@ -452,7 +466,10 @@ export async function handleChangeProofExecutionRoutes(
     });
     return true;
   }
+  return false;
+}
 
+async function continueProofRun(input: ChangeProofExecutionRoutesInput): Promise<boolean> {
   const continueMatch = matchPath(input.pathname, "/proofs/:proofId/continue");
   if (input.method === "POST" && continueMatch) {
     if (!input.requestId) throw new HttpError(400, "Actor-aware operation context is required");
@@ -676,6 +693,5 @@ export async function handleChangeProofExecutionRoutes(
     json(input.response, 200, { proof, receipt: proof.lastMutation });
     return true;
   }
-
   return false;
 }

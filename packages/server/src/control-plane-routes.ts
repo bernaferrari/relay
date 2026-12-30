@@ -50,7 +50,15 @@ type ControlPlaneRouteInput = {
 };
 
 export async function handleControlPlaneRoute(input: ControlPlaneRouteInput): Promise<boolean> {
-  const { method, pathname, url, request, response, scope } = input;
+  if (await handleProjectResources(input)) return true;
+  if (await handleBuildCatalog(input)) return true;
+  if (await handleCompatibilityMatrices(input)) return true;
+  if (await handleDeviceLeases(input)) return true;
+  return false;
+}
+
+async function handleProjectResources(input: ControlPlaneRouteInput): Promise<boolean> {
+  const { method, pathname, request, response, scope } = input;
   if (method === "GET" && pathname === "/projects") {
     json(response, 200, { projects: await listProjects(scope.organizationId) });
     return true;
@@ -68,6 +76,64 @@ export async function handleControlPlaneRoute(input: ControlPlaneRouteInput): Pr
     json(response, 201, { project });
     return true;
   }
+  if (method === "GET" && pathname === "/device-pools") {
+    json(response, 200, { pools: await listDevicePools(scope.projectId) });
+    return true;
+  }
+  if (method === "POST" && pathname === "/device-pools") {
+    const body = (await parseJsonBody(request)) as Partial<DevicePool>;
+    if (!body.id || !body.name || !Array.isArray(body.deviceSerials)) {
+      throw new HttpError(400, "id, name, and deviceSerials are required");
+    }
+    const pool = await saveDevicePool({
+      id: body.id,
+      projectId: scope.projectId,
+      name: body.name,
+      platform: body.platform ?? "mixed",
+      deviceSerials: body.deviceSerials.map(String),
+    });
+    json(response, 201, { pool });
+    return true;
+  }
+  if (method === "GET" && pathname === "/target-profiles") {
+    const devices = await listDevices().catch(() => []);
+    json(response, 200, {
+      profiles: buildTargetProfiles({ devices, targets: await listTargets() }),
+    });
+    return true;
+  }
+  if (method === "GET" && pathname === "/project/variables") {
+    json(response, 200, await readProjectVariables(scope.projectId));
+    return true;
+  }
+  if (method === "PUT" && pathname === "/project/variables") {
+    const body = (await parseJsonBody(request)) as ProjectVariablesWrite;
+    if (!Number.isInteger(body.expectedRevision) || !Array.isArray(body.value)) {
+      throw new HttpError(400, "expectedRevision and value are required");
+    }
+    body.idempotencyKey ||= request.headers["idempotency-key"] as string | undefined;
+    try {
+      json(response, 200, await writeProjectVariables(scope.projectId, body));
+    } catch (error) {
+      if (error instanceof ProjectVariablesUpdateError)
+        throw new HttpError(error.status, error.message);
+      throw error;
+    }
+    return true;
+  }
+  if (method === "POST" && pathname === "/generate") {
+    const body = (await parseJsonBody(request)) as GenerationRequest;
+    if (!body.prompt?.trim() || (body.purpose !== "variable" && body.purpose !== "test-plan")) {
+      throw new HttpError(400, "purpose and prompt are required");
+    }
+    json(response, 200, await generateValues(body));
+    return true;
+  }
+  return false;
+}
+
+async function handleBuildCatalog(input: ControlPlaneRouteInput): Promise<boolean> {
+  const { method, pathname, request, response, scope } = input;
   if (method === "GET" && pathname === "/builds") {
     json(response, 200, { builds: await listBuilds(scope.projectId) });
     return true;
@@ -224,32 +290,11 @@ export async function handleControlPlaneRoute(input: ControlPlaneRouteInput): Pr
     json(response, 201, { build });
     return true;
   }
-  if (method === "GET" && pathname === "/device-pools") {
-    json(response, 200, { pools: await listDevicePools(scope.projectId) });
-    return true;
-  }
-  if (method === "POST" && pathname === "/device-pools") {
-    const body = (await parseJsonBody(request)) as Partial<DevicePool>;
-    if (!body.id || !body.name || !Array.isArray(body.deviceSerials)) {
-      throw new HttpError(400, "id, name, and deviceSerials are required");
-    }
-    const pool = await saveDevicePool({
-      id: body.id,
-      projectId: scope.projectId,
-      name: body.name,
-      platform: body.platform ?? "mixed",
-      deviceSerials: body.deviceSerials.map(String),
-    });
-    json(response, 201, { pool });
-    return true;
-  }
-  if (method === "GET" && pathname === "/target-profiles") {
-    const devices = await listDevices().catch(() => []);
-    json(response, 200, {
-      profiles: buildTargetProfiles({ devices, targets: await listTargets() }),
-    });
-    return true;
-  }
+  return false;
+}
+
+async function handleCompatibilityMatrices(input: ControlPlaneRouteInput): Promise<boolean> {
+  const { method, pathname, request, response, scope } = input;
   if (method === "GET" && pathname === "/matrices") {
     json(response, 200, { matrices: await listCompatibilityMatrices(scope.projectId) });
     return true;
@@ -351,6 +396,11 @@ export async function handleControlPlaneRoute(input: ControlPlaneRouteInput): Pr
     });
     return true;
   }
+  return false;
+}
+
+async function handleDeviceLeases(input: ControlPlaneRouteInput): Promise<boolean> {
+  const { method, pathname, url, request, response, scope } = input;
   if (method === "GET" && pathname === "/device-leases") {
     const status = url.searchParams.get("status") ?? "active";
     const leases = await listDeviceLeases(scope.projectId);
@@ -451,33 +501,6 @@ export async function handleControlPlaneRoute(input: ControlPlaneRouteInput): Pr
     } catch (error) {
       throw new HttpError(404, error instanceof Error ? error.message : String(error));
     }
-    return true;
-  }
-  if (method === "GET" && pathname === "/project/variables") {
-    json(response, 200, await readProjectVariables(scope.projectId));
-    return true;
-  }
-  if (method === "PUT" && pathname === "/project/variables") {
-    const body = (await parseJsonBody(request)) as ProjectVariablesWrite;
-    if (!Number.isInteger(body.expectedRevision) || !Array.isArray(body.value)) {
-      throw new HttpError(400, "expectedRevision and value are required");
-    }
-    body.idempotencyKey ||= request.headers["idempotency-key"] as string | undefined;
-    try {
-      json(response, 200, await writeProjectVariables(scope.projectId, body));
-    } catch (error) {
-      if (error instanceof ProjectVariablesUpdateError)
-        throw new HttpError(error.status, error.message);
-      throw error;
-    }
-    return true;
-  }
-  if (method === "POST" && pathname === "/generate") {
-    const body = (await parseJsonBody(request)) as GenerationRequest;
-    if (!body.prompt?.trim() || (body.purpose !== "variable" && body.purpose !== "test-plan")) {
-      throw new HttpError(400, "purpose and prompt are required");
-    }
-    json(response, 200, await generateValues(body));
     return true;
   }
   return false;

@@ -57,11 +57,7 @@ import {
 } from "./change-proof-preparation.js";
 import { handleChangeProofPublicationRecoveryRoute } from "./change-proof-publication-recovery-route.js";
 import { handleChangeProofExecutionRoutes } from "./change-proof-execution-routes.js";
-import {
-  applyProofSetup,
-  inspectProofSetup,
-  previewProofSetup,
-} from "../proof/proof-guided-setup.js";
+import { handleProofSetup } from "./change-proof-setup-routes.js";
 import {
   proofRequestDigest as requestDigest,
   sameProofStartIntent as sameStartIntent,
@@ -299,14 +295,15 @@ async function advanceProof(
   }
 }
 
-export async function handleChangeVerificationRoute(input: {
+type VerificationRequest = {
   method: string;
   pathname: string;
   request: http.IncomingMessage;
   response: http.ServerResponse;
   scope: RequestContext;
   runtime?: Partial<ChangeVerificationRouteRuntime>;
-}): Promise<boolean> {
+};
+function verificationContext(input: VerificationRequest) {
   const runtime = {
     ...defaultRuntime,
     ...input.runtime,
@@ -318,116 +315,64 @@ export async function handleChangeVerificationRoute(input: {
   const at = runtime.now();
   const scope = scopeOf(input.scope);
 
-  if (input.method === "GET" && input.pathname === "/proofs/setup") {
-    const baseRef = new URL(
-      input.request.url ?? "/proofs/setup",
-      "http://relay.local",
-    ).searchParams.get("baseRef");
-    try {
-      json(
-        input.response,
-        200,
-        await inspectProofSetup({
-          projectId: scope.projectId,
-          ...(baseRef ? { baseRef } : {}),
-        }),
-      );
-    } catch (error) {
-      throw new HttpError(
-        409,
-        error instanceof Error ? error.message : "Proof setup inspection failed",
-        {
-          code: "PROOF_SETUP_BLOCKED",
-        },
-      );
-    }
+  return { input, runtime, operation, actorId, requestId, at, scope };
+}
+export type VerificationContext = ReturnType<typeof verificationContext>;
+export async function handleChangeVerificationRoute(input: VerificationRequest): Promise<boolean> {
+  if (!input.pathname.startsWith("/proofs")) return false;
+  const context = verificationContext(input);
+  if (await handleProofSetup(context)) return true;
+  if (await handleProofPreparation(context)) return true;
+  if (await handleProofCatalog(context)) return true;
+  const { runtime, operation, actorId, requestId, at, scope } = context;
+  if (
+    await handleChangeProofExecutionRoutes({
+      method: input.method,
+      pathname: input.pathname,
+      request: input.request,
+      response: input.response,
+      requestContext: input.scope,
+      scope,
+      runtime,
+      ...(operation ? { operation } : {}),
+      actorId,
+      ...(requestId ? { requestId } : {}),
+      at,
+      currentProof: (proofId) => currentProof(runtime, scope, proofId),
+      advanceProof: (proof, advanceInput) => advanceProof(runtime, proof, advanceInput),
+      replayedReceipt: (proof, mutationRequestId, action, digest) =>
+        replayedReceipt(runtime, scope, proof, mutationRequestId, action, digest),
+      publishTerminalProof: (proof) => publishTerminalProof(runtime, scope, proof),
+      routeError,
+    })
+  ) {
     return true;
   }
 
-  if (input.method === "POST" && input.pathname === "/proofs/setup/preview") {
-    const body = (await parseJsonBody(input.request)) as OperationInput<"proof.setup.preview">;
-    try {
-      json(
-        input.response,
-        200,
-        await previewProofSetup({
-          projectId: scope.projectId,
-          intent: body,
-          ...(runtime.lookupWebDeployment
-            ? { lookupWebDeployment: runtime.lookupWebDeployment }
-            : {}),
-        }),
-      );
-    } catch (error) {
-      throw new HttpError(
-        409,
-        error instanceof Error ? error.message : "Proof setup preview failed",
-        {
-          code: "PROOF_SETUP_PREVIEW_BLOCKED",
-        },
-      );
-    }
+  if (
+    await handleChangeProofPublicationRecoveryRoute({
+      method: input.method,
+      pathname: input.pathname,
+      request: input.request,
+      response: input.response,
+      requestContext: input.scope,
+      scope,
+      actorId,
+      ...(requestId ? { requestId } : {}),
+      at,
+      runtime,
+      currentProof: (proofId) => currentProof(runtime, scope, proofId),
+      publishTerminalProof: (proof) => publishTerminalProof(runtime, scope, proof),
+      routeError,
+    })
+  ) {
     return true;
   }
 
-  if (input.method === "POST" && input.pathname === "/proofs/setup/apply") {
-    if (!requestId) throw new HttpError(400, "Actor-aware operation context is required");
-    const body = (await parseJsonBody(input.request)) as OperationInput<"proof.setup.apply">;
-    if (body.confirm !== true) throw new HttpError(400, "confirm must be true");
-    try {
-      const result = await applyProofSetup({
-        projectId: scope.projectId,
-        request: body,
-        ...(runtime.lookupWebDeployment
-          ? { lookupWebDeployment: runtime.lookupWebDeployment }
-          : {}),
-      });
-      recordAudit(input.scope, {
-        action: "proof.setup.apply",
-        resource: result.registeredBuild.id,
-        result: "allow",
-      });
-      json(input.response, 200, result);
-    } catch (error) {
-      throw new HttpError(
-        409,
-        error instanceof Error ? error.message : "Proof setup apply failed",
-        {
-          code: "PROOF_SETUP_APPLY_BLOCKED",
-        },
-      );
-    }
-    return true;
-  }
-
-  if (input.method === "GET" && input.pathname === "/proofs") {
-    const state = new URL(input.request.url ?? "/proofs", "http://relay.local").searchParams.get(
-      "state",
-    ) as ChangeVerification["state"] | null;
-    const limitValue = new URL(
-      input.request.url ?? "/proofs",
-      "http://relay.local",
-    ).searchParams.get("limit");
-    if (state && !CHANGE_VERIFICATION_STATES.includes(state)) {
-      throw new HttpError(400, "Proof state filter is invalid");
-    }
-    if (limitValue && !/^\d+$/u.test(limitValue)) {
-      throw new HttpError(400, "Proof list limit must be a positive integer");
-    }
-    const limit = limitValue ? Math.min(100, Math.max(1, Number(limitValue))) : 50;
-    let proofs: ChangeVerification[];
-    try {
-      proofs = (await runtime.list(scope))
-        .map(verifyDurableChangeVerification)
-        .filter((proof) => !state || proof.state === state)
-        .slice(0, Number.isFinite(limit) ? limit : 50);
-    } catch (error) {
-      routeError(error);
-    }
-    json(input.response, 200, { proofs });
-    return true;
-  }
-
+  return handleProofDecisions(context);
+}
+async function handleProofPreparation(context: VerificationContext): Promise<boolean> {
+  const { input, runtime, actorId, requestId, at, scope } = context;
   if (input.method === "POST" && input.pathname === "/proofs/prepare") {
     if (!requestId) throw new HttpError(400, "Actor-aware operation context is required");
     const body = (await parseJsonBody(input.request)) as OperationInput<"proof.prepare">;
@@ -548,6 +493,38 @@ export async function handleChangeVerificationRoute(input: {
       return true;
     }
   }
+  return false;
+}
+
+async function handleProofCatalog(context: VerificationContext): Promise<boolean> {
+  const { input, runtime, actorId, requestId, at, scope } = context;
+  if (input.method === "GET" && input.pathname === "/proofs") {
+    const state = new URL(input.request.url ?? "/proofs", "http://relay.local").searchParams.get(
+      "state",
+    ) as ChangeVerification["state"] | null;
+    const limitValue = new URL(
+      input.request.url ?? "/proofs",
+      "http://relay.local",
+    ).searchParams.get("limit");
+    if (state && !CHANGE_VERIFICATION_STATES.includes(state)) {
+      throw new HttpError(400, "Proof state filter is invalid");
+    }
+    if (limitValue && !/^\d+$/u.test(limitValue)) {
+      throw new HttpError(400, "Proof list limit must be a positive integer");
+    }
+    const limit = limitValue ? Math.min(100, Math.max(1, Number(limitValue))) : 50;
+    let proofs: ChangeVerification[];
+    try {
+      proofs = (await runtime.list(scope))
+        .map(verifyDurableChangeVerification)
+        .filter((proof) => !state || proof.state === state)
+        .slice(0, Number.isFinite(limit) ? limit : 50);
+    } catch (error) {
+      routeError(error);
+    }
+    json(input.response, 200, { proofs });
+    return true;
+  }
 
   if (input.method === "POST" && input.pathname === "/proofs") {
     if (!requestId) throw new HttpError(400, "Actor-aware operation context is required");
@@ -642,51 +619,11 @@ export async function handleChangeVerificationRoute(input: {
     });
     return true;
   }
+  return false;
+}
 
-  if (
-    await handleChangeProofExecutionRoutes({
-      method: input.method,
-      pathname: input.pathname,
-      request: input.request,
-      response: input.response,
-      requestContext: input.scope,
-      scope,
-      runtime,
-      ...(operation ? { operation } : {}),
-      actorId,
-      ...(requestId ? { requestId } : {}),
-      at,
-      currentProof: (proofId) => currentProof(runtime, scope, proofId),
-      advanceProof: (proof, advanceInput) => advanceProof(runtime, proof, advanceInput),
-      replayedReceipt: (proof, mutationRequestId, action, digest) =>
-        replayedReceipt(runtime, scope, proof, mutationRequestId, action, digest),
-      publishTerminalProof: (proof) => publishTerminalProof(runtime, scope, proof),
-      routeError,
-    })
-  ) {
-    return true;
-  }
-
-  if (
-    await handleChangeProofPublicationRecoveryRoute({
-      method: input.method,
-      pathname: input.pathname,
-      request: input.request,
-      response: input.response,
-      requestContext: input.scope,
-      scope,
-      actorId,
-      ...(requestId ? { requestId } : {}),
-      at,
-      runtime,
-      currentProof: (proofId) => currentProof(runtime, scope, proofId),
-      publishTerminalProof: (proof) => publishTerminalProof(runtime, scope, proof),
-      routeError,
-    })
-  ) {
-    return true;
-  }
-
+async function handleProofDecisions(context: VerificationContext): Promise<boolean> {
+  const { input, runtime, operation, actorId, requestId, at, scope } = context;
   const approveMatch = matchPath(input.pathname, "/proofs/:proofId/plan/approve");
   if (input.method === "POST" && approveMatch) {
     if (!requestId) throw new HttpError(400, "Actor-aware operation context is required");
@@ -867,6 +804,5 @@ export async function handleChangeVerificationRoute(input: {
       routeError(error);
     }
   }
-
   return false;
 }

@@ -5,22 +5,16 @@ import {
   currentOperationContext,
   parseLegacyWorkflowAdoption,
 } from "@relay/core";
-import type { OperationInput, WorkflowJsonValue } from "@relay/protocol";
+import type { OperationInput } from "@relay/protocol";
 import { HttpError, json, parseJsonBody } from "../http.js";
 import { assertJobAccess } from "../access-control.js";
 import { recordAudit, type RequestContext } from "../security.js";
 import { validateLegacyRepeatAdoption } from "./workflow-repeat-reconciliation.js";
 import type { WorkflowRouteRuntime } from "./workflow-routes.js";
 
+import { jsonRecord, workflowNotFound } from "./workflow-identity.js";
+
 const DEFAULT_WORKFLOW_LIFETIME_MS = 24 * 60 * 60 * 1_000;
-type JsonRecord = Record<string, WorkflowJsonValue>;
-
-function jsonRecord(value: WorkflowJsonValue | undefined): JsonRecord | undefined {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as JsonRecord)
-    : undefined;
-}
-
 function scopedWorkflowId(scope: RequestContext, requestId: string): string {
   const digest = createHash("sha256")
     .update(scope.organizationId, "utf8")
@@ -30,10 +24,6 @@ function scopedWorkflowId(scope: RequestContext, requestId: string): string {
     .update(requestId, "utf8")
     .digest("hex");
   return `wf_${digest}`;
-}
-
-function workflowNotFound(): never {
-  throw new HttpError(404, "Workflow not found");
 }
 
 export async function handleWorkflowCreateRoute(input: {

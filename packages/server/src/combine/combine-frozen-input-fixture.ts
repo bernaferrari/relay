@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { cp, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fixtureStore } from "./combine-frozen-input-store.js";
 import { ApiError, RelayClient } from "@relay/client";
 import {
   getJob,
@@ -10,6 +11,7 @@ import {
   persistAuthoringEvidence,
   readAppMap,
   readPersistedRun,
+  resetControlDatabaseCache,
   waitForJobCompletion,
 } from "@relay/core";
 import type { CombineCampaign, DeviceLease, FrozenRecipeInputReceipt } from "@relay/protocol";
@@ -269,8 +271,29 @@ async function admit() {
   }
 }
 
-async function resume() {
+// Share the module load across negative cases, never their durable state.
+// Each case boots the real server on a fresh copy of the admitted workspace.
+// The positive resume still runs in a new process with the original workspace.
+async function checkRejectedBranches(admitted: string, proof: Proof) {
+  const rejected: string[] = [];
+  for (const reason of ["authored", "gap", "profile", "cas", "timestamp"]) {
+    const branch = join(admitted, "..", "reject-" + reason);
+    await cp(admitted, branch, { recursive: true, errorOnExist: true, force: false });
+    Object.assign(process.env, fixtureStore(branch));
+    try {
+      await rejectChangedMap(reason, proof);
+      rejected.push(reason);
+    } finally {
+      resetControlDatabaseCache();
+      Object.assign(process.env, fixtureStore(admitted));
+    }
+  }
+  return rejected;
+}
+
+async function resume(admitted: string) {
   const proof = JSON.parse(await readFile(proofPath, "utf8")) as Proof;
+  const rejected = await checkRejectedBranches(admitted, proof);
   const server = await startFixtureServer();
   try {
     const client = clientFor(server.port);
@@ -355,7 +378,7 @@ async function resume() {
         pid: process.pid,
         typed,
         pending: 0,
-        rejected: ["retired-row", "unknown-cell", "missing-input"],
+        rejected: [...rejected, "retired-row", "unknown-cell", "missing-input"],
       })}`,
     );
   } finally {
@@ -363,13 +386,18 @@ async function resume() {
   }
 }
 
-async function rejectChangedMap(reason: string) {
-  const proof = JSON.parse(await readFile(proofPath, "utf8")) as Proof;
+async function rejectChangedMap(reason: string, proof: Proof) {
   const server = await startFixtureServer();
   try {
     const client = clientFor(server.port);
     const map = await readAppMap(projectId, "chat");
     assert.ok(map);
+    assert.equal(
+      map.revision,
+      proof.mapRevision,
+      `${reason} must start from the admitted revision`,
+    );
+    assert.equal(listJobs().length, 0, `${reason} must start without live jobs`);
     if (reason === "authored") {
       await client.invoke("app-map.connection.update", {
         appMapId: "chat",
@@ -426,15 +454,11 @@ async function rejectChangedMap(reason: string) {
     );
     assert.equal(listJobs().length, 0, `${reason} cannot enqueue a job`);
     assert.deepEqual(typed, [], `${reason} cannot dispatch input`);
-    console.log(
-      `FIXTURE_RESULT ${JSON.stringify({ pid: process.pid, typed, pending: 1, rejected: [reason] })}`,
-    );
   } finally {
     await server.close();
   }
 }
 
 if (process.argv[2] === "admit") await admit();
-else if (process.argv[2] === "resume") await resume();
-else if (process.argv[2]?.startsWith("reject-")) await rejectChangedMap(process.argv[2].slice(7));
+else if (process.argv[2] === "resume") await resume(root);
 else throw new Error("Expected an isolated fixture phase");

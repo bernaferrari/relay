@@ -162,6 +162,17 @@ test("local and authenticated canonical Run lists expose retained Plan lineage w
     for (const runId of ["other-owner", "other-project"]) {
       await assert.rejects(authenticated.invoke("run.verdict.get", { runId }), { status: 404 });
     }
+    const latest = await authenticated.invoke("run.list", {
+      appMapId: "grok-ios",
+      latestPerTest: true,
+    });
+    assert.deepEqual(
+      latest.runs.map((run) => run.id),
+      ["owned"],
+    );
+    assert.equal(latest.totalCount, 1);
+    assert.equal(latest.nextCursor, undefined);
+    assert.equal("root" in latest, false);
     const first = await authenticated.invoke("run.list", { appMapId: "grok-ios", limit: 1 });
     assert.equal(first.totalCount, 2);
     assert.equal(first.runs[0]!.id, "owned");

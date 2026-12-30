@@ -73,11 +73,20 @@ function appMapsVersion(catalog: {
 }
 
 export async function handleAppMapRoute(input: AppMapRouteInput): Promise<boolean> {
-  const { method, pathname, request, response, scope } = input;
-
   if (await handleAppMapReviewedOriginRoute(input)) return true;
   if (await handleAppMapScrollSurfaceRoute(input)) return true;
 
+  if (await handleMapDocuments(input)) return true;
+  if (await handleMapImpact(input)) return true;
+  if (await handleMapScreens(input)) return true;
+  if (await handleMapNavigation(input)) return true;
+  if (await handleMapData(input)) return true;
+  if (await handleMapAuthoring(input)) return true;
+  return false;
+}
+
+async function handleMapDocuments(input: AppMapRouteInput): Promise<boolean> {
+  const { method, pathname, request, response, scope } = input;
   if (method === "GET" && pathname === "/app-maps") {
     const catalog = await listAppMapCatalog(scope.projectId);
     jsonIfChanged(request, response, appMapsVersion(catalog), () => catalog);
@@ -195,6 +204,33 @@ export async function handleAppMapRoute(input: AppMapRouteInput): Promise<boolea
     return true;
   }
 
+  const mapMatch = matchPath(pathname, "/app-maps/:appMapId");
+  if (method === "GET" && mapMatch) {
+    const appMap = await readAppMap(scope.projectId, mapMatch.appMapId!);
+    if (!appMap) throw new HttpError(404, `App Map ${mapMatch.appMapId} not found`);
+    jsonIfChanged(request, response, appMapsVersion({ appMaps: [appMap] }), () => ({ appMap }));
+    return true;
+  }
+  if (method === "PUT" && mapMatch) {
+    const body = (await parseJsonBody(request)) as Omit<
+      OperationInput<"app-map.update">,
+      "appMapId"
+    >;
+    const appMap = await applyMutation(
+      scope,
+      mapMatch.appMapId!,
+      body.expectedRevision,
+      body.eventId,
+      (map, context) => updateAppMap(map, body.patch, context),
+    );
+    json(response, 200, { appMap });
+    return true;
+  }
+  return false;
+}
+
+async function handleMapImpact(input: AppMapRouteInput): Promise<boolean> {
+  const { method, pathname, request, response, scope } = input;
   const routineImpact = matchPath(pathname, "/app-maps/:appMapId/routines/:routineId/impact");
   if (method === "GET" && routineImpact) {
     const appMap = await readAppMap(scope.projectId, routineImpact.appMapId!);
@@ -243,30 +279,11 @@ export async function handleAppMapRoute(input: AppMapRouteInput): Promise<boolea
     });
     return true;
   }
+  return false;
+}
 
-  const mapMatch = matchPath(pathname, "/app-maps/:appMapId");
-  if (method === "GET" && mapMatch) {
-    const appMap = await readAppMap(scope.projectId, mapMatch.appMapId!);
-    if (!appMap) throw new HttpError(404, `App Map ${mapMatch.appMapId} not found`);
-    jsonIfChanged(request, response, appMapsVersion({ appMaps: [appMap] }), () => ({ appMap }));
-    return true;
-  }
-  if (method === "PUT" && mapMatch) {
-    const body = (await parseJsonBody(request)) as Omit<
-      OperationInput<"app-map.update">,
-      "appMapId"
-    >;
-    const appMap = await applyMutation(
-      scope,
-      mapMatch.appMapId!,
-      body.expectedRevision,
-      body.eventId,
-      (map, context) => updateAppMap(map, body.patch, context),
-    );
-    json(response, 200, { appMap });
-    return true;
-  }
-
+async function handleMapScreens(input: AppMapRouteInput): Promise<boolean> {
+  const { method, pathname, request, response, scope } = input;
   const screenAdd = matchPath(pathname, "/app-maps/:appMapId/screens");
   if (method === "POST" && screenAdd) {
     const body = (await parseJsonBody(request)) as Omit<
@@ -320,7 +337,11 @@ export async function handleAppMapRoute(input: AppMapRouteInput): Promise<boolea
 
   if (await handleScreenRemovalRoute(input)) return true;
   if (await handleScreenConsolidationRoute(input)) return true;
+  return false;
+}
 
+async function handleMapNavigation(input: AppMapRouteInput): Promise<boolean> {
+  const { method, pathname, request, response, scope } = input;
   const connectionCreate = matchPath(pathname, "/app-maps/:appMapId/connections");
   if (method === "POST" && connectionCreate) {
     const body = (await parseJsonBody(request)) as Omit<
@@ -475,7 +496,11 @@ export async function handleAppMapRoute(input: AppMapRouteInput): Promise<boolea
     json(response, 200, { appMap });
     return true;
   }
+  return false;
+}
 
+async function handleMapData(input: AppMapRouteInput): Promise<boolean> {
+  const { method, pathname, request, response, scope } = input;
   const caseStackSave = matchPath(pathname, "/app-maps/:appMapId/case-stacks/:caseStackId");
   if (method === "PUT" && caseStackSave) {
     const body = (await parseJsonBody(request)) as Omit<
@@ -594,7 +619,11 @@ export async function handleAppMapRoute(input: AppMapRouteInput): Promise<boolea
     json(response, 200, { appMap });
     return true;
   }
+  return false;
+}
 
+async function handleMapAuthoring(input: AppMapRouteInput): Promise<boolean> {
+  const { method, pathname, request, response, scope } = input;
   if (await handleAppMapTestRoute(input)) return true;
   if (await handleAppMapProposalRoute(input)) return true;
 
@@ -704,6 +733,5 @@ export async function handleAppMapRoute(input: AppMapRouteInput): Promise<boolea
     json(response, 200, { appMap, proposalId });
     return true;
   }
-
   return false;
 }
