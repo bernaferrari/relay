@@ -50,12 +50,16 @@ export async function handleE2EProjectRoute(input: {
         return true;
       }
       if (p[2] === "run" && method === "POST") {
-        const body = e2eOperationInputSchemas["e2e.project.run"].parse({
+        const {
+          projectId: id,
+          testId,
+          ...launch
+        } = e2eOperationInputSchemas["e2e.project.run"].parse({
           ...((await parseJsonBody(input.request)) as object),
           projectId,
         });
         json(response, 202, {
-          execution: await service.run(body.projectId, body.testId, scope, body),
+          execution: await service.run(id, testId, scope, launch),
         });
         return true;
       }

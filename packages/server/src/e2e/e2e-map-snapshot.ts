@@ -1,4 +1,4 @@
-import type { Launch } from "./e2e-launch.js";
+import type { E2ELaunch } from "@relay/protocol/e2e-launch";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -26,7 +26,7 @@ type Candidate = Pick<
 export function requireLaunchSupport(
   tests: readonly Candidate[],
   selectedId?: string,
-  launch: Launch = {},
+  launch: E2ELaunch = {},
 ) {
   const { captureSteps, background, desktopTrace } = launch;
   if (!captureSteps && !background && !desktopTrace) return;
@@ -55,7 +55,7 @@ export async function captureMapSnapshot(
   projectRoot: string,
   config: string,
   selectedId?: string,
-  launch: Launch = {},
+  launch: E2ELaunch = {},
 ): Promise<{ digest: string | null; backgroundJourneys?: string[] }> {
   const { captureSteps, background, desktopTrace } = launch;
   const file = await lstat(join(projectRoot, "relay.map.json")).catch((error) => {
@@ -77,8 +77,7 @@ export async function captureMapSnapshot(
     config,
     AbortSignal.timeout(30_000),
     undefined,
-    captureSteps,
-    background,
+    launch,
   );
   requireLaunchSupport(tests, selectedId, launch);
   const snapshot: Snapshot = { routes: [], cases: [] };

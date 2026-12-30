@@ -96,7 +96,7 @@ export async function inventory(plan: Plan, signal: AbortSignal) {
     file,
   ] as const;
   const background = plan.mode === "background" ? true : undefined;
-  const pairs = await discoverE2EProject(root, config, signal, selection, undefined, background);
+  const pairs = await discoverE2EProject(root, config, signal, selection, { background });
   const [pair] = pairs;
   if (
     pairs.length !== 1 ||

@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./qa-lab": "./src/recipe/verification-phone.ts",
+    "./e2e-launch": "./src/e2e-launch.ts",
     "./fleet": "./src/fleet.ts",
     "./desktop-suite": "./src/desktop-suite.ts",
     "./browser-lane-session": "./src/browser/browser-lane-session.ts",

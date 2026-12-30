@@ -1,3 +1,4 @@
+import { resolveE2ELaunch, type E2ELaunchOptions } from "@relay/protocol/e2e-launch";
 import { createRequire } from "node:module";
 import { pinnedRunnerVersion } from "./runner-version.js";
 import { readFile, realpath } from "node:fs/promises";
@@ -37,13 +38,9 @@ export type DiscoveredE2ETest = {
 // different project, or inventory collection from the service's parent shell.
 export function projectEnvironment(
   source: NodeJS.ProcessEnv,
-  captureSteps?: true,
-  background?: true,
+  options: E2ELaunchOptions = {},
 ): NodeJS.ProcessEnv {
-  if (background && captureSteps)
-    throw Error(
-      "Background runs cannot capture screenshots. Covered windows can show stale images.",
-    );
+  const { captureSteps, background } = resolveE2ELaunch(options);
   const env: NodeJS.ProcessEnv = { ...source, E2E_TELEMETRY_DISABLED: "1" };
   delete env.RELAY_E2E_TRACE;
   delete env.RELAY_E2E_SWIFT_LEASE;
@@ -64,9 +61,9 @@ export async function discoverE2EProject(
   configFile: string,
   signal: AbortSignal,
   selection?: readonly ["--grep", string, "--target", string, "--", string],
-  captureSteps?: true,
-  background?: true,
+  options: E2ELaunchOptions = {},
 ) {
+  const { captureSteps, background } = resolveE2ELaunch(options);
   const { root, executable } = await pinnedE2EProject(projectRoot);
   signal.throwIfAborted();
   const map = await readProjectMap(root);
@@ -84,7 +81,7 @@ export async function discoverE2EProject(
       {
         cwd: root,
         stdio: ["ignore", "pipe", "pipe"],
-        env: projectEnvironment(process.env, captureSteps, background),
+        env: projectEnvironment(process.env, options),
       },
     );
     const chunks: Buffer[] = [];

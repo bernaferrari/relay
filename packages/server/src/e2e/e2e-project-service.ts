@@ -27,7 +27,11 @@ import {
   type ExecutionRecord,
   type Scope,
 } from "./e2e-execution-views.js";
-import { resolveLaunch, type Launch, type LaunchOptions } from "./e2e-launch.js";
+import {
+  resolveE2ELaunch,
+  type E2ELaunch,
+  type E2ELaunchOptions,
+} from "@relay/protocol/e2e-launch";
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const inside = (root: string, path: string) => {
   const part = relative(root, path);
@@ -214,7 +218,7 @@ export function createE2EProjectService(
     await save(value);
     return { ...detail, status: value.status };
   }
-  async function run(id: string, testId: string | undefined, scope: Scope, launch: Launch) {
+  async function run(id: string, testId: string | undefined, scope: Scope, launch: E2ELaunch) {
     const { captureSteps, background, desktopTrace } = launch;
     const p = await project(id);
     if (active.size)
@@ -312,8 +316,7 @@ export function createE2EProjectService(
           configurationPath,
           AbortSignal.timeout(30_000),
           selection,
-          captureSteps,
-          background,
+          launch,
         );
         const selected = pairs.filter(
           (pair) => pair.kind !== "setup" && pair.disposition === "run",
@@ -346,10 +349,8 @@ export function createE2EProjectService(
         const result = await runE2EProject({
           projectRoot: p.path,
           trust: "trusted-project",
-          captureSteps,
-          background,
+          ...launch,
           backgroundJourneys,
-          desktopTrace,
           args,
           signal: controller.signal,
           onOutput: (_stream, text) => {
@@ -380,8 +381,8 @@ export function createE2EProjectService(
       const p = await project(id);
       return open(p.path, "trusted-project", p.configFile);
     },
-    run: (id: string, testId: string | undefined, scope: Scope, options: LaunchOptions = {}) =>
-      admissions.run("execution", () => run(id, testId, scope, resolveLaunch(options))),
+    run: (id: string, testId: string | undefined, scope: Scope, options: E2ELaunchOptions = {}) =>
+      admissions.run("execution", () => run(id, testId, scope, resolveE2ELaunch(options))),
     movie: async (id: string, caseId: string, scope: Scope) => {
       const value = await record(id);
       checkScope(value, scope);

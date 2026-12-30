@@ -189,7 +189,10 @@ test("background and capture flags apply only to the intended runner process", a
   await load({ ...map, captureSteps: true });
   await assert.rejects(run(undefined, true), /support background runs/);
   await load({ ...map, captureSteps: true, background: true });
-  assert.throws(() => projectEnvironment(environment, true, true), /cannot capture screenshots/);
+  assert.throws(
+    () => projectEnvironment(environment, { captureSteps: true, background: true }),
+    /cannot capture screenshots/,
+  );
   await assert.rejects(run(true, true), /cannot capture screenshots/);
   for (const [capture, background] of [
     [undefined, undefined],

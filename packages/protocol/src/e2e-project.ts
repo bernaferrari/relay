@@ -1,3 +1,4 @@
+import { e2eLaunchIssue } from "./e2e-launch.js";
 import * as z from "zod/v4";
 import { fleetInputSchemas, fleetOutputSchemas } from "./e2e-fleet.js";
 export * from "./e2e-fleet.js";
@@ -292,11 +293,9 @@ export const e2eOperationInputSchemas = {
       desktopTrace: z.literal(true).optional(),
     })
     .strict()
-    .refine((run) => !(run.background && run.desktopTrace), {
-      message: "Window recording needs a foreground run.",
-    })
-    .refine((run) => !(run.background && run.captureSteps), {
-      message: "Background runs cannot capture screenshots. Covered windows can show stale images.",
+    .superRefine((run, ctx) => {
+      const message = e2eLaunchIssue(run);
+      if (message) ctx.addIssue({ code: "custom", message });
     }),
   "e2e.execution.get": z.object({ executionId: projectId }).strict(),
   "e2e.execution.cancel": z.object({ executionId: projectId }).strict(),

@@ -530,3 +530,85 @@ test("restore invalidates every older rerun permission including a source dated 
   await run(undefined, { ...action, jobId: "new", digest });
   assert.equal(((await run(undefined, { action: "status" })) as HostSnapshot).jobs.length, 3);
 });
+
+test("a failed finish rolls back evidence, worker release and the execution marker together", async (t) => {
+  const q = await fixture(t);
+  await q.submit();
+  const session = randomUUID();
+  const worker = q.worker("west", session);
+  const claim = await worker.claim();
+  await worker.act("begin", claim);
+  const { jobId, index, lease, digest, slot } = claim;
+  const action = { action: "finish" as const, jobId, index, lease, session };
+  const time = new Date(start).toISOString();
+  const report = Buffer.from(
+    JSON.stringify({
+      schemaVersion: "report-1",
+      run: {
+        id: "verified-execution",
+        runner: { name: "e2e", version: runnerVersion },
+        startedAt: time,
+        finishedAt: time,
+        targets: [{ id: pins.target }],
+        shard: { index, total: 1 },
+        status: "passed",
+        exitCode: 0,
+        errors: [],
+        results: [
+          {
+            id: "case-0",
+            kind: "test",
+            titlePath: ["case"],
+            file: "case.e2e.ts",
+            targetId: pins.target,
+            selected: true,
+            status: "passed",
+            attempts: [
+              {
+                status: "passed",
+                cleanup: "complete",
+                durationMs: 0,
+                secondaryErrors: [],
+                steps: [],
+              },
+            ],
+          },
+        ],
+      },
+    }),
+  );
+  const payload = {
+    report,
+    receipt: {
+      slot,
+      artifactDirectory: ".relay/fleet-123456",
+      startedAt: start,
+      finishedAt: start,
+      planDigest: digest,
+      exitCode: 0,
+      sha256: sha(report),
+    },
+  };
+  const failedCommit = q.coordinator({
+    ...q.database,
+    transaction: (fn) =>
+      q.database.transaction(async (tx) => {
+        await fn(tx);
+        assert.ok(await tx.get("report:run:1"));
+        assert.equal(await tx.get("live:run"), undefined);
+        throw new Error("simulated commit failure");
+      }),
+  });
+  const before = await q.snapshot();
+  await assert.rejects(failedCommit("west", action, payload), /simulated commit failure/);
+  assert.deepEqual(await q.snapshot(), before);
+  await q.database.transaction(async (tx) => {
+    assert.deepEqual(await tx.keys("report:"), []);
+    assert.deepEqual(await tx.keys("execution:"), []);
+  });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    assert.deepEqual(await q.run("west", action, payload), { state: "passed" });
+  }
+  const result = await q.admin({ action: "evidence", jobId, index });
+  assert.deepEqual(result, { receipt: payload.receipt, report: report.toString("base64") });
+});
