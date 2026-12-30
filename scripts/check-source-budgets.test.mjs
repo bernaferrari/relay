@@ -1,3 +1,4 @@
+import { evaluateModuleStructure } from "./check-module-structure.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -90,4 +91,32 @@ test("stale exceptions are removed once their file or exceptional size disappear
     evaluateSourceBudgets([{ path, lines: COMPONENT_SOURCE_LIMIT }], { [path]: 800 }).join(" "),
     /remove its grandfathered exception/u,
   );
+});
+
+test("follows runtime imports and re-exports across TS files, ignoring type-only edges", () => {
+  const a = { path: "src/a.ts", source: "import { type Shape, run } from './b.js';" };
+  const b = { path: "src/b.tsx", source: "export * from './lib';" };
+  const c = {
+    path: "src/lib/index.ts",
+    source: "export type { Shape } from '../a.js'; import {type Other} from '../a.js';",
+  };
+  assert.deepEqual(evaluateModuleStructure([a, b, c]), []);
+  assert.deepEqual(evaluateModuleStructure([a, b, { ...c, source: "import '../a.js';" }]), [
+    "Circular import: src/a.ts → src/b.tsx → src/lib/index.ts → src/a.ts",
+  ]);
+});
+
+test("measures function spans and counts each callback’s decisions independently", () => {
+  const analyze = (source) => evaluateModuleStructure([{ path: "src/a.ts", source }]);
+  const decisions = "if (ok) doWork();";
+  assert.deepEqual(
+    analyze(`function run(){${decisions.repeat(79)} return () => {${decisions.repeat(79)}};}`),
+    [],
+  );
+  assert.match(
+    analyze(`const fn = () => {${decisions.repeat(80)}}`)[0],
+    /1 line with 80 decisions/,
+  );
+  assert.deepEqual(analyze(`function run(){${"\n".repeat(498)}}`), []);
+  assert.match(analyze(`function run(){${"\n".repeat(499)}}`)[0], /500 lines with 0 decisions/);
 });

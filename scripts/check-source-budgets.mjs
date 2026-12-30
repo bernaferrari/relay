@@ -1,3 +1,4 @@
+import { evaluateModuleStructure } from "./check-module-structure.mjs";
 import { readFile, readdir } from "node:fs/promises";
 import { dirname, extname, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -132,22 +133,19 @@ async function inspectRepository() {
     withFileTypes: true,
   });
   const files = [];
+  const extensions = new Set([".ts", ".tsx", ".mts", ".js", ".mjs"]);
   for (const entry of packageDirectories) {
     if (!entry.isDirectory()) continue;
-    const sourceRoot = resolve(repositoryRoot, "packages", entry.name, "src");
-    const scriptRoot = resolve(repositoryRoot, "packages", entry.name, "scripts");
-    try {
-      files.push(...(await sourceFiles(sourceRoot, new Set([".ts", ".tsx", ".mjs", ".mts"]))));
-    } catch (error) {
-      if (error?.code !== "ENOENT") throw error;
-    }
-    try {
-      files.push(...(await sourceFiles(scriptRoot, new Set([".mjs", ".mts"]))));
-    } catch (error) {
-      if (error?.code !== "ENOENT") throw error;
+    for (const name of ["src", "scripts", "desktop", "panel"]) {
+      const directory = resolve(repositoryRoot, "packages", entry.name, name);
+      try {
+        files.push(...(await sourceFiles(directory, extensions)));
+      } catch (error) {
+        if (error?.code !== "ENOENT") throw error;
+      }
     }
   }
-  files.push(...(await sourceFiles(resolve(repositoryRoot, "scripts"), new Set([".mjs", ".mts"]))));
+  files.push(...(await sourceFiles(resolve(repositoryRoot, "scripts"), extensions)));
   return Promise.all(
     files.map(async (path) => {
       const source = await readFile(path, "utf8");
@@ -164,6 +162,7 @@ async function main() {
   const entries = await inspectRepository();
   const violations = [
     ...evaluateSourceBudgets(entries),
+    ...evaluateModuleStructure(entries),
     ...evaluateProductDocumentBoundaries(entries),
   ];
   if (violations.length) {
