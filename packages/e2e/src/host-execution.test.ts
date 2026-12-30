@@ -320,8 +320,9 @@ test("a discovery helper cannot remain active or cross the desktop launch bounda
 test("transient group permission errors require positive confirmation of exit", async (t) => {
   if (process.platform === "win32") return t.skip("Requires POSIX process groups");
   const child = Object.assign(new ChildProcess(), { pid: 12345 });
-  const signals: (NodeJS.Signals | number | undefined)[] = [];
-  t.mock.method(process, "kill", (pid: number, signal: NodeJS.Signals | number | undefined) => {
+  type Signal = Parameters<typeof process.kill>[1];
+  const signals: Signal[] = [];
+  t.mock.method(process, "kill", (pid: number, signal: Signal) => {
     assert.equal(pid, -12345);
     signals.push(signal);
     if (signals.length === 1) return true;
@@ -350,5 +351,32 @@ test("unconfirmed process cleanup leaves durable desktop and slot locks for insp
   await assert.rejects(
     executeHostShard({ ...input, directory: join(root, "second") }),
     /Occupied worker lock/,
+  );
+});
+
+test("a failure subset asks upstream for its literal titles and runs only the authorized cases", async (t) => {
+  const { input, log } = await fixture(t);
+  const plan = {
+    ...input.plan,
+    failureSource: input.digest,
+    shards: [{ ...input.plan.shards[1]!, index: 1 }],
+  };
+  let launches = 0;
+  const result = await executeHostShard({
+    ...input,
+    index: 1,
+    plan,
+    digest: fingerprint(plan),
+    beforeLaunch: async () => {
+      launches++;
+    },
+  });
+  assert.equal(launches, 1);
+  assert.equal(JSON.parse((await readFile(log, "utf8")).trim()).i, 1);
+  assert.deepEqual(
+    JSON.parse(result.report.toString())
+      .run.results.filter((r: { selected: boolean }) => r.selected)
+      .map((r: { id: string }) => r.id),
+    plan.shards[0].ids,
   );
 });

@@ -233,7 +233,7 @@ test("reusing an upstream execution ID blocks both records and never produces a 
 
 for (const cause of ["assertion", "deadline", "runner"] as const) {
   test(`verified case totals match the details of a mixed batch after ${cause} failure`, async (t) => {
-    const { operator, viewer, worker, submit, jobId } = await server(t);
+    const { operator, viewer, worker, submit, jobId, db } = await server(t);
     const ids = ["first", "second", "third"];
     const plan = { ...submit.plan, shards: [{ index: 1, ids, estimateMs: 10 }] };
     const digest = fingerprint(plan);
@@ -267,13 +267,51 @@ for (const cause of ["assertion", "deadline", "runner"] as const) {
       digest,
       index: 1,
     });
+    const retry = {
+      action: "rerun" as const,
+      scope: "failed" as const,
+      jobId,
+      digest,
+      requestId: randomUUID(),
+    };
+    await assert.rejects(viewer(retry), denied);
+    await assert.rejects(worker(retry), denied);
     if (cause === "assertion") {
+      assert.equal(snapshot.jobs[0]!.failedRerunTests, 1);
+      const key = "report:" + jobId + ":1";
+      await db.transaction(async (tx) => tx.put(key, Buffer.from("{}").toString("base64")));
+      await assert.rejects(operator(retry), refused);
+      await db.transaction(async (tx) => tx.put(key, done.report));
+      await assert.rejects(operator({ ...retry, digest: sha("stale") }), refused);
+      await assert.rejects(operator(Object.assign({}, retry, { ids: ["first"] })));
+      const next = await operator<{ jobId: string }>(retry);
+      assert.deepEqual(await operator({ ...retry, requestId: randomUUID() }), next);
+      await assert.rejects(
+        operator({ action: "rerun", jobId, digest, requestId: randomUUID() }),
+        refused,
+      );
+      const successor = await operator<{ job: HostSnapshot["jobs"][number]; plan: FleetPlan }>({
+        action: "manifest",
+        jobId: next.jobId,
+      });
+      assert.equal(successor.job.failureSubset, true);
+      assert.equal(successor.job.tests, 1);
+      assert.equal(successor.job.rerunOf, jobId);
+      assert.equal(successor.plan.failureSource, digest);
+      assert.equal(successor.plan.artifactDigest, plan.artifactDigest);
+      assert.equal(successor.plan.inventoryDigest, plan.inventoryDigest);
+      assert.deepEqual(
+        successor.plan.shards.map((s) => s.ids),
+        [["second"]],
+      );
       assert.equal(batch.passedTests, 2);
       assert.deepEqual(
         detail.tests.map((t) => t.status),
         ["passed", "review", "passed"],
       );
     } else {
+      assert.equal(snapshot.jobs[0]!.failedRerunTests, undefined);
+      await assert.rejects(operator(retry), refused);
       assert.ok(!("passedTests" in batch));
       assert.ok(detail.tests.every((t) => t.status === "blocked"));
     }

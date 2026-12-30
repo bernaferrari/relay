@@ -27,6 +27,8 @@ export type FleetPlan = FleetPartition &
     projectDigest: string;
     artifactDigest: string;
     inventoryDigest: string;
+    /** Coordinator-only subset of a verified failed run, retaining its inventory pin. */
+    failureSource?: string;
     timing?: { reserveMs: number; learnedTests: number };
     createdAt: number;
     deadline: number;
@@ -93,20 +95,17 @@ export async function treeDigest(
 }
 
 /** Resolve the project's pinned public API. Upstream owns serial grouping and setup selection. */
-export async function projectInventory(
-  project: string,
-  target: string,
-  artifact: string,
-): Promise<Inventory> {
+export async function projectInventory(project: string, target: string, artifact: string) {
   const { root } = await pinnedE2EProject(project);
   const specifier = createRequire(join(root, "package.json")).resolve("e2e/runner");
   const { list }: { list: (options: ListOptions) => Promise<ListResult> } = await import(
     pathToFileURL(specifier).href
   );
-  return async (index, total) => {
+  return async (index?: number, total?: number, grep?: RegExp) => {
     const { pairs, targets } = await list({
       cwd: root,
       targets: [target],
+      ...(grep && { grep: [grep] }),
       env: { ...process.env, CI: "1", E2E_TELEMETRY_DISABLED: "1", RELAY_FLEET_ARTIFACT: artifact },
       ...(index && total ? { shard: { index, total } } : {}),
     });

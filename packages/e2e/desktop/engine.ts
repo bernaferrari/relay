@@ -1,20 +1,38 @@
 // E2E SPI adapter for embedded Chromium views and PID-directed gestures.
 // No debugging port, per-app selectors, or CUA runtime.
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { defineEngine, EngineError, resolveExpression, type SemanticNode } from "e2e/engine";
+import { agentDesktop, type BackgroundTarget } from "./agent-desktop.js";
+import { desktopCommand } from "./helper-lease.js";
+import { beginTrace, type NativeTrace } from "./trace.js";
 
 type Budget = { signal: AbortSignal; timeoutMs: number };
 type Row = Pick<SemanticNode, "role" | "testId" | "rect" | "name" | "value"> & {
   id: string;
+  role: string;
   parent: number;
   disabled: boolean;
   hidden: boolean;
 };
-type Response = { stale?: boolean; error?: string; rows: Row[]; width: number; height: number };
+type Response = {
+  platform?: string;
+  release?: string;
+  build?: string;
+  stale?: boolean;
+  error?: string;
+  rows: Row[];
+  width: number;
+  height: number;
+  png?: string;
+  target?: BackgroundTarget;
+};
 type Node = SemanticNode & { children: Node[] };
 type Point = { x: number; y: number };
 type Size = { width: number; height: number };
@@ -26,40 +44,49 @@ export interface PointerFixtures {
 }
 
 function helper() {
-  const child = spawn(
-    "/usr/bin/swift",
-    [fileURLToPath(new URL("./accessibility.swift", import.meta.url))],
-    {
-      env: Object.fromEntries(
-        Object.entries(process.env).filter(([key]) =>
-          /^(?:HOME|USER|LOGNAME|SHELL|PATH|TMPDIR|LANG|LC_.*|__CF_USER_TEXT_ENCODING)$/.test(key),
-        ),
-      ),
-      stdio: ["pipe", "pipe", "inherit"],
-    },
+  const { program, args } = desktopCommand(
+    fileURLToPath(new URL("./accessibility.swift", import.meta.url)),
+    process.env.RELAY_E2E_SWIFT_LEASE,
   );
+  const child = spawn(program, args, {
+    env: Object.fromEntries(
+      Object.entries(process.env).filter(([key]) =>
+        /^(?:HOME|USER|LOGNAME|SHELL|PATH|TMPDIR|LANG|LC_.*|__CF_USER_TEXT_ENCODING)$/.test(key),
+      ),
+    ),
+    stdio: ["pipe", "pipe", "inherit"],
+  });
   const closed = once(child, "close").catch(() => undefined);
   const input = child.stdin;
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   input.on("error", () => input.destroy());
-  const close = async () => {
+  const close = async (): Promise<NativeTrace | undefined> => {
     input.end();
     const timer = setTimeout(() => child.kill(), 6000);
     try {
       await closed;
+      // EOF asks the helper to finish the movie before terminating the app.
+      // An aborted request may still have a final response in the pipe.
+      for await (const line of lines) {
+        const { trace } = JSON.parse(line);
+        if (trace) return trace;
+      }
     } finally {
       clearTimeout(timer);
     }
   };
   let pending = false;
-  async function request(payload: object, context: Budget) {
+  async function request(payload: object, context: { signal: AbortSignal; timeoutMs?: number }) {
     if (pending || !input.writable) throw new Error("The desktop session is busy or closed.");
     context.signal.throwIfAborted();
     pending = true;
-    const signal = AbortSignal.any([
-      context.signal,
-      AbortSignal.timeout(Math.max(1, Math.ceil(context.timeoutMs))),
-    ]);
+    const signal =
+      context.timeoutMs === undefined
+        ? context.signal
+        : AbortSignal.any([
+            context.signal,
+            AbortSignal.timeout(Math.max(1, Math.ceil(context.timeoutMs))),
+          ]);
     let cancel: () => void;
     const aborted = new Promise<never>((_, reject) => {
       cancel = () => {
@@ -97,8 +124,21 @@ export function embeddedDesktop(
     attach?: "read" | "interact";
     profileName?: string;
     native?: boolean;
+    /** Permit app.screenshot() to retain only the tested window as a PNG. */
+    capture?: "window";
+    /** Validate in AX and deliver only through agent-desktop's headless commands. */
+    background?: true;
   } = {},
 ) {
+  const recording = process.env.RELAY_E2E_TRACE === "1";
+  if (recording && options.background)
+    throw Error("Desktop traces require a foreground test window.");
+  if (options.background && options.capture)
+    throw Error(
+      "Window images may be stale when covered. Run background checks without screenshots.",
+    );
+  if (options.background && (options.attach !== "interact" || options.physicalInput))
+    throw new Error("Background control requires an attached app without physical input.");
   if (
     options.profileName !== undefined &&
     (options.native || options.attach || !/^[a-zA-Z0-9_-]{1,36}$/.test(options.profileName))
@@ -107,25 +147,50 @@ export function embeddedDesktop(
   }
   let target: string;
   let session: ReturnType<typeof helper> | undefined;
+  let delivery: ReturnType<typeof agentDesktop> | undefined;
+  let artifacts: string | undefined;
+  let trace: Awaited<ReturnType<typeof beginTrace>> | undefined;
+  let tracedAttempt = false;
   async function close() {
     const current = session;
+    const pending = delivery;
+    const evidence = trace;
+    trace = undefined;
+    delivery = undefined;
     session = undefined;
-    await current?.close();
+    const [result, stopped] = await Promise.allSettled([current?.close(), pending?.close()]);
+    await evidence?.finish(result.status === "fulfilled" ? result.value : undefined);
+    if (result.status === "rejected") throw result.reason;
+    if (stopped.status === "rejected") throw stopped.reason;
   }
-  async function start(context: Budget) {
+  async function start(context: Budget | { signal: AbortSignal }) {
     await close();
+    // A restart must not overwrite evidence or bind an earlier recording to
+    // the new process. Keep only the original launch for this attempt.
+    if (artifacts && !tracedAttempt) {
+      trace = await beginTrace(artifacts, recording);
+      tracedAttempt = true;
+    }
     session = helper();
     try {
-      await session.request(
+      if (options.background) {
+        const installed = import.meta.resolve("agent-desktop/package.json");
+        delivery = agentDesktop(fileURLToPath(new URL("./bin/agent-desktop", installed)));
+      }
+      const ready = await session.request(
         {
           app: target,
           attach: !!options.attach,
           profileName: options.profileName,
           physicalInput: options.physicalInput,
           native: options.native,
+          windowCapture: options.capture === "window",
+          background: options.background,
+          tracePath: trace?.moviePath,
         },
         context,
       );
+      trace?.identify(ready);
     } catch (error) {
       await close();
       throw error;
@@ -134,6 +199,19 @@ export function embeddedDesktop(
   async function call(payload: object, context: Budget) {
     if (!session) throw new Error("Launch the test application with app.open().");
     return session.request(payload, context);
+  }
+  async function background(
+    action: { kind: "tap" } | { kind: "fill" | "press"; value: string },
+    context: Budget,
+    id?: string,
+  ) {
+    const end = Date.now() + context.timeoutMs;
+    const { target } = await call(
+      { action: action.kind, id, ...(action.kind === "press" && { value: action.value }) },
+      context,
+    );
+    if (!delivery || !target) throw Error("Could not validate background control.");
+    await delivery.deliver(target, action, { signal: context.signal, timeoutMs: end - Date.now() });
   }
   async function pointer(
     action: "point" | "drag",
@@ -174,6 +252,7 @@ export function embeddedDesktop(
   }
   async function read(context: Budget, preview = false) {
     const { rows, width, height } = await call({ action: "read" }, context);
+    trace?.observe(rows);
     const root: Node = { role: "window", ref: { id: "root", revision: "" }, children: [] };
     const nodes: Node[] = [];
     // Use the complete tree for locator resolution only. Keep unrelated window
@@ -208,9 +287,34 @@ export function embeddedDesktop(
       if (!app.appPath && !app.bundleId) throw new Error("Set appPath or bundleId.");
       target = app.appPath ?? app.bundleId!;
     },
-    ...(options.attach
-      ? { startAttempt: ({ signal }) => start({ signal, timeoutMs: 15000 }) }
-      : { session: { restart: start } }),
+    async startAttempt({ signal, artifactsDir }) {
+      artifacts = artifactsDir;
+      tracedAttempt = false;
+      // E2E already aborts this signal at launchTimeout, including Swift startup.
+      if (options.attach) await start({ signal });
+    },
+    ...(!options.attach && { session: { restart: start } }),
+    ...(options.capture === "window" && {
+      artifacts: {
+        async screenshot(_label, context) {
+          if (!artifacts) throw Error("The screenshot has no active test attempt.");
+          const directory = artifacts;
+          const { png } = await call({ action: "windowCapture" }, context);
+          context.signal.throwIfAborted();
+          if (!png || directory !== artifacts)
+            throw Error("No screenshot available for this test attempt.");
+          // Never include arbitrary user labels in filenames. The runner records
+          // the label and exact step ID in report.json alongside each artifact.
+          const path = "window-" + randomUUID() + ".png";
+          await writeFile(join(directory, path), Buffer.from(png, "base64"), {
+            mode: 0o600,
+            flag: "wx",
+            signal: context.signal,
+          });
+          return path;
+        },
+      },
+    }),
     observe: (context) => read(context, true),
     async locate(expression, context) {
       return resolveExpression(expression, [(await read(context)).root]);
@@ -218,6 +322,12 @@ export function embeddedDesktop(
     ...(options.attach !== "read" && {
       actions: ["tap", "fill", "swipe"] as const,
       async perform(ref, action, context) {
+        if (options.background) {
+          if (action.kind === "tap") return background({ kind: "tap" }, context, ref.id);
+          if (action.kind === "fill")
+            return background({ kind: "fill", value: action.value }, context, ref.id);
+          throw Error("This action is unavailable in background mode.");
+        }
         if (action.kind !== "tap" && action.kind !== "fill" && action.kind !== "swipe")
           throw Error("Unsupported desktop action.");
         await call(
@@ -251,9 +361,12 @@ export function embeddedDesktop(
             {
               keyboard: {
                 async press(value: string) {
+                  if (options.background)
+                    return background({ kind: "press", value }, ctx.operation());
                   await call({ action: "press", value }, ctx.operation());
                 },
                 async type(value: string) {
+                  if (options.background) throw Error("Use a targeted fill in background mode.");
                   await call({ action: "type", value }, ctx.operation());
                 },
               },
@@ -270,7 +383,10 @@ export function embeddedDesktop(
         },
       }),
     }),
-    endAttempt: close,
+    async endAttempt() {
+      artifacts = undefined;
+      await close();
+    },
     dispose: close,
   });
 }

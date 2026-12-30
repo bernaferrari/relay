@@ -41,7 +41,35 @@ Build this package, start Relay, and choose **Tests → Import code tests**. The
 
 A `relay.evidence.json` file can declare `obligations`, `requiredArtifactKinds`, and `maxArtifactBytes`. The project workflow always requires human review. Required capture declarations are frozen per execution. Optional diagnostics do not block screenshot-only acceptance. Retry evidence import uses retained reports and artifacts only; it never reruns application actions. `import-progress.json` permits recovery after an interrupted artifact copy, and `import-spec.json` preserves report and policy identity.
 
+Choose **Test map** in a code project to explore its test tree, follow ordered steps, compare timings and open saved results. The map works with desktop, mobile and web projects. Give steps descriptive, non-sensitive names with `test.step`. Relay uses generic action names when no named steps are recorded.
+
+To describe paths before the first run, add [relay.map.json](examples/cursor-ide/relay.map.json) at the project root. Use unique action labels and journey titles that exactly match test titles. Each route's destination must match the next route's starting state. Refresh the project after editing. Relay saves the declaration at launch and joins only an ordered sequence of matching named steps. A test with an ambiguous title remains unmapped.
+
 See the [UI and CLI walkthrough](../../packages/site/content/docs/agents/e2e.mdx) for the complete project path. The package remains private to this workspace.
+
+### Investigate a desktop failure
+
+Open **Tests → Open map → Run history**, choose a test and a previous run, then select a step. The arrow beside **Run test** offers the modes that test supports. **Record diagnostic run** executes the test again. It can repeat side effects.
+
+Use a dedicated foreground session on macOS 14.2 or later with Accessibility and Screen Recording access. Enable `"desktopTrace": true` in [relay.map.json](examples/cursor-ide/relay.map.json) for projects using Relay’s embedded desktop engine, then refresh tests. Run history shows available window video, process CPU and memory samples, and control layout counts. Keep recordings and screenshots private. Background checks require an unlocked Mac and an open, unminimized window behind another app. They omit video and screenshots because covered windows can show stale pixels.
+
+### Measure one journey and export the results
+
+From the repository root, use the [Cursor IDE setup](examples/cursor-ide/README.md) to pin an existing demo. The `saved` check only reads the sidebar. Choose a new output name each time.
+
+```sh
+pnpm benchmark:e2e:desktop --case saved --repeat 100 --out sidebar --dry-run
+pnpm benchmark:e2e:desktop --case saved --repeat 100 --out sidebar --precompile
+pnpm map:e2e:benchmark --benchmark sidebar --out "$PWD/sidebar.html"
+```
+
+The optional [Swift helper](scripts/desktop-helper/README.md) compiles once per batch. Each attempt starts a separate process. Check `examples/cursor-ide/.relay/benchmarks/sidebar/summary.json` under this package for first-pass results and timing. Compare like builds and launch modes. The offline HTML verifies saved reports and excludes images. Add `--allow-partial` to export an unfinished series with its recorded attempt count. Keep raw reports local.
+
+### Plan coverage and manage exceptions
+
+Preview affected tests with `pnpm e2e:change-plan --project packages/e2e/examples/cursor-ide --since HEAD --trust-project`. Discovery loads trusted project code. Unknown paths keep the full suite. See [change planning](scripts/change-plan/README.md) to enable the filter for pull requests. Keep full scheduled checks.
+
+In **Quality**, an unexpired [quarantine entry](scripts/release-policy/README.md) marks an exact case’s failed assertion separately. Tests still run and keep their original verdicts. Worker failures and expired exceptions still need review.
 
 ## Run through Relay's process adapter
 
@@ -163,10 +191,11 @@ Open an example folder via **Tests → Import code tests** to run it through Rel
 - `pnpm test:e2e:cursor:fresh` opens the installed [Cursor welcome screen](examples/cursor-fresh) with a temporary user data directory. It checks **Log In** and **Sign Up** without submitting credentials. Its Swift reader targets the launched process by PID. Teardown closes only that child and removes its profile.
 - `pnpm test:e2e:relay-desktop` builds and launches [Relay Desktop](examples/relay-desktop) with an isolated local server and temporary state. The suite covers canceling import, reading test source, running a single Calculator test, finding the result through search, and running the fresh Cursor project from a compact window. It also downloads a suite for 800 fixture tests and verifies that replacing one case prevents dispatch. These tests need an unlocked Mac with Accessibility and Screen Recording permissions, Swift, Calculator and Cursor. They do not send messages.
 - `pnpm test:e2e:cursor` checks the **New Chat** and **Search** buttons in the running Cursor app. Open Cursor with the English sidebar visible. The [Cursor example](examples/cursor) only reads controls.
+- `pnpm test:e2e:cursor:ide` runs the [Projects and Cloud Agents suite](examples/cursor-ide/README.md). It checks draft cancellation, scratch workspaces, platform selection and local isolation. Pin a saved demo to recheck its answer without sending a message. The separate live project requires explicit opt-in. The same navigation map drives the tests and the offline timing report.
 - `pnpm test:e2e:relay-desktop:live` builds and opens Relay Desktop, imports [the live project](examples/cursor-fresh-live) through **Tests**, and selects **Run project**. To run from your own Relay window instead, import `packages/e2e/examples/cursor-fresh-live` directly. The project launches a temporary profile, presses **Log In**, and waits up to five minutes for authorization in the default browser. Complete the provider’s prompts there. After the desktop app signs in, the test selects a local scratch chat, sends a real message and verifies separate sent and reply text in the transcript. The run uses account quota and can leave a conversation in the account. The test removes the temporary profile on teardown. No browser password or verification code belongs in test files, environment variables, or reports.
 - `pnpm test:e2e:cursor:message` runs the separate [live test](examples/cursor-message/tests/message.e2e.ts). It brings Cursor forward, opens **New Chat**, selects **Start from scratch** and **This Mac**, and sends one real prompt. It verifies the exact sent message and a separate unique reply in the chat transcript. Each run can consume account quota and leaves a conversation in history. Retries are disabled. This requires an existing session and skips the sign-in provider.
 
-The two existing-session examples use explicit `attach: "read"` or `attach: "interact"` on the [embedded engine](desktop/engine.ts). Attachment requires one matching process. The recorder generates a fresh launch. Only the isolated welcome test belongs in a routine smoke run without account setup. Never schedule the live examples with personal accounts.
+Existing-session examples use explicit `attach: "read"` or `attach: "interact"` on the [embedded engine](desktop/engine.ts). Attachment requires one matching process. The recorder generates a fresh launch. Only the isolated welcome test belongs in a routine smoke run without account setup. Never schedule the live examples with personal accounts.
 
 ### e2e and Codex CUA syntax
 

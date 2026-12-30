@@ -120,6 +120,7 @@ function request(snapshot: FleetSnapshot, command: FleetCommand): HostRequest {
         job.digest !== command.digest ||
         (!job.rerunJobId &&
           (job.rerunBlocked ||
+            (command.scope === "failed" && (job.status !== "failed" || !job.failedRerunTests)) ||
             job.prunedAt !== undefined ||
             job.status === "queued" ||
             job.status === "running" ||

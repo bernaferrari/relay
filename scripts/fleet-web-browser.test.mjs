@@ -102,7 +102,20 @@ async function hosted(tmp, credential, cleanup) {
       access: "operator",
       workspace: "Quality Engineering",
       origin,
-      providers: [mock.google, mock.okta],
+      providers: [
+        {
+          ...mock.google,
+          rules: [
+            ...mock.google.rules,
+            { role: "admin", email: "admin@example.test", permissions: ["desktop"] },
+          ],
+        },
+        mock.okta,
+      ],
+      desktopGateways: [1, 2].map((index) => ({
+        worker: "mac-" + index,
+        url: "https://desktop.example.test/macs/mac-" + index,
+      })),
     },
   });
   cleanup.defer(() => web.close());
@@ -114,7 +127,16 @@ async function hosted(tmp, credential, cleanup) {
   };
 }
 async function check(page, label) {
-  await page.evaluate(() => document.fonts.ready);
+  // Check settled contrast. During the open transition, a dialog's opacity
+  // would blend its foreground with the page behind it.
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await new Promise(requestAnimationFrame);
+    const finite = document
+      .getAnimations()
+      .filter((animation) => Number.isFinite(animation.effect?.getComputedTiming().endTime));
+    await Promise.allSettled(finite.map((animation) => animation.finished));
+  });
   assert.equal(
     await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
     true,
@@ -195,14 +217,15 @@ test("Web sign-in, tracked rerun, live viewer, investigation and offline control
   await check(page, "sign-in");
   await google.click();
   await button("Account · Administrator").waitFor();
-  await button("Rerun tests").waitFor();
+  await button("Rerun all (20)").waitFor();
   assert.equal(new URL(page.url()).searchParams.get("item"), "rehearsal");
   await check(page, "runs");
   const stream = viewer.waitForResponse(local.origin + "/api/live");
   await viewer.goto(local.origin);
   assert.equal((await stream).headers()["content-type"], "text/event-stream");
   await viewer.getByText(/Live.*Read only/u).waitFor();
-  assert.equal(await button("Rerun tests", viewer).count(), 0);
+  assert.equal(await button("Rerun all (20)", viewer).count(), 0);
+  assert.equal(await button("Rerun failures (1)", viewer).count(), 0);
   await viewer
     .getByRole("button", { name: /View results for batch/ })
     .first()
@@ -219,8 +242,11 @@ test("Web sign-in, tracked rerun, live viewer, investigation and offline control
   await check(viewer, "results");
   assert.equal(await button("Inspect test", viewer).count(), 0);
   assert.equal(await button("Audit log", viewer).count(), 0);
-  await button("Rerun tests").click();
-  await confirm("Rerun tests");
+  await details(page).getByText("19 passed", { exact: true }).waitFor();
+  await button("Rerun all (20)").click();
+  await confirm("Go back");
+  await button("Rerun failures (1)").click();
+  await confirm("Rerun failures");
   await page.waitForURL((url) => url.searchParams.get("item")?.startsWith("rerun-"));
   const rerun = new URL(page.url()).searchParams.get("item");
   const activity = details(page).getByText("Run activity", { exact: true });
@@ -233,7 +259,10 @@ test("Web sign-in, tracked rerun, live viewer, investigation and offline control
   await details(page).getByRole("heading", { name: "Rerun of rehearsal" }).scrollIntoViewIfNeeded();
   await details(page).getByText("Failed", { exact: true }).first().waitFor();
   await viewer.getByTitle(rerun, { exact: true }).first().waitFor();
-  await details(page).getByText("19 passed", { exact: true }).waitFor();
+  await details(page)
+    .getByText(/covers previous failures/)
+    .waitFor();
+  assert.equal(await details(page).getByText("19 passed", { exact: true }).count(), 0);
   await details(page).getByText("1 needs review", { exact: true }).waitFor();
   await check(page, "rerun");
   await page
@@ -264,6 +293,29 @@ test("Web sign-in, tracked rerun, live viewer, investigation and offline control
   await confirm("Pause worker");
   await details(viewer).getByText("Paused", { exact: true }).waitFor();
   assert.equal(await button("Enable worker", viewer).count(), 0);
+  assert.equal(await button("Open desktop", viewer).count(), 0);
+  await button("Open desktop").waitFor();
+  const desktop = await page.context().newPage();
+  let visits = 0;
+  await desktop.route("**/*", async (route) => {
+    const req = route.request();
+    if (new URL(req.url()).origin === host.origin) return route.continue();
+    assert.match(req.url(), /^https:\/\/desktop\.example\.test\/macs\/mac-[12]$/);
+    assert.equal(req.headers().referer, undefined);
+    assert.equal(req.headers().cookie, undefined);
+    visits++;
+    return route.fulfill({ contentType: "text/html", body: "<p>Company gateway fixture</p>" });
+  });
+  await desktop.goto(page.url());
+  await button("Open desktop", desktop).click();
+  await button("Continue to gateway", desktop).waitFor();
+  await check(desktop, "desktop-handoff");
+  assert.equal(visits, 0);
+  await button("Continue to gateway", desktop).click();
+  await desktop.getByText("Company gateway fixture").waitFor();
+  assert.equal(visits, 1);
+  await desktop.close();
+  await details(page).getByText("Paused", { exact: true }).waitFor();
   await button("Pair Mac").click();
   await button("Create pairing code").waitFor();
   await check(page, "pair");

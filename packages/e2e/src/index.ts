@@ -114,6 +114,7 @@ export function relayReporter(
   };
 }
 export { runE2EProject } from "./run-project.js";
+export { readQuarantine, type QuarantineEntry } from "./release-policy.js";
 export { recoverImportedRun } from "./recover-import.js";
 export { discoverE2EProject, pinnedE2EProject } from "./project.js";
 export type { DiscoveredE2ETest } from "./project.js";

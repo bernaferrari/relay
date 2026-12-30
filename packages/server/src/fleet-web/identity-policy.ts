@@ -94,8 +94,10 @@ function rule(input: unknown): Rule {
   } else if (selector === "subject") {
     valid(/^[\x21-\x7e]{1,255}$/.test(value));
   }
-  const allowed = permissionsFor(role);
-  const permissions = data.permissions === undefined ? allowed : data.permissions;
+  const defaults = permissionsFor(role);
+  // Desktop access requires a named grant, even for administrators.
+  const allowed = role === "admin" || role === "operator" ? [...defaults, "desktop"] : defaults;
+  const permissions = data.permissions === undefined ? defaults : data.permissions;
   valid(
     Array.isArray(permissions) &&
       permissions.length <= allowed.length &&

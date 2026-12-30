@@ -25,7 +25,7 @@ export type HostShardInput = {
   isolation: "workspace" | "dedicated";
 };
 
-type Digests = { inventoryDigest: string; idsDigest: string };
+type Digests = { inventoryDigest: string; idsDigest: string; grep?: string };
 function discover(input: HostShardInput, environment: NodeJS.ProcessEnv): Promise<Digests> {
   const { project, target, artifact, plan, index, signal } = input;
   signal.throwIfAborted();
@@ -35,17 +35,13 @@ function discover(input: HostShardInput, environment: NodeJS.ProcessEnv): Promis
     import.meta.url,
   );
   return new Promise((resolveDiscovery, reject) => {
-    const child = fork(
-      entry,
-      [project, target, artifact, String(index), String(plan.shards.length)],
-      {
-        cwd: project,
-        detached: process.platform !== "win32",
-        env: environment,
-        stdio: ["ignore", "ignore", "ignore", "ipc"],
-        execArgv: ts ? ["--import", import.meta.resolve("tsx")] : [],
-      },
-    );
+    const child = fork(entry, [project, target, artifact, String(index), input.directory], {
+      cwd: project,
+      detached: process.platform !== "win32",
+      env: environment,
+      stdio: ["ignore", "ignore", "ignore", "ipc"],
+      execArgv: ts ? ["--import", import.meta.resolve("tsx")] : [],
+    });
     let message: Digests | undefined;
     let messages = 0;
     const group = watchProcessGroup(child);
@@ -68,6 +64,11 @@ function discover(input: HostShardInput, environment: NodeJS.ProcessEnv): Promis
         code !== 0 ||
         messages !== 1 ||
         !message ||
+        (plan.failureSource
+          ? typeof message.grep !== "string" ||
+            !message.grep.startsWith("^(?:") ||
+            Buffer.byteLength(message.grep) > 64 * 1024
+          : message.grep !== undefined) ||
         ![message.inventoryDigest, message.idsDigest].every(
           (hash) => typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash),
         )

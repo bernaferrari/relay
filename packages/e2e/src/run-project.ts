@@ -1,12 +1,20 @@
 import { spawn } from "node:child_process";
 import { watchProcessGroup } from "./host-execution-group.js";
-import { pinnedE2EProject } from "./project.js";
+import { pinnedE2EProject, projectEnvironment } from "./project.js";
+import { readProjectMap } from "./project-map.js";
 
 /** Explicit trust is required before loading the project's executable configuration. */
 export async function runE2EProject(options: {
   projectRoot: string;
   fleetArtifact?: string;
   trust: "trusted-project";
+  captureSteps?: true;
+  background?: true;
+  desktopTrace?: true;
+  /** Internal compiler output. Never accept from an API request. */
+  swiftLease?: string;
+  /** Exact titles from the validated, unfiltered inventory for this launch. */
+  backgroundJourneys?: readonly string[];
   args?: readonly string[];
   signal?: AbortSignal;
   environment?: NodeJS.ProcessEnv;
@@ -17,8 +25,26 @@ export async function runE2EProject(options: {
 }) {
   if (options.trust !== "trusted-project")
     throw new Error("Project trust is required to execute e2e code");
+  if (options.background && options.desktopTrace)
+    throw Error("Window recording needs a foreground run.");
+  if (options.background && options.captureSteps)
+    throw Error(
+      "Background runs cannot capture screenshots. Covered windows can show stale images.",
+    );
   options.signal?.throwIfAborted();
   const { root: projectRoot, executable } = await pinnedE2EProject(options.projectRoot);
+  if (options.captureSteps || options.background || options.desktopTrace) {
+    const map = await readProjectMap(projectRoot);
+    if (options.desktopTrace && !map?.desktopTrace)
+      throw Error("Desktop recording is not enabled in this project.");
+    if (options.captureSteps && !map?.captureSteps)
+      throw Error("This project does not support step screenshots. Refresh tests.");
+    if (options.background) {
+      const selected = options.backgroundJourneys ?? (map ? [...map.journeys.keys()] : []);
+      if (!selected.length || selected.some((title) => !map?.journeys.get(title)?.background))
+        throw Error("This selection does not support background runs. Refresh tests.");
+    }
+  }
   options.signal?.throwIfAborted();
   if (options.beforeLaunch) {
     await options.beforeLaunch();
@@ -32,8 +58,13 @@ export async function runE2EProject(options: {
         detached: grouped,
         stdio: ["ignore", "pipe", "pipe"],
         env: {
-          ...(options.environment ?? process.env),
-          E2E_TELEMETRY_DISABLED: "1",
+          ...projectEnvironment(
+            options.environment ?? process.env,
+            options.captureSteps,
+            options.background,
+          ),
+          ...(options.swiftLease && { RELAY_E2E_SWIFT_LEASE: options.swiftLease }),
+          ...(options.desktopTrace && { RELAY_E2E_TRACE: "1" }),
           ...(options.fleetArtifact && { CI: "1", RELAY_FLEET_ARTIFACT: options.fleetArtifact }),
         },
       });

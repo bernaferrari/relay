@@ -5,6 +5,7 @@ import type { Artifact } from "./artifacts.js";
 import { inspect, part, readEvidence, readPlan, evidence, type Receipt } from "./fleet-report.js";
 import { fingerprint, sha } from "./fleet-plan.js";
 import { ensureHost, maxReport } from "./host-model.js";
+import { approveScreenshots, maxScreenshots, maxScreenshotBytes } from "./host-media-sync.js";
 import { mediaType, artifacts } from "./host-inspection.js";
 
 async function privateDestination(path: string, project: string, run: string) {
@@ -32,7 +33,9 @@ export async function publishMedia(input: {
   index: number;
   destination: string;
   logs: boolean;
+  stageScreenshots?: boolean;
 }) {
+  ensureHost(!(input.logs && input.stageScreenshots));
   const project = await realpath(input.project),
     run = await realpath(input.run);
   const plan = await readPlan(run);
@@ -56,12 +59,19 @@ export async function publishMedia(input: {
     if (row.kind === "test")
       artifacts(row, (file) => {
         const type = mediaType(file);
-        if (!type || !file.path || !file.sha256 || (type === "text/plain" && !input.logs)) {
+        if (
+          !type ||
+          (input.stageScreenshots && file.kind !== "screenshot") ||
+          !file.path ||
+          !file.sha256 ||
+          (type === "text/plain" && !input.logs)
+        ) {
           skipped++;
           return;
         }
         items.set(file.sha256, file);
       });
+  if (input.stageScreenshots) ensureHost(items.size <= maxScreenshots);
   let published = 0;
   for (const [hash, file] of items) {
     const name = file.path!;
@@ -79,7 +89,7 @@ export async function publishMedia(input: {
       data.length > 0 &&
         (file.size === undefined || file.size === data.length) &&
         sha(data) === hash &&
-        bytes + data.length <= 512 * 1024 * 1024,
+        bytes + data.length <= (input.stageScreenshots ? maxScreenshotBytes : 512 * 1024 * 1024),
       "Check capture size and digest.",
     );
     const dest = join(destination, prefix + hash);
@@ -100,5 +110,14 @@ export async function publishMedia(input: {
     bytes += data.length;
     published++;
   }
-  return { published, skipped, bytes };
+  if (input.stageScreenshots && published) {
+    await approveScreenshots(destination, {
+      version: 1,
+      plan: fingerprint(plan),
+      report: receipt.sha256,
+      images: [...items.keys()],
+    });
+    return { staged: published, skipped, bytes };
+  }
+  return input.stageScreenshots ? { staged: 0, skipped, bytes } : { published, skipped, bytes };
 }

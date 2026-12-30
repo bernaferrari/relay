@@ -2,9 +2,9 @@ import { useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@relay/ui-react/components/button";
 import { Input } from "@relay/ui-react/components/input";
-import { ArrowUpRight, ChevronLeft, ChevronRight, Search } from "lucide-react";
+import { ArrowUpRight, ChevronLeft, ChevronRight, Search, Square } from "lucide-react";
 import type { E2EExecution } from "@relay/protocol";
-import { StatusPill } from "../components/run-status";
+import { StatusPill, type RunState } from "../components/run-status";
 import { resultOutcome } from "./e2e-project-history";
 
 const pageSize = 12;
@@ -134,14 +134,7 @@ export function ProjectRows<T>({
           Run project still runs all enabled tests. Choose Run on a row to run that case.
         </p>
       ) : null}
-      <div
-        key={JSON.stringify([current, needle, filtered, selected?.key])}
-        className={
-          label === "test cases" && matches.length
-            ? "max-h-[min(40dvh,17.875rem)] overflow-y-auto rounded-xl border [&>ul]:border-0"
-            : "max-h-[min(36dvh,22rem)] overflow-y-auto"
-        }
-      >
+      <div key={JSON.stringify([current, needle, filtered, selected?.key])} className="min-w-0">
         {matches.length ? (
           children(matches.slice(start, end))
         ) : (
@@ -204,5 +197,117 @@ export function ProjectResults({ execution }: { execution: E2EExecution }) {
         </div>
       )}
     </ProjectRows>
+  );
+}
+
+export const busy = (e: E2EExecution) => e.status === "running" || e.status === "importing";
+
+export function Verdict({ execution }: { execution?: E2EExecution }) {
+  if (!execution) return <StatusPill state="not-run" />;
+  if (busy(execution))
+    return (
+      <StatusPill
+        state="running"
+        label={execution.status === "importing" ? "Importing" : "Running"}
+      />
+    );
+  const verdicts: Record<string, RunState> = {
+    passed: "passed",
+    failed: "failed",
+    blocked: "blocked",
+    interrupted: "cancelled",
+    cancelled: "cancelled",
+    flaky: "review",
+  };
+  const status = execution.upstreamStatus;
+  return (
+    <StatusPill
+      state={(status && verdicts[status]) || "blocked"}
+      label={status ? status[0]?.toUpperCase() + status.slice(1) : "Interrupted"}
+    />
+  );
+}
+
+export function Execution({
+  execution,
+  onStop,
+  onRetry,
+  pending,
+}: {
+  execution: E2EExecution;
+  onStop(): void;
+  onRetry(): void;
+  pending: boolean;
+}) {
+  const labels = {
+    running: "Running with e2e…",
+    importing: "Importing evidence…",
+    complete:
+      execution.availableCaptures || execution.requiredCaptures
+        ? "Evidence imported"
+        : "Results imported",
+    interrupted: "Execution needs attention",
+    "import-incomplete": "Evidence incomplete",
+  };
+  return (
+    <section
+      className="grid min-w-0 gap-3 rounded-xl border bg-card p-4 grid-cols-1"
+      aria-label="e2e execution"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div role="status" className="flex flex-wrap items-center gap-2">
+          <Verdict execution={execution} />
+          <span className="text-xs text-muted-foreground">{labels[execution.status]}</span>
+        </div>
+        <span className="text-xs text-muted-foreground tabular-nums">
+          {new Date(execution.startedAt).toLocaleString()}
+        </span>
+        {execution.status === "running" ? (
+          <Button variant="outline" size="sm" disabled={pending} onClick={onStop}>
+            <Square className="size-4" />
+            Stop
+          </Button>
+        ) : null}
+      </div>
+      {execution.status === "running" && execution.activeSteps?.length ? (
+        <p className="text-sm wrap-anywhere" aria-live="polite">
+          {execution.activeSteps.join(" · ")}
+        </p>
+      ) : null}
+      {execution.availableCaptures !== undefined &&
+      (execution.availableCaptures > 0 || execution.requiredCaptures !== undefined) ? (
+        <p className="text-sm text-muted-foreground">
+          {execution.requiredCaptures === undefined
+            ? `${execution.availableCaptures} ${execution.availableCaptures === 1 ? "capture" : "captures"} produced`
+            : `${execution.availableCaptures} of ${execution.requiredCaptures} required captures available`}{" "}
+          {execution.pendingReview ? ` · ${execution.pendingReview} pending review` : ""}
+          {execution.accepted ? ` · ${execution.accepted} accepted` : ""}
+          {execution.issues
+            ? ` · ${execution.issues} ${execution.issues === 1 ? "issue" : "issues"}`
+            : ""}
+        </p>
+      ) : null}
+      {execution.error ? (
+        <p className="text-sm text-destructive wrap-anywhere">{execution.error}</p>
+      ) : null}
+      {["import-incomplete", "interrupted"].includes(execution.status) ? (
+        <Button variant="outline" disabled={pending} onClick={onRetry}>
+          {pending ? "Importing…" : "Retry evidence import"}
+        </Button>
+      ) : null}
+      {execution.runIds.length && execution.results ? (
+        <ProjectResults execution={execution} />
+      ) : null}
+      {execution.logs ? (
+        <details className="min-w-0">
+          <summary className="cursor-pointer text-sm text-muted-foreground">
+            Execution output
+          </summary>
+          <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-3 text-xs leading-relaxed wrap-anywhere">
+            {execution.logs}
+          </pre>
+        </details>
+      ) : null}
+    </section>
   );
 }

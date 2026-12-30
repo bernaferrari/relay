@@ -18,6 +18,7 @@ import { test, type TestContext } from "node:test";
 import type { Artifact } from "./artifacts.js";
 import { fingerprint, runnerVersion, sha, type FleetPlan } from "./fleet-plan.js";
 import { evidence, part, type Receipt } from "./fleet-report.js";
+import { syncApproved } from "./host-media-sync.js";
 import { publishMedia } from "./host-media.js";
 
 const png = Buffer.from(
@@ -258,4 +259,101 @@ test("publishing rejects unsafe destinations and never replaces a previous file"
   await assert.rejects(publishMedia(options));
   assert.equal(await readFile(output, "utf8"), "prior bytes");
   assert.deepEqual(await readFile(previous), png);
+});
+
+test("a reviewed batch syncs only approved screenshots once and honors gateway retention", async (t) => {
+  const { root, options, results, record } = await worker(t);
+  const gateway = join(root, "gateway");
+  await mkdir(gateway, { mode: 0o700 });
+  const log = Buffer.from("private");
+  await writeFile(join(results, "step.txt"), log);
+  const name = await record([
+    image,
+    {
+      ...image,
+      kind: "log",
+      id: "log",
+      mediaType: "text/plain",
+      path: "step.txt",
+      sha256: sha(log),
+      size: log.length,
+    },
+    { ...image, id: "hidden", redaction: "incomplete", path: "private.png" },
+  ]);
+  const stage = options.destination;
+  await publishMedia({ ...options, logs: true });
+  const noop = { batches: 0, images: 0, bytes: 0, failed: 0 };
+  assert.deepEqual(await syncApproved(stage, gateway), noop);
+  await assert.rejects(publishMedia({ ...options, logs: true, stageScreenshots: true }));
+  assert.deepEqual(await publishMedia({ ...options, stageScreenshots: true }), {
+    staged: 1,
+    skipped: 2,
+    bytes: png.length,
+  });
+  assert.deepEqual(await syncApproved(stage, gateway), {
+    batches: 1,
+    images: 1,
+    bytes: png.length,
+    failed: 0,
+  });
+  const filename = name(image).slice(stage.length + 1);
+  assert.deepEqual(await readdir(gateway), [filename]);
+  const transferred = join(gateway, filename);
+  assert.deepEqual(await readFile(transferred), png);
+  assert.equal((await stat(transferred)).mode & 0o777, 0o600);
+  assert.deepEqual(await syncApproved(stage, gateway), noop);
+  await rm(transferred);
+  assert.deepEqual(await syncApproved(stage, gateway), noop);
+  assert.deepEqual(await readdir(gateway), []);
+});
+
+test("approval sync rejects changed, linked and public inputs and never overwrites existing captures", async (t) => {
+  const { root, options, record } = await worker(t);
+  const gateway = join(root, "gateway");
+  await mkdir(gateway, { mode: 0o700 });
+  const stage = options.destination;
+  const file = (await record([image]))(image);
+  await publishMedia({ ...options, stageScreenshots: true });
+  await assert.rejects(syncApproved(stage, stage));
+  await chmod(gateway, 0o755);
+  await assert.rejects(syncApproved(stage, gateway));
+  await chmod(gateway, 0o700);
+  const failed = { batches: 0, images: 0, bytes: 0, failed: 1 };
+  const marker = join(
+    stage,
+    (await readdir(stage)).find((name) => name.endsWith(".approved"))!,
+  );
+  const approval = await readFile(marker);
+  await writeFile(marker, "{}");
+  assert.deepEqual(await syncApproved(stage, gateway), failed);
+  await writeFile(marker, approval);
+  await writeFile(file, "different");
+  assert.deepEqual(await syncApproved(stage, gateway), failed);
+  await writeFile(file, png);
+  await chmod(file, 0o644);
+  assert.deepEqual(await syncApproved(stage, gateway), failed);
+  await chmod(file, 0o600);
+  const linkName = join(root, "alias");
+  await link(file, linkName);
+  assert.deepEqual(await syncApproved(stage, gateway), failed);
+  assert.deepEqual(await readdir(gateway), []);
+  await rm(linkName);
+  const external = join(gateway, file.slice(stage.length + 1));
+  await writeFile(external, "preexisting", { mode: 0o600 });
+  assert.deepEqual(await syncApproved(stage, gateway), failed);
+  assert.equal(await readFile(external, "utf8"), "preexisting");
+  await rm(external);
+  assert.equal((await syncApproved(stage, gateway)).images, 1);
+});
+
+test("a redaction label alone cannot make arbitrary bytes a screenshot", async (t) => {
+  const { root, options, source, record } = await worker(t);
+  const bytes = Buffer.from("private data");
+  await writeFile(source, bytes);
+  await record([{ ...image, size: bytes.length, sha256: sha(bytes) }]);
+  await publishMedia({ ...options, stageScreenshots: true });
+  const gateway = join(root, "gateway");
+  await mkdir(gateway, { mode: 0o700 });
+  assert.equal((await syncApproved(options.destination, gateway)).failed, 1);
+  assert.deepEqual(await readdir(gateway), []);
 });

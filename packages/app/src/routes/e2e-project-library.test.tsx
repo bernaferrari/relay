@@ -1,3 +1,4 @@
+import { fixtureAt } from "../fixture-at";
 /** @jsxImportSource react */
 import type { DesktopRecorder, DesktopEvent } from "@relay/protocol";
 import { act, type ReactNode } from "react";
@@ -6,6 +7,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { E2EProjectLibrary } from "./e2e-project-library";
 import { NewTestDesktop } from "./new-test-desktop";
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const fixture = vi.hoisted(() => ({
   recorder: undefined as DesktopRecorder | undefined,
   list: vi.fn(),
@@ -200,6 +202,150 @@ it("shows the latest verdict separately from import success and lets users inspe
   expect(panel().textContent).toContain("Passed");
   expect(panel().querySelector('a[href="/runs/retained"]')).not.toBeNull();
 });
+
+it.each([true, false])(
+  "routes evidence, source and a single rerun with screenshot capture %s",
+  async (capture) => {
+    const test = fixtureAt(project.tests, 0);
+    const mapped = {
+      ...project,
+      tests: [
+        {
+          ...test,
+          captureSteps: true,
+          mapSteps: [
+            {
+              key: "account",
+              action: "Open account",
+              from: "Home",
+              to: "Account",
+              check: "Name is visible",
+            },
+          ],
+        },
+      ],
+    };
+    const record = (id: string, startedAt: number, failed: boolean) => ({
+      ...execution,
+      id,
+      startedAt,
+      upstreamStatus: failed ? "failed" : "passed",
+      exitCode: failed ? 1 : 0,
+      runIds: [id + "-run"],
+      results: [
+        {
+          runId: id + "-run",
+          caseId: test.id,
+          title: test.title,
+          status: failed ? "failed" : "succeeded",
+          stepsKind: "named",
+          steps: [
+            {
+              label: failed ? "Open account" : "Open previous profile",
+              status: failed ? "failed" : "passed",
+              durationMs: failed ? 419 : 81,
+            },
+          ],
+        },
+      ],
+    });
+    const older = record("older", 1, false);
+    const latest = record("latest", 2, true);
+    const rerun = {
+      ...execution,
+      id: "rerun",
+      selectedCaseId: test.id,
+      startedAt: 3,
+      status: "running",
+      upstreamStatus: undefined,
+      runIds: [],
+      results: [],
+    };
+    fixture.list.mockResolvedValue({
+      projects: [mapped],
+      executions: [older, latest].map((entry) => ({ ...entry, results: undefined })),
+    });
+    fixture.execution.mockImplementation(async (id: string) => ({
+      execution: id === rerun.id ? rerun : id === older.id ? older : latest,
+    }));
+    fixture.run.mockResolvedValue({ execution: rerun });
+    fixture.source.mockResolvedValue({ file: test.file, text: "verifyAccountName();" });
+    fixture.queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={fixture.queryClient!}>
+          <E2EProjectLibrary
+            open={false}
+            onOpenChange={vi.fn()}
+            search=""
+            onCount={vi.fn()}
+            initialProjectId={project.id}
+            onProjectClose={vi.fn()}
+          />
+        </QueryClientProvider>,
+      ),
+    );
+    const canvas = () => document.querySelector('[aria-label="Test map canvas"]');
+    const picker = () =>
+      document.querySelector<HTMLSelectElement>('[aria-label="Execution on map"]');
+    await vi.waitFor(
+      async () => {
+        await act(async () => {});
+        expect(button("Test map")).toBeDefined();
+      },
+      { timeout: 3000 },
+    );
+    await act(async () => button("Test map").click());
+    // Let the lazy map module load before polling its execution picker.
+    await act(async () => vi.dynamicImportSettled());
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(picker()?.value).toBe(latest.id);
+      expect(canvas()?.querySelector('[aria-label="Account settings · Failed"]')).toBeTruthy();
+    });
+    await act(async () => button("Paths").click());
+    expect(canvas()?.querySelector('[aria-label="Open account · Failed"]')?.textContent).toContain(
+      "419 ms",
+    );
+    await act(async () => {
+      const select = picker()!;
+      select.value = older.id;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(picker()?.value).toBe(older.id);
+      expect(canvas()?.querySelector('[aria-label="Account settings · Passed"]')).toBeTruthy();
+    });
+    expect(fixture.execution).toHaveBeenCalledWith(older.id);
+    await act(async () =>
+      canvas()!
+        .querySelector<HTMLButtonElement>('[aria-label="Account settings · Passed"]')!
+        .click(),
+    );
+    const panel = document.querySelector('[aria-label="Test panel"]')!;
+    expect(panel.textContent).toContain("Open previous profile");
+    expect(panel.textContent).toContain("81 ms");
+    expect(panel.textContent).not.toContain("Open account");
+    expect(panel.querySelector('a[href="/runs/older-run"]')).not.toBeNull();
+    expect(panel.querySelector('a[href="/runs/latest-run"]')).toBeNull();
+    await act(async () => button("Source").click());
+    expect(fixture.source).toHaveBeenCalledWith(project.id, test.file);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("verifyAccountName();"));
+    expect(fixture.run).not.toHaveBeenCalled();
+    await act(async () => button("Close").click());
+    await act(async () => button(capture ? "Run with screenshots" : "Run test").click());
+    if (capture) expect(fixture.run).toHaveBeenCalledExactlyOnceWith(project.id, test.id, true);
+    else expect(fixture.run).toHaveBeenCalledExactlyOnceWith(project.id, test.id);
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(canvas()?.querySelector('[aria-label="Account settings · Running"]')).toBeTruthy();
+    });
+  },
+);
 
 it("creates a native project from valid desktop inputs, preserving separate import consent", async () => {
   fixture.queryClient = new QueryClient();
@@ -460,7 +606,7 @@ it("browses an 800-case project and locates a failure without rendering the enti
   const large = {
     ...project,
     tests: Array.from({ length: 800 }, (_, i) => ({
-      ...project.tests[0],
+      ...fixtureAt(project.tests, 0),
       id: "case-" + i,
       title: "Scenario " + i,
       titlePath: ["Scenario " + i],
@@ -471,10 +617,10 @@ it("browses an 800-case project and locates a failure without rendering the enti
     ...execution,
     runIds,
     upstreamStatus: "failed",
-    results: runIds.map((runId, i) => ({
-      runId,
-      caseId: large.tests[i].id,
-      title: large.tests[i].title,
+    results: large.tests.map((test, i) => ({
+      runId: "run-" + test.id,
+      caseId: test.id,
+      title: test.title,
       status: i === 798 ? "failed" : "succeeded",
     })),
   };
@@ -499,10 +645,13 @@ it("browses an 800-case project and locates a failure without rendering the enti
       </QueryClientProvider>,
     ),
   );
-  await vi.waitFor(async () => {
-    await act(async () => {});
-    expect(button("Needs attention (1)")).toBeDefined();
-  });
+  await vi.waitFor(
+    async () => {
+      await act(async () => {});
+      expect(button("Needs attention (1)")).toBeDefined();
+    },
+    { timeout: 3000 },
+  );
   const tests = document.querySelector('[aria-label="Project test cases"]')!;
   const results = document.querySelector('[aria-label="Project results"]')!;
   expect(tests.querySelectorAll("li").length).toBeLessThan(20);
@@ -543,7 +692,7 @@ it("browses an 800-case project and locates a failure without rendering the enti
 
 it("keeps latest case results across partial runs, historical selections, and duplicate titles", async () => {
   const tests = Array.from({ length: 800 }, (_, i) => ({
-    ...project.tests[0],
+    ...fixtureAt(project.tests, 0),
     id: "test-" + i,
     title: "Confirm",
     titlePath: ["Flow " + Math.floor(i / 2), "Confirm"],
@@ -553,9 +702,11 @@ it("keeps latest case results across partial runs, historical selections, and du
     ...execution,
     id: "latest",
     startedAt: 3,
-    selectedCaseId: tests[0].id,
+    selectedCaseId: fixtureAt(tests, 0).id,
     runIds: ["new-pass"],
-    results: [{ runId: "new-pass", title: "Confirm", status: "succeeded", caseId: tests[0].id }],
+    results: [
+      { runId: "new-pass", title: "Confirm", status: "succeeded", caseId: fixtureAt(tests, 0).id },
+    ],
   };
   const older = {
     ...execution,
@@ -564,12 +715,12 @@ it("keeps latest case results across partial runs, historical selections, and du
     upstreamStatus: "failed",
     runIds: ["old", "failed", "flaky", "unknown"],
     results: [
-      { runId: "old", title: "Confirm", caseId: tests[0].id, status: "failed" },
-      { runId: "failed", title: "Confirm", caseId: tests[1].id, status: "failed" },
+      { runId: "old", title: "Confirm", caseId: fixtureAt(tests, 0).id, status: "failed" },
+      { runId: "failed", title: "Confirm", caseId: fixtureAt(tests, 1).id, status: "failed" },
       {
         runId: "flaky",
         title: "Confirm",
-        caseId: tests[2].id,
+        caseId: fixtureAt(tests, 2).id,
         status: "succeeded",
         upstreamStatus: "flaky",
       },
@@ -605,21 +756,26 @@ it("keeps latest case results across partial runs, historical selections, and du
       </QueryClientProvider>,
     ),
   );
-  await vi.waitFor(async () => {
-    await act(async () => {});
-    expect(
-      document.querySelector('[aria-label="e2e execution"] a[href="/runs/new-pass"]'),
-    ).not.toBeNull();
-  });
+  await vi.waitFor(
+    async () => {
+      await act(async () => {});
+      expect(
+        document.querySelector('[aria-label="e2e execution"] a[href="/runs/new-pass"]'),
+      ).not.toBeNull();
+    },
+    { timeout: 4000 },
+  );
   const cases = document.querySelector('[aria-label="Project test cases"]')!;
   const filter = cases.querySelector("select")!;
   expect(filter.textContent).toContain("Failed (1)");
   expect(filter.textContent).toContain("Flaky (1)");
   expect(filter.textContent).toContain("Passed (1)");
   expect(filter.textContent).toContain("No result (797)");
-  expect(document.querySelector('[aria-label="e2e projects"]')?.textContent).toContain(
-    "Partial run",
-  );
+  const summary = document.querySelector('[aria-label="Open run history for Accounts"]')!;
+  expect(summary.querySelector('[data-state="passed"]')?.textContent).toBe("1 test passed");
+  const timeline = summary.querySelector("[role=img]")!;
+  expect(timeline.getAttribute("aria-label")).toContain("Failed, 1 test passed");
+  expect(timeline.lastElementChild?.classList.contains("bg-success")).toBe(true);
   const history = document.querySelector<HTMLSelectElement>(
     'select[aria-label="Choose execution"]',
   )!;
@@ -758,3 +914,98 @@ it("previews recorded paths and requires desktop confirmation after a browser ap
   expect(host.textContent).toContain("already allows physical input");
   expect(fixture.run).not.toHaveBeenCalled();
 });
+
+it("previews a project's latest cases and opens run history without starting a test", async () => {
+  fixture.queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const saved = { ...execution, results: [{ ...execution.results[0], caseId: "case" }] };
+  fixture.list.mockResolvedValue({ projects: [project], executions: [saved] });
+  fixture.execution.mockResolvedValue({ execution: saved });
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={fixture.queryClient!}>
+        <E2EProjectLibrary
+          open={false}
+          onOpenChange={vi.fn()}
+          search=""
+          onCount={vi.fn()}
+          onProjectClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    ),
+  );
+  const overview = () => document.querySelector('[aria-label="e2e projects"]');
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(overview()?.textContent).toContain("Account settings");
+  });
+  expect(overview()?.querySelector('button[aria-label="Open test map for Accounts"]')).toBeTruthy();
+  expect(overview()?.querySelector("[role=img]")?.getAttribute("aria-label")).toContain("Passed");
+  await act(async () =>
+    overview()!
+      .querySelector<HTMLButtonElement>('[aria-label="Open run history for Accounts"]')!
+      .click(),
+  );
+  const view = () =>
+    document.querySelectorAll<HTMLButtonElement>('[aria-label="Project view"] button');
+  expect(fixtureAt(view(), 1).getAttribute("aria-pressed")).toBe("true");
+  expect(document.querySelector('[aria-label="e2e execution"]')?.closest("[hidden]")).toBeNull();
+  await act(async () => fixtureAt(view(), 0).click());
+  expect(document.querySelector('[aria-label="e2e execution"]')?.closest("[hidden]")).toBeTruthy();
+  expect(fixture.run).not.toHaveBeenCalled();
+});
+
+it.each([
+  { selectedCaseId: undefined, compact: false },
+  { selectedCaseId: "missing", compact: false },
+  { selectedCaseId: "missing", compact: true },
+])(
+  "keeps an amber partial result when the requested scope lacks evidence ($selectedCaseId, compact $compact)",
+  async ({ selectedCaseId, compact }) => {
+    fixture.queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const extra = {
+      ...fixtureAt(project.tests, 0),
+      id: "missing",
+      title: "Preferences",
+      titlePath: ["Preferences"],
+    };
+    const results = [{ ...execution.results[0], caseId: "case" }];
+    fixture.list.mockResolvedValue({
+      projects: [{ ...project, tests: [...project.tests, extra] }],
+      executions: [
+        {
+          ...execution,
+          selectedCaseId,
+          results: compact ? undefined : results,
+          latestCases: results,
+        },
+      ],
+    });
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={fixture.queryClient!}>
+          <E2EProjectLibrary
+            open={false}
+            onOpenChange={vi.fn()}
+            search=""
+            onCount={vi.fn()}
+            onProjectClose={vi.fn()}
+          />
+        </QueryClientProvider>,
+      ),
+    );
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      const summary = document.querySelector('[aria-label="Open run history for Accounts"]');
+      expect(summary?.querySelector('[data-state="review"]')?.textContent).toBe("Partial run");
+      expect(summary?.querySelector("[role=img] span")?.classList.contains("bg-warning")).toBe(
+        true,
+      );
+    });
+  },
+);

@@ -15,7 +15,11 @@ import {
   replayInputFromPersistedRun,
   buildRunVerdict,
 } from "@relay/core";
-import { currentE2ERunnerVersion, e2eOperationOutputSchemas } from "@relay/protocol";
+import {
+  currentE2ERunnerVersion,
+  e2eOperationInputSchemas,
+  e2eOperationOutputSchemas,
+} from "@relay/protocol";
 import { createE2EProjectService } from "./e2e-project-service.js";
 
 const wait = async (
@@ -62,7 +66,7 @@ test(
       await writeFile(join(path, "package.json"), JSON.stringify({ type: "module" }));
       const source = `import {test,expect} from 'e2e';
 test('settings',async({app,screen})=>{await app.open();await app.screenshot('Settings');await expect(screen.getByRole('status')).toContainText('ready')});
-test('delayed save',async({app,screen})=>{await app.open();await screen.getByRole('button',{name:'Save'}).click();await expect(screen.getByRole('status')).toContainText('saved');await app.screenshot('Saved')});`;
+test('delayed save',async({app,screen})=>{await app.open();await screen.getByRole('button',{name:'Save'}).click();await expect(screen.getByRole('status')).toContainText('saved');await test.step('Confirm save',async()=>{await app.screenshot('Saved')})});`;
       await writeFile(join(path, "tests/settings.e2e.ts"), source);
       await writeFile(
         join(path, "e2e.config.ts"),
@@ -141,6 +145,25 @@ test('delayed save',async({app,screen})=>{await app.open();await screen.getByRol
       assert(verdict.steps.some((step) => step.status === "failed"));
       assert.equal(run.evidence?.channels.screenshot.entries, run.frames.length);
       assert.equal(run.frames[0]?.mime, "image/png");
+      const preview = first.results?.[0]?.steps?.find((step) => step.frameFile);
+      assert.equal("frames/" + preview?.frameFile, run.frames[0]?.path);
+      const savedRun = await readPersistedRun(first.runIds[1]!);
+      assert(savedRun);
+      const saved = first.results?.[1]?.steps;
+      assert.equal(saved?.length, 1);
+      assert.equal(saved?.[0]?.label, "Confirm save");
+      assert.deepEqual(
+        saved?.[0]?.actions?.map((action) => action.label),
+        ["Capture screen"],
+      );
+      assert.equal(saved?.[0]?.actions?.[0]?.status, "passed");
+      assert.equal(typeof saved?.[0]?.actions?.[0]?.durationMs, "number");
+      assert.equal("frames/" + saved?.[0]?.frameFile, savedRun.frames[0]?.path);
+      assert.equal(
+        savedRun.frames.length,
+        1,
+        "displaying a nested capture must not duplicate evidence",
+      );
       assert.throws(() => replayInputFromPersistedRun(run), /e2e project/);
       const queue = captureReviewQueueForRun(run);
       const image = queue.items.find((item) => item.framePath);
@@ -162,6 +185,7 @@ test('delayed save',async({app,screen})=>{await app.open();await screen.getByRol
       });
       const restarted = createE2EProjectService(state);
       assert.equal((await restarted.execution(first.id)).accepted, 1);
+      assert.deepEqual((await restarted.execution(first.id, scope)).results?.[1]?.steps, saved);
       const actionCount = actions;
       const executionRecord = JSON.parse(
         await readFile(join(state, "executions", first.id, "execution.json"), "utf8"),
@@ -198,6 +222,17 @@ test('delayed save',async({app,screen})=>{await app.open();await screen.getByRol
         (await restarted.run(project.id, undefined, scope)).id,
       );
       assert.equal(repaired.upstreamStatus, "passed");
+      const { executions } = e2eOperationOutputSchemas["e2e.project.list"].parse(
+        await restarted.list(scope),
+      );
+      assert.deepEqual(
+        executions.map((e) => e.caseHistory?.length),
+        [2, 2],
+      );
+      assert.equal(executions[1]?.latestCases?.length, 0);
+      assert.equal(executions[1]?.caseHistory?.[0]?.status, "failed");
+      assert.equal(executions[1]?.caseHistory?.[0]?.durationMs, first.results?.[0]?.durationMs);
+      assert(!JSON.stringify(executions).includes("frameFile"));
       assert.equal(
         repaired.status,
         "import-incomplete",
@@ -260,7 +295,11 @@ test("mixed projects collect every engine and run only the chosen target", async
       join(dir, "tests/mixed.e2e.ts"),
       `
       import { test, expect } from "e2e";
-      test("check target", async () => { expect(1).toBe(1); });
+      test("check target", async () => {
+        await test.step("Open group", async () => { expect(1).toBe(1); });
+        await test.step("Read selection", async () => { expect("private-argument").toBe("private-argument"); });
+        await test.step("Open group", async () => { expect(1).toBe(1); });
+      });
     `,
     );
     const service = createE2EProjectService(join(dir, "state"));
@@ -285,6 +324,28 @@ test("mixed projects collect every engine and run only the chosen target", async
     assert.equal(result.selectedCaseId, selected.id);
     assert.equal(result.results?.[0]?.caseId, selected.id);
     assert.equal(result.results?.[0]?.upstreamStatus, "passed");
+    const scope = { projectId: "local", ownerId: "local-human" };
+    const restarted = createE2EProjectService(join(dir, "state"));
+    const { execution } = e2eOperationOutputSchemas["e2e.execution.get"].parse({
+      execution: await restarted.execution(started.id, scope),
+    });
+    const detail = execution.results?.[0];
+    assert(detail?.steps && detail.durationMs !== undefined);
+    assert.equal(detail.stepsKind, "named");
+    assert.deepEqual(detail.mapSteps, []);
+    assert.deepEqual(
+      detail.steps.map((s) => s.label),
+      ["Open group", "Read selection", "Open group"],
+    );
+    assert(detail.steps.every((s) => s.status === "passed" && s.durationMs !== undefined));
+    assert.doesNotMatch(JSON.stringify(detail.steps), /private-argument|mixed\.e2e|locator/);
+    for (const other of [
+      { ...scope, ownerId: "other" },
+      { ...scope, projectId: "other" },
+    ]) {
+      await assert.rejects(restarted.execution(started.id, other), /workspace or owner/);
+      assert.deepEqual((await restarted.list(other)).executions, []);
+    }
     const listed = e2eOperationOutputSchemas["e2e.project.list"].parse(await service.list());
     assert.equal(listed.executions[0]?.latestCases?.[0]?.caseId, selected.id);
     assert.equal(listed.executions[0]?.latestCases?.[0]?.status, "succeeded");
@@ -300,6 +361,198 @@ test("mixed projects collect every engine and run only the chosen target", async
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("background and screenshot requests require supported tests and expire after one launch", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "relay-e2e-capture-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await symlink(
+    resolve(findWorkspaceRoot(), "packages/e2e/node_modules"),
+    join(dir, "node_modules"),
+    "dir",
+  );
+  await mkdir(join(dir, "tests"));
+  await writeFile(join(dir, "package.json"), '{"type":"module"}');
+  await writeFile(
+    join(dir, "e2e.config.ts"),
+    'export default {targets:[{name:"api",platform:"api"}],cache:"off",workers:1,retries:0}',
+  );
+  const script = join(dir, "tests", "capture.e2e.ts");
+  const action = `
+    import { test } from "e2e";
+    import { appendFileSync } from "node:fs";
+    test("open", async () => {
+      await test.step("Open",async()=>appendFileSync("marker",
+        (process.env.RELAY_E2E_CAPTURE_STEPS??"-")+(process.env.RELAY_E2E_BACKGROUND??"-")+"|"));
+    });
+  `;
+  await writeFile(
+    script,
+    action + 'test("unmapped",async()=>{throw Error("unsupported test ran")});',
+  );
+  const manifest = join(dir, "relay.map.json");
+  const declare = (captureSteps: boolean, background = true) =>
+    writeFile(
+      manifest,
+      JSON.stringify({
+        routes: { open: { action: "Open", from: "Home", to: "Open", check: "Opened" } },
+        journeys: {
+          case: { title: "open", steps: ["open"], background },
+          other: { title: "another", steps: ["open"], background: !background },
+        },
+        captureSteps,
+      }),
+    );
+  await declare(true);
+  const service = createE2EProjectService(join(dir, "state"));
+  const scope = { projectId: "local", ownerId: "local-human" };
+  const project = await service.open(dir, "trusted-project");
+  const { id } = project;
+  const selected = project.tests.find((test) => test.title === "open")!;
+  const unsupported = project.tests.find((test) => test.title === "unmapped")!;
+  assert.equal(selected.captureSteps, true);
+  assert.equal(unsupported.captureSteps, undefined);
+  assert.equal(selected.background, true);
+  assert.equal(unsupported.background, undefined);
+  const schema = e2eOperationInputSchemas["e2e.project.run"];
+  assert.equal(
+    schema.safeParse({ projectId: id, captureSteps: true, background: true }).success,
+    false,
+  );
+  await assert.rejects(
+    service.run(id, selected.id, scope, { captureSteps: true, background: true }),
+    /cannot capture screenshots/,
+  );
+  for (const setting of [false, "1", 1, null]) {
+    assert.equal(schema.safeParse({ projectId: id, captureSteps: setting }).success, false);
+    assert.equal(schema.safeParse({ projectId: id, background: setting }).success, false);
+  }
+  const launch = async (testId?: string, captureSteps?: true, background?: true) => {
+    const args = schema.parse({ projectId: id, testId, captureSteps, background });
+    const started = await service.run(args.projectId, args.testId, scope, args);
+    const result = await wait(service, started.id);
+    assert.equal(
+      result.launchMode,
+      background ? "background" : captureSteps ? "screenshots" : "standard",
+    );
+    assert.equal(result.upstreamStatus, "passed");
+  };
+  await assert.rejects(launch(undefined, true), /support step screenshots/);
+  await assert.rejects(launch(unsupported.id, true), /support step screenshots/);
+  await assert.rejects(launch(undefined, undefined, true), /support background runs/);
+  await assert.rejects(launch(unsupported.id, undefined, true), /support background runs/);
+  await declare(false);
+  await assert.rejects(launch(selected.id, true), /support.*step screenshots/);
+  await declare(true, false);
+  await assert.rejects(launch(selected.id, undefined, true), /support.*background runs/);
+  await declare(true);
+  await launch(selected.id, true);
+  await launch(selected.id, undefined, true);
+  await launch(selected.id);
+  await writeFile(script, action);
+  await service.refresh(id);
+  await writeFile(script, action + 'test("new test",async()=>{throw Error("unexpected run")});');
+  await assert.rejects(launch(undefined, undefined, true), /support background runs/);
+  await writeFile(script, action);
+  await launch(undefined, undefined, true);
+  assert.equal(await readFile(join(dir, "marker"), "utf8"), "1-|-1|--|-1|");
+  assert.equal((await service.list(scope)).executions.length, 4);
+});
+
+test("execution paths keep their launch declarations across edits, restarts and reimports", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "relay-e2e-snapshot-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await symlink(
+    resolve(findWorkspaceRoot(), "packages/e2e/node_modules"),
+    join(dir, "node_modules"),
+    "dir",
+  );
+  await mkdir(join(dir, "tests"));
+  await writeFile(join(dir, "package.json"), '{"type":"module"}');
+  await writeFile(
+    join(dir, "e2e.config.ts"),
+    'export default { targets:[{name:"api",platform:"api"}], cache:"off", workers:1, retries:0 }',
+  );
+  await writeFile(
+    join(dir, "tests/group.e2e.ts"),
+    `
+    import { test, expect } from "e2e";
+    test("cycle", async () => {
+      for (const action of ["Open", "Close", "Open"]) {
+        await test.step(action, async () => { expect(1).toBe(1); });
+      }
+    });
+    test("unmapped", async () => { expect(1).toBe(1); });
+  `,
+  );
+  const declare = (check: string) =>
+    writeFile(
+      join(dir, "relay.map.json"),
+      JSON.stringify({
+        routes: {
+          open: { action: "Open", from: "List", to: "Group", check },
+          close: { action: "Close", from: "Group", to: "List", check: "Back to list" },
+        },
+        journeys: { cycle: { title: "cycle", steps: ["open", "close", "open"] } },
+      }),
+    );
+  const state = join(dir, "state");
+  const service = createE2EProjectService(state);
+  const scope = { projectId: "local", ownerId: "local-human" };
+  await declare("At import");
+  const project = await service.open(dir, "trusted-project");
+  const selected = project.tests.find((test) => test.title === "cycle")!;
+  assert.equal(selected.mapSteps?.[0]?.check, "At import");
+  await declare("At launch");
+  const started = await service.run(project.id, undefined, scope);
+  await declare("After launch");
+  const result = await wait(service, started.id);
+  assert.equal(result.status, "complete", result.error);
+  const refreshed = await service.refresh(project.id);
+  assert.equal(
+    refreshed.tests.find((test) => test.id === selected.id)?.mapSteps?.[0]?.check,
+    "After launch",
+  );
+  const restarted = createE2EProjectService(state);
+  const { execution } = e2eOperationOutputSchemas["e2e.execution.get"].parse({
+    execution: await restarted.retryImport(result.id, scope),
+  });
+  const cycle = execution.results?.find((result) => result.caseId === selected.id);
+  assert.deepEqual(
+    cycle?.mapSteps?.map((step) => step.check),
+    ["At launch", "Back to list", "At launch"],
+  );
+  assert.deepEqual(
+    execution.results?.find((result) => result.caseId !== selected.id)?.mapSteps,
+    [],
+  );
+  const listed = e2eOperationOutputSchemas["e2e.project.list"].parse(await restarted.list(scope));
+  assert(!JSON.stringify(listed.executions).includes("At launch"));
+
+  const second = await wait(restarted, (await restarted.run(project.id, selected.id, scope)).id);
+  assert.equal(second.results?.[0]?.mapSteps?.[0]?.check, "After launch");
+  const raw = join(state, "executions", result.id, "execution.json");
+  const record = JSON.parse(await readFile(raw, "utf8"));
+  const file = join(state, "maps", record.mapDigest + ".json");
+  const snapshot = JSON.parse(await readFile(file, "utf8"));
+  assert.equal(snapshot.routes.length, 2);
+  snapshot.routes[0].check = "Replaced snapshot";
+  await writeFile(file, JSON.stringify(snapshot));
+  const checkUnbound = async () => {
+    const detail = await restarted.execution(result.id, scope);
+    const historical = detail.results?.find((result) => result.caseId === selected.id);
+    assert.equal(historical?.mapSteps, undefined);
+    assert.deepEqual(
+      historical?.steps?.map((step) => step.label),
+      ["Open", "Close", "Open"],
+    );
+  };
+  await checkUnbound();
+  await rm(file);
+  await checkUnbound();
+  delete record.mapDigest;
+  await writeFile(raw, JSON.stringify(record));
+  await checkUnbound();
 });
 
 test("single-case selection distinguishes nested titles and refuses a group or changed identity before actions", async (t) => {

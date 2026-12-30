@@ -1,0 +1,16 @@
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --foreground: #e5eaf3;
+    --muted-foreground: #a3aec0;
+    --card: #1e232b;
+    --background: #151920;
+    --muted: #2a3039;
+    --border: #373f4b;
+    --primary: #85afff;
+    --primary-foreground: #111b2b;
+    --success-foreground: #61cea3;
+    --warning-foreground: #eda95f;
+    --destructive: #ff8985;
+  }
+}

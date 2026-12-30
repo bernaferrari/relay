@@ -1,4 +1,5 @@
 import {
+  desktopHandoffReply,
   fleetOutputSchemas,
   inspectionSchema,
   inviteSchema,
@@ -19,6 +20,7 @@ export type FleetSession = {
   expiresInMs?: number;
   csrf?: string;
   permissions?: string[];
+  desktopWorkers?: string[];
   persistent?: boolean;
   workspaces?: { workspace: string; origin: string }[];
 };
@@ -76,6 +78,23 @@ export function fleetWebClient(session: FleetSession, expired: () => void) {
   return {
     webRole: session.user.role,
     permissions: session.permissions ?? [],
+    desktop:
+      !session.local &&
+      session.desktopWorkers?.length &&
+      session.permissions?.includes("desktop") &&
+      (session.user.role === "operator" || session.user.role === "admin")
+        ? {
+            workers: session.desktopWorkers,
+            request: async (worker: string, revision: number) => {
+              const reply = await web(
+                "/api/desktop",
+                { csrf, payload: { worker, revision } },
+                expired,
+              );
+              return desktopHandoffReply.parse(reply).url;
+            },
+          }
+        : undefined,
     inspect: session.permissions?.includes("investigate")
       ? async (focus: FleetFocus) =>
           inspectionSchema.parse(await web("/api/inspect?" + focusQuery(focus), undefined, expired))

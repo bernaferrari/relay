@@ -7,7 +7,7 @@ export async function verifyMessage(screen: Screen) {
   const scratch = screen.getByRole("combobox", "Start from scratch, select project");
   if (!(await scratch.isVisible())) {
     await screen.getByRole("combobox", /, select project$/).tap();
-    await screen.getByRole("menuitem", "Start from scratch").tap();
+    await screen.getByText("Start from scratch", { exact: true }).first().tap();
   }
   await expect(scratch).toBeVisible();
 

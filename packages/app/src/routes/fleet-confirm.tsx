@@ -31,7 +31,11 @@ function stillCurrent(request: FleetIntent, snapshot: FleetSnapshot) {
     }
     case "rerun":
       return snapshot.jobs.some(
-        (j) => j.id === request.jobId && j.digest === request.digest && canRerun(j, snapshot),
+        (j) =>
+          j.id === request.jobId &&
+          j.digest === request.digest &&
+          canRerun(j, snapshot) &&
+          (!request.scope || (j.status === "failed" && !!j.failedRerunTests)),
       );
     case "cancel":
       return snapshot.jobs.some(
@@ -91,6 +95,13 @@ function confirmation(request: FleetIntent) {
         done: "Hold released. The worker remains paused.",
       };
     case "rerun":
+      if (request.scope === "failed")
+        return {
+          title: "Rerun failures from " + request.jobId + "?",
+          body: "Relay will repeat failed tests and their entire serial groups on the original build. This can repeat changes to apps, accounts and devices. The original verdict stays in history.",
+          submit: "Rerun failures",
+          done: "Failed tests queued.",
+        };
       return {
         title: "Rerun " + request.jobId + "?",
         body: "A new run will repeat the entire test selection on the original build. This can repeat changes to apps, accounts and devices. The existing results stay in history.",

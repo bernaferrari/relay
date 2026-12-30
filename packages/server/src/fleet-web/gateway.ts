@@ -11,6 +11,7 @@ import {
 import { fleetCases, fleetStatus, fleetCommand, fleetEvents } from "../e2e/fleet-service.js";
 import { HttpError } from "../http-error.js";
 import { accessControl, type WebConfig, type Audit, type WorkspaceLink } from "./access.js";
+import { desktopAllowed, desktopGateways, handoff } from "./desktop.js";
 import { workspaceTools, validateWorkspaceTools } from "./workspace-tools.js";
 
 export type FleetWebConfig = WebConfig | { workspaces: WebConfig[] };
@@ -50,6 +51,7 @@ function validate({ config: c, host, port }: Options) {
           "stateDirectory",
           "auditDays",
           "mediaRoot",
+          "desktopGateways",
         ].includes(k),
     ) ||
     typeof c.workspace !== "string" ||
@@ -239,6 +241,10 @@ function routes(options: Options, origin: string, workspaces?: WorkspaceLink[]) 
           ...entry,
         }),
       ));
+  const hosts = new Set(
+    [origin, ...(workspaces ?? []).map((w) => w.origin)].map((o) => new URL(o).hostname),
+  );
+  const destinations = desktopGateways(config, hosts);
   const auth = accessControl(config, origin, sink, transport, now, workspaces);
   const { audit } = auth;
   const live = snapshots(config, auth);
@@ -273,7 +279,17 @@ function routes(options: Options, origin: string, workspaces?: WorkspaceLink[]) 
         !["same-origin", "none"].includes(String(req.headers["sec-fetch-site"])))
     )
       throw new HttpError(403, "Open the Fleet website directly.");
-    if (get && path === "/api/session") return json(res, 200, auth.view(req, res));
+    if (get && path === "/api/session") {
+      const view = auth.view(req, res);
+      const current = destinations.size ? auth.session(req) : undefined;
+      return json(
+        res,
+        200,
+        current && desktopAllowed(current.user)
+          ? { ...view, desktopWorkers: [...destinations.keys()] }
+          : view,
+      );
+    }
     if (post && path === "/auth/logout") {
       auth.logout(req, res);
       live.refresh();
@@ -285,6 +301,12 @@ function routes(options: Options, origin: string, workspaces?: WorkspaceLink[]) 
     function sendResult(value: unknown) {
       requireSession();
       return json(res, 200, value);
+    }
+    if (post && path === "/api/desktop" && destinations.size) {
+      if (url.search) throw invalid();
+      return sendResult(
+        await handoff(config, destinations, user, await body(req), requireSession, audit),
+      );
     }
     if (get && path === "/api/audit") return json(res, 200, auth.history(user, params));
     if (post && path === "/api/revoke") {

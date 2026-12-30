@@ -111,6 +111,7 @@ const permissions: Record<string, string> = {
   revoke: "Revoke sessions",
   media: "View evidence",
   configure: "Configure workers",
+  desktop: "Open desktop gateways",
 };
 export function AccessSummary({ session }: { session: FleetSession }) {
   const grants = session.permissions?.filter((name) => Object.hasOwn(permissions, name)) ?? [];
@@ -148,6 +149,7 @@ const actionNames: Record<string, string> = {
   revoke: "Revoke sessions",
   media: "View evidence",
   configure: "Configure worker",
+  desktop: "Open desktop gateway",
   invite: "Pair worker",
   investigate: "Inspect failure",
 };

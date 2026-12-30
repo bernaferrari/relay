@@ -43,6 +43,8 @@ const job = z.strictObject({
   learnedTests: count.max(10000).optional(),
   prunedAt: time.optional(),
   rerunOf: label.optional(),
+  failedRerunTests: z.int().min(1).max(10000).optional(),
+  failureSubset: z.literal(true).optional(),
   rerunJobId: label.optional(),
   rerunBlocked: z.literal("restored").optional(),
   deadline: time,
@@ -146,7 +148,13 @@ const event = z.strictObject({
 
 const command = z.discriminatedUnion("action", [
   z.strictObject({ action: z.enum(["drain", "enable"]), worker: label, expectedRevision: count }),
-  z.strictObject({ action: z.literal("rerun"), jobId: label, digest: hash, requestId: z.uuidv4() }),
+  z.strictObject({
+    action: z.literal("rerun"),
+    jobId: label,
+    digest: hash,
+    requestId: z.uuidv4(),
+    scope: z.literal("failed").optional(),
+  }),
   z.strictObject({ action: z.literal("cancel"), jobId: label, digest: hash }),
   z.strictObject({
     action: z.literal("acknowledge"),

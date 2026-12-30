@@ -1,5 +1,6 @@
 import { useState, type ReactNode, type CSSProperties } from "react";
 import { RunActivity } from "./fleet-run-activity";
+import { FleetDesktop } from "./fleet-desktop";
 import { FleetAgent, pendingRelease } from "./fleet-agent";
 import { InspectTest } from "./fleet-inspection";
 import { FleetForecast } from "./fleet-forecast";
@@ -156,6 +157,19 @@ export function RunDetails({ job, controls }: { job: FleetJob; controls: FleetCo
   const issues = data.incidents.filter((i) =>
     i.triage ? i.triage.evidence.jobId === job.id : i.lastJob === job.id,
   );
+  const failures =
+    job.status === "failed" && job.failedRerunTests && job.failedRerunTests < job.tests
+      ? job.failedRerunTests
+      : undefined;
+  function rerun(scope?: "failed") {
+    ask?.({
+      action: "rerun",
+      jobId: job.id,
+      digest: job.digest,
+      requestId: crypto.randomUUID(),
+      ...(scope && { scope }),
+    });
+  }
   const badOnly = !all && problem.length > 0;
   const rows = badOnly ? problem : job.shards;
   const eligible = data.workers.filter(
@@ -195,6 +209,12 @@ export function RunDetails({ job, controls }: { job: FleetJob; controls: FleetCo
           ))}
         </div>
       </div>
+      {job.failureSubset && (
+        <p className="text-sm text-muted-foreground">
+          This run covers previous failures and their serial groups. The original run keeps its
+          verdict.
+        </p>
+      )}
       <FleetForecast job={job} workers={data.workers} now={data.now} />
       {(job.rerunOf ||
         job.rerunJobId ||
@@ -204,21 +224,22 @@ export function RunDetails({ job, controls }: { job: FleetJob; controls: FleetCo
           {job.rerunJobId ? (
             <Jump onClick={() => go("runs", job.rerunJobId)}>View rerun</Jump>
           ) : ask && allowed(controls, "rerun") && canRerun(job, data) ? (
-            <Button
-              className="min-h-11"
-              variant={job.status === "passed" ? "outline" : "default"}
-              onClick={() =>
-                ask({
-                  action: "rerun",
-                  jobId: job.id,
-                  digest: job.digest,
-                  requestId: crypto.randomUUID(),
-                })
-              }
-            >
-              <RotateCcw aria-hidden="true" />
-              Rerun tests
-            </Button>
+            <>
+              {failures && (
+                <Button className="min-h-11" onClick={() => rerun("failed")}>
+                  <RotateCcw aria-hidden="true" />
+                  Rerun failures ({formatCount(failures)})
+                </Button>
+              )}
+              <Button
+                className="min-h-11"
+                variant={job.status === "passed" || failures ? "outline" : "default"}
+                onClick={() => rerun()}
+              >
+                {!failures && <RotateCcw aria-hidden="true" />}
+                {failures ? "Rerun all (" + formatCount(job.tests) + ")" : "Rerun tests"}
+              </Button>
+            </>
           ) : (
             job.rerunBlocked && (
               <p className="text-sm text-muted-foreground">
@@ -404,6 +425,7 @@ export function WorkerDetails({
           <p className="text-sm text-muted-foreground">No shared devices or accounts assigned.</p>
         )}
       </div>
+      <FleetDesktop worker={worker} data={data} service={controls.service} />
       <FleetAgent key={worker.id} worker={worker} service={controls.service} now={data.now} />
       {ask &&
         allowed(

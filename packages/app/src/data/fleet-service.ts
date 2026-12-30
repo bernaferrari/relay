@@ -14,6 +14,7 @@ import { productClientForPlatform } from "./product-client";
 export type FleetService = {
   webRole?: FleetRole;
   permissions?: string[];
+  desktop?: { workers: string[]; request(worker: string, revision: number): Promise<string> };
   inspect?(focus: FleetFocus): Promise<FleetInspection>;
   manage?(change: FleetChange): Promise<{ code: string; expiresAt: number } | undefined>;
   cases?(jobId: string, index: number, digest: string): Promise<FleetCaseResults>;

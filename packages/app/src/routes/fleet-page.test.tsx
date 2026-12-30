@@ -232,6 +232,7 @@ it("keeps planning available without a coordinator and exports the reviewed work
   expect(text()).toContain("Use 7 Macs to cover one offline worker.");
   const [tests, machines, , minutes] =
     document.querySelectorAll<HTMLInputElement>('input[type="number"]');
+  if (!tests || !machines || !minutes) throw Error("Missing planning controls");
   expect(tests.value).toBe("800");
   await input(machines, "0");
   expect(text()).toContain("No capacity");
@@ -620,3 +621,24 @@ function fixtureJobsForChart(): FleetJob {
     ],
   };
 }
+
+it("confirms a verified failure subset separately from a full rerun", async () => {
+  const snapshot = sample();
+  const job = snapshot.jobs[0]!;
+  job.status = "failed";
+  job.failedRerunTests = 2;
+  job.shards[1] = { ...job.shards[1]!, state: "failed", passedTests: 778 };
+  const { command } = await mount("operator", "?view=runs&item=current", snapshot);
+  expect(button("Rerun all (800)", detail())).toBeDefined();
+  await click(button("Rerun failures (2)", detail()));
+  expect(dialog().textContent).toContain("entire serial groups");
+  expect(command).not.toHaveBeenCalled();
+  await click(button("Rerun failures", dialog()));
+  expect(command).toHaveBeenCalledExactlyOnceWith({
+    action: "rerun",
+    scope: "failed",
+    jobId: job.id,
+    digest: job.digest,
+    requestId: expect.any(String),
+  });
+});

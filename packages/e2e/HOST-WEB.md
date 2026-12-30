@@ -152,6 +152,55 @@ Use [the Mac agent guide](deploy/mac-agents/README.md) to pair a paused worker, 
 
 Use [the operations guide](deploy/operations/README.md) to run the local fault rehearsal and set up CI checks and scheduled health reports.
 
+### Open a paused Mac in your desktop gateway
+
+This optional handoff connects Fleet Web to an existing company HTTPS desktop gateway. The gateway must authenticate each user independently, enforce per-Mac access and handle viewing, input and session expiry. Relay does not stream a desktop, forward credentials or lock out other users. A person with a saved link can go directly to the gateway, so enforce the access policy there as well.
+
+In the hosted workspace with `access` set to `operator`, add a static allowlist of one URL per worker. Use a separate hostname from every Fleet site. Use a stable SSO landing path without tokens, credentials, query parameters, encoded delimiters or fragments. Each worker and URL must be unique within the workspace.
+
+```json
+{
+  "desktopGateways": [
+    { "worker": "mac-west", "url": "https://desktops.example.test/macs/west" },
+    { "worker": "mac-east", "url": "https://desktops.example.test/macs/east" }
+  ]
+}
+```
+
+Add an explicit rule to the appropriate provider. The `desktop` permission is available to operators and administrators only. Neither role includes it by default. This example grants only handoff access in addition to basic viewing. Use it alongside existing rules to grant other actions separately.
+
+```json
+{ "role": "operator", "group": "qa-desktop-team", "permissions": ["desktop"] }
+```
+
+1. In **Fleet → Workers**, have an administrator pause the worker. Let current work finish and wait for the worker process to stop. A managed Mac needs a recent agent heartbeat and no pairing in progress. Resolve holds separately.
+2. Select **Open desktop** and confirm. The browser sends a same-origin POST with the observed control revision. Fleet checks your session and the current coordinator state and records the decision before giving the browser the configured URL. The audit log records the actor and worker without the destination. No worker process starts.
+3. The same tab opens the company gateway. Sign in there and coordinate with other operators before taking control. End that session, leave the Mac in its expected test state, then have an administrator explicitly enable the worker. Relay never resumes automation on tab close. Another administrator can still enable it during a session.
+
+For a dry run, use `pnpm test:fleet:web`. The browser test intercepts the fixture destination locally and checks that Fleet sends no session cookie or referrer to it. No real remote gateway is contacted.
+
+### Sync reviewed screenshots to Fleet
+
+For automatic delivery after review, choose a private staging directory on the worker and a separate, existing local or mounted Fleet `mediaRoot`. Both directories must be private to the publisher account, support hard links and live outside the project and receipts. Use distinct roots per workspace. Keep the stage inaccessible to untrusted jobs. The sync process trusts whoever can write approval records there. A hash detects changed bytes and cannot authenticate the reviewer.
+
+After checking **every screenshot in the batch**, stage the approved content.
+
+```sh
+umask 077
+pnpm e2e:host:media --project "$PROJECT" --run "$RECEIPT_DIR" --index 1 \
+  --stage-screenshots --reviewed --out "$HOME/reviewed-stage"
+```
+
+On the publisher host, use the canonical absolute paths to the two directories. Omit `--watch` for one pass, or supervise this command for continuous delivery.
+
+```sh
+pnpm e2e:host:media --sync-approved "$HOME/reviewed-stage" --out "$MEDIA_ROOT" --watch
+```
+
+The publisher polls every 15 seconds for approval records. It never opens raw runner output. Each record binds the plan, verified report and exact PNG or JPEG digests. Only images marked fully redacted can enter staging. Review remains necessary because the runner can miss sensitive content. Logs and videos stay out of this sync. Each pass handles up to eight batches, with at most 128 images, 8 MiB per image and 64 MiB per batch. A corrupt or conflicting file leaves its approval pending and increments `failed` in the counts. Inspect the stage and destination before retrying. A one-shot pass exits with status 2 on failures.
+
+Successful delivery marks the approval as sent. It will not recreate a copy later removed by gateway retention. Treat both locations as sensitive. Configure retention for staged images, approval records and served copies separately. The gateway continues to require the report, matching hashes and both `investigate` and `media` permissions. No upload endpoint or external storage service is added.
+
 ## Build a portable release
 
 From a trusted checkout with dependencies installed, run the following on a build machine.
@@ -219,11 +268,21 @@ Pin a reviewed base image digest with `--build-arg NODE_IMAGE=...` for repeatabl
 
 Use the [private Compute Engine and Cloud SQL setup](HOST-GOOGLE-CLOUD.md) for the coordinator. Run Fleet Web as the Linux service on a private VM reachable through your lab network. Its identity does not need Cloud SQL access. Permit private HTTPS from the gateway to the coordinator and outbound HTTPS to the trusted issuer's discovery, token and signing-key endpoints. A VM without an external address may use [Cloud NAT](https://docs.cloud.google.com/nat/docs/overview) or your organization's approved egress path. Browser clients must be able to reach both the provider and the gateway callback. Workers remain on the Macs.
 
+## Repeat failed tests
+
+Open **Fleet → Runs** and select a completed run. Operators with the `rerun` permission can choose **Rerun failures** when the coordinator has verified a smaller set of failed tests. The count includes every member of a failed serial group. Required setup runs again. **Rerun all** repeats the entire selection in the current run. When only the full selection is available the button reads **Rerun tests**.
+
+Both options can change app data, accounts or devices. Review the selection before confirming. A failure rerun keeps the same project, build, runner and time budget. It gets its own selection digest and never changes the original release verdict. A successful subset only proves the cases it ran. Submit a fresh full plan for a new release decision.
+
+Relay rechecks the retained reports before selecting failures. Incomplete runs, runner and cleanup errors, expired evidence and unresolved worker holds do not qualify. Workers derive literal title filters from the pinned local inventory. If duplicate titles, changed IDs or serial grouping select a different set, launch stops before any test runs. Use distinct full test titles and keep secrets out of them. Workers pass the filter to the local E2E command. Update the coordinator, gateway and workers together before using this feature.
+
+Each source has one successor. Repeating the same request returns the existing run, including after a coordinator restart. A conflicting request to switch scope is rejected. Follow **View rerun** to inspect the successor.
+
 ## Verify before enabling team access
 
 Run `pnpm test:fleet:web` from the repository root with OpenSSL and a supported Chromium browser installed. The browser test uses loopback HTTPS, signed test issuers and a disposable coordinator. It exercises both sign-in choices, access levels, a live rerun, outage handling, expiry and automated accessibility checks. Verify the real deployment separately.
 
 - From an allowed client, check `curl --fail https://qa.example.test/health` for `{"ok":true}`. This checks the gateway process. Confirm actual coordinator access after login.
 - In a private browser window, confirm a signed-out `GET /api/status` is denied. Check a user outside the access rules, a viewer and an operator separately. Verify that reloading preserves the session and that signing out closes access.
-- Run an offline rehearsal or a reviewed smoke test. Check that new worker activity reaches the browser without reloading and that a viewer cannot trigger a rerun. Test an operator rerun only on a plan safe to repeat. A rerun executes the entire original selection with the pinned build, creates a linked run and preserves the original verdict. Repeated requests for the same source point at the same successor. To run again, use the latest run.
+- Run an offline rehearsal or a reviewed smoke test. Check that new worker activity reaches the browser without reloading and that a viewer cannot trigger a rerun. Test an operator rerun only on a plan safe to repeat. Verify that the linked run covers the selection you confirmed and preserves the original verdict.
 - If progress stops, check proxy buffering and the `/api/live` connection. If login fails, check the exact issuer, registered callback, client authentication method, group scopes and verified claims. Avoid sharing cookies, callback parameters or tokens in support tickets.

@@ -4,3 +4,4 @@ export * from "./fleet-availability.js";
 
 export * from "./fleet-inspection.js";
 export * from "./fleet-forecast.js";
+export * from "./fleet-desktop.js";

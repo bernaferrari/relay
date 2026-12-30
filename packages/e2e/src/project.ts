@@ -3,6 +3,7 @@ import { pinnedRunnerVersion } from "./runner-version.js";
 import { readFile, realpath } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { spawn } from "node:child_process";
+import { attachProjectMap, readProjectMap, type DeclaredStep } from "./project-map.js";
 
 export async function pinnedE2EProject(
   projectRoot: string,
@@ -26,7 +27,32 @@ export type DiscoveredE2ETest = {
   agent: string;
   disposition: "run" | "skip";
   source?: { file: string; line: number; column: number };
+  mapSteps?: DeclaredStep[];
+  captureSteps?: true;
+  background?: true;
+  desktopTrace?: true;
 };
+
+// Per-launch options are never inherited by the next run, a
+// different project, or inventory collection from the service's parent shell.
+export function projectEnvironment(
+  source: NodeJS.ProcessEnv,
+  captureSteps?: true,
+  background?: true,
+): NodeJS.ProcessEnv {
+  if (background && captureSteps)
+    throw Error(
+      "Background runs cannot capture screenshots. Covered windows can show stale images.",
+    );
+  const env: NodeJS.ProcessEnv = { ...source, E2E_TELEMETRY_DISABLED: "1" };
+  delete env.RELAY_E2E_TRACE;
+  delete env.RELAY_E2E_SWIFT_LEASE;
+  if (captureSteps === true) env.RELAY_E2E_CAPTURE_STEPS = "1";
+  else delete env.RELAY_E2E_CAPTURE_STEPS;
+  if (background === true) env.RELAY_E2E_BACKGROUND = "1";
+  else delete env.RELAY_E2E_BACKGROUND;
+  return env;
+}
 
 // Allow long generated case names and paths (the runner repeats each in its
 // source, title, and identity). Still bound collection before JSON parsing.
@@ -38,8 +64,18 @@ export async function discoverE2EProject(
   configFile: string,
   signal: AbortSignal,
   selection?: readonly ["--grep", string, "--target", string, "--", string],
+  captureSteps?: true,
+  background?: true,
 ) {
   const { root, executable } = await pinnedE2EProject(projectRoot);
+  signal.throwIfAborted();
+  const map = await readProjectMap(root);
+  if (captureSteps && !map?.captureSteps)
+    throw Error("This project no longer supports step screenshots. Refresh tests.");
+  // Discovery checks for any opt-in. The complete current inventory then
+  // determines whether every selected test supports this particular launch.
+  if (background && (!map || ![...map.journeys.values()].some((path) => path.background)))
+    throw Error("This project no longer supports background runs. Refresh tests.");
   signal.throwIfAborted();
   const output = await new Promise<string>((done, reject) => {
     const child = spawn(
@@ -48,7 +84,7 @@ export async function discoverE2EProject(
       {
         cwd: root,
         stdio: ["ignore", "pipe", "pipe"],
-        env: { ...process.env, E2E_TELEMETRY_DISABLED: "1" },
+        env: projectEnvironment(process.env, captureSteps, background),
       },
     );
     const chunks: Buffer[] = [];
@@ -99,5 +135,6 @@ export async function discoverE2EProject(
       throw new Error("Invalid upstream Test inventory");
     ids.add(pair.id);
   }
-  return parsed.pairs as DiscoveredE2ETest[];
+  // A filtered CLI selection cannot establish uniqueness across the project.
+  return attachProjectMap(parsed.pairs, selection ? undefined : map);
 }

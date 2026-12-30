@@ -36,6 +36,7 @@ export function verifyPlan(plan: FleetPlan, digest: string) {
     !hash(plan.projectDigest) ||
     !hash(plan.artifactDigest) ||
     !hash(plan.inventoryDigest) ||
+    (plan.failureSource !== undefined && (plan.version !== 1 || !hash(plan.failureSource))) ||
     fingerprint(plan) !== digest ||
     !Number.isInteger(plan.machines) ||
     plan.machines < 1 ||
@@ -288,8 +289,8 @@ export function inspect(
       (run.specVersion !== "0.1" || !run.summary || !run.serialGroups)) ||
     run.runner.name !== "e2e" ||
     run.runner.version !== plan.runner ||
-    run.shard?.index !== shard.index ||
-    run.shard.total !== plan.shards.length ||
+    run.shard?.index !== (plan.failureSource ? 1 : shard.index) ||
+    run.shard.total !== (plan.failureSource ? 1 : plan.shards.length) ||
     run.merge !== undefined ||
     run.carried !== undefined ||
     run.explore !== undefined ||

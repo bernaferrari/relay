@@ -1,0 +1,307 @@
+{
+  "captureSteps": true,
+  "desktopTrace": true,
+  "routes": {
+    "sidebar": {
+      "from": "Sidebar",
+      "action": "Check project navigation",
+      "to": "Sidebar",
+      "check": "New Chat and New Project are visible and enabled."
+    },
+    "pinnedProject": {
+      "from": "Sidebar",
+      "action": "Find the saved demo",
+      "to": "Sidebar",
+      "check": "The exact project pinned for this Mac is available in the sidebar."
+    },
+    "composerControls": {
+      "from": "Composer",
+      "action": "Verify composer controls",
+      "to": "Composer",
+      "check": "The prompt, workspace and environment controls are enabled. An empty message cannot be sent."
+    },
+    "newChat": {
+      "from": "Sidebar",
+      "action": "Open New Chat",
+      "to": "Composer",
+      "check": "The prompt is blank and there is no transcript."
+    },
+    "draft": {
+      "from": "Sidebar",
+      "action": "Open New Project",
+      "to": "Project draft",
+      "check": "The name is empty and repositories are optional."
+    },
+    "nameDraft": {
+      "from": "Project draft",
+      "action": "Name the draft",
+      "to": "Named draft",
+      "check": "The field contains the temporary name."
+    },
+    "cancel": {
+      "from": "Named draft",
+      "action": "Discard the draft",
+      "to": "Sidebar",
+      "check": "The dialog closes without adding a project."
+    },
+    "dismiss": {
+      "from": "Project draft",
+      "action": "Close the blank draft",
+      "to": "Sidebar",
+      "check": "The Projects section is available again."
+    },
+    "picker": {
+      "from": "Composer",
+      "action": "Open the workspace picker",
+      "to": "Workspaces",
+      "check": "Search and Start from scratch are available."
+    },
+    "scratch": {
+      "from": "Workspaces",
+      "action": "Start from scratch",
+      "to": "Scratch chat",
+      "check": "The composer shows a scratch workspace with no branch."
+    },
+    "openEnvironments": {
+      "from": "Scratch chat",
+      "action": "Open environments",
+      "to": "Environments",
+      "check": "Both Cloud and This Mac are available."
+    },
+    "useCloud": {
+      "from": "Environments",
+      "action": "Choose Cloud",
+      "to": "Cloud composer",
+      "check": "Cloud and a remote operating system are visible."
+    },
+    "platforms": {
+      "from": "Cloud composer",
+      "action": "Inspect cloud platforms",
+      "to": "Operating systems",
+      "check": "Ubuntu, macOS and Windows are offered."
+    },
+    "leavePlatforms": {
+      "from": "Operating systems",
+      "action": "Dismiss the platform menu",
+      "to": "Cloud composer",
+      "check": "The same platform remains selected."
+    },
+    "leaveCloud": {
+      "from": "Cloud composer",
+      "action": "Reopen environments",
+      "to": "Environments",
+      "check": "The local option is available."
+    },
+    "useLocal": {
+      "from": "Environments",
+      "action": "Choose This Mac",
+      "to": "Local composer",
+      "check": "The cloud platform and branch controls are absent."
+    },
+    "localIsolation": {
+      "from": "Local composer",
+      "action": "Check the local workspace",
+      "to": "Local composer",
+      "check": "The scratch prompt is blank with no transcript or repository."
+    },
+    "empty": {
+      "from": "Project draft",
+      "action": "Verify Empty Workspace",
+      "to": "Empty draft",
+      "check": "The draft explicitly names Empty Workspace and has no name."
+    },
+    "nameProject": {
+      "from": "Empty draft",
+      "action": "Enter the project name",
+      "to": "Named project",
+      "check": "The unique demo name and Empty Workspace are still selected."
+    },
+    "create": {
+      "from": "Named project",
+      "action": "Create the empty project",
+      "to": "Project",
+      "check": "The dialog closes and the new project appears in the sidebar."
+    },
+    "projectReady": {
+      "from": "Project",
+      "action": "Check the project workspace",
+      "to": "Project composer",
+      "check": "The new empty project is open with a blank prompt."
+    },
+    "projectCloud": {
+      "from": "Project composer",
+      "action": "Confirm Cloud selection",
+      "to": "Cloud project",
+      "check": "Cloud is selected for the demo project."
+    },
+    "compose": {
+      "from": "Cloud project",
+      "action": "Enter the telemetry challenge",
+      "to": "Prepared request",
+      "check": "The exact synthetic input is ready in the project composer."
+    },
+    "send": {
+      "from": "Prepared request",
+      "action": "Send one request",
+      "to": "Transcript",
+      "check": "The project transcript contains the exact request."
+    },
+    "result": {
+      "from": "Transcript",
+      "action": "Verify the computed answer",
+      "to": "Verified answer",
+      "check": "The reply matches the locally calculated result and the unique run ID."
+    },
+    "reopenProject": {
+      "from": "Composer",
+      "action": "Return to the demo project",
+      "to": "Project",
+      "check": "The same project is open again."
+    },
+    "reopenChat": {
+      "from": "Project",
+      "action": "Check the saved request",
+      "to": "Transcript",
+      "check": "The transcript contains this run’s exact request."
+    },
+    "projectRepositories": {
+      "from": "Project draft",
+      "action": "Open the repository picker",
+      "to": "Project repositories",
+      "check": "The picker is open. The name field and Create Project action are hidden."
+    },
+    "leaveRepositories": {
+      "from": "Project repositories",
+      "action": "Return to the blank project",
+      "to": "Project draft",
+      "check": "Escape returns to the draft with an empty name and an enabled Close button."
+    },
+    "reopenPicker": {
+      "from": "Scratch chat",
+      "action": "Reopen the workspace picker",
+      "to": "Workspaces",
+      "check": "Workspace search and the scratch option are still available."
+    },
+    "dismissPicker": {
+      "from": "Workspaces",
+      "action": "Dismiss the workspace picker",
+      "to": "Scratch chat",
+      "check": "Escape preserves the scratch workspace, the empty prompt and the absence of a branch."
+    },
+    "revisitLocal": {
+      "from": "Local composer",
+      "action": "Reopen the local environment menu",
+      "to": "Environments",
+      "check": "The Cloud and This Mac options are both available from the local composer."
+    },
+    "dismissEnvironment": {
+      "from": "Environments",
+      "action": "Dismiss the environment menu",
+      "to": "Local composer",
+      "check": "Escape keeps This Mac selected without exposing a cloud platform."
+    },
+    "cloudIsolation": {
+      "from": "Cloud composer",
+      "action": "Check the empty cloud workspace",
+      "to": "Cloud composer",
+      "check": "Cloud offers a platform for the scratch workspace without a branch, transcript or unsent message."
+    },
+    "leaveConversation": {
+      "from": "Verified answer",
+      "action": "Open a fresh chat after review",
+      "to": "Composer",
+      "check": "Neither the previous request nor its answer appears in the new blank chat."
+    }
+  },
+  "journeys": {
+    "cancel": {
+      "title": "Projects · Cancel a draft",
+      "steps": ["draft", "nameDraft", "cancel", "draft", "dismiss"]
+    },
+    "workspace": {
+      "title": "Projects · Select a scratch workspace",
+      "steps": ["newChat", "picker", "scratch"]
+    },
+    "cloud": {
+      "title": "Cloud Agents · Switch environments",
+      "steps": [
+        "newChat",
+        "picker",
+        "scratch",
+        "openEnvironments",
+        "useCloud",
+        "platforms",
+        "leavePlatforms",
+        "leaveCloud",
+        "useLocal"
+      ]
+    },
+    "local": {
+      "title": "Cloud Agents · Check local isolation",
+      "steps": ["newChat", "picker", "scratch", "openEnvironments", "useLocal", "localIsolation"]
+    },
+    "create": {
+      "title": "Projects · Create an empty project",
+      "steps": ["empty", "nameProject", "create"]
+    },
+    "send": {
+      "title": "Cloud Agents · Verify a telemetry result",
+      "steps": ["projectReady", "projectCloud", "compose", "send", "result"]
+    },
+    "reopen": {
+      "title": "Projects · Reopen the cloud conversation",
+      "steps": ["newChat", "reopenProject", "reopenChat", "result"]
+    },
+    "composer": {
+      "title": "Cloud Agents · Check the blank composer",
+      "steps": ["sidebar", "newChat", "composerControls"],
+      "background": true
+    },
+    "saved": {
+      "title": "Projects · Find the saved demo",
+      "steps": ["sidebar", "pinnedProject"],
+      "background": true
+    },
+    "blankProject": {
+      "title": "Projects · Dismiss the repository picker",
+      "steps": ["draft", "projectRepositories", "leaveRepositories", "dismiss"]
+    },
+    "dismissPicker": {
+      "title": "Projects · Dismiss the workspace picker",
+      "steps": ["newChat", "picker", "scratch", "reopenPicker", "dismissPicker"]
+    },
+    "dismissEnvironment": {
+      "title": "Cloud Agents · Keep the local environment on Escape",
+      "steps": [
+        "newChat",
+        "picker",
+        "scratch",
+        "openEnvironments",
+        "useLocal",
+        "revisitLocal",
+        "dismissEnvironment",
+        "localIsolation"
+      ]
+    },
+    "cloudReturn": {
+      "title": "Cloud Agents · Round trip between local and cloud",
+      "steps": [
+        "newChat",
+        "picker",
+        "scratch",
+        "openEnvironments",
+        "useLocal",
+        "revisitLocal",
+        "useCloud",
+        "cloudIsolation",
+        "leaveCloud",
+        "useLocal",
+        "localIsolation"
+      ]
+    },
+    "freshAfterReview": {
+      "title": "Projects · Isolate a fresh chat from the saved conversation",
+      "steps": ["newChat", "reopenProject", "reopenChat", "result", "leaveConversation"]
+    }
+  }
+}

@@ -26,7 +26,7 @@ import { openHostStorage } from "./host-storage.js";
 
 // Repeat locally with RELAY_HOST_TEST_CYCLES=25. No GUI or existing database
 // is touched. A write outside the checkout witnesses every test invocation.
-async function harness(t: TestContext) {
+async function harness(t: TestContext, serial = false) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "relay-endurance-")));
   const project = join(root, "project"),
     artifact = join(root, "fixture"),
@@ -63,17 +63,45 @@ async function harness(t: TestContext) {
     import {test,expect} from "e2e";
     import {appendFileSync,writeFileSync,existsSync} from "node:fs";
     import {join} from "node:path";
+    ${
+      serial
+        ? `
+      const log = ${JSON.stringify(log)};
+      const note = name => appendFileSync(log,name+"\\n");
+      test("independent",async()=>note("outside"));
+      test.describe("serial [1].*", {serial:true}, ()=>{
+        test("prepare",async()=>note("prepare"));
+        test("fails once",async()=>{
+          note("body");
+          const marker=log+".marker";
+          const first=!existsSync(marker);
+          writeFileSync(marker,"ready");
+          expect(first).toBe(false);
+        });
+        test("continue",async()=>note("continue"));
+      });
+    `
+        : `
     test("clean workspace",async()=>{
       const profile=process.env.RELAY_FLEET_USER_DATA;
       appendFileSync(${JSON.stringify(log)},profile+"\\n");
       expect(existsSync(join(profile,"state"))).toBe(false);
       writeFileSync(join(profile,"state"),"fixture");
     });
+    `
+    }
   `,
   );
   const common = { project, artifact, target: rehearsalTarget, trust: "trusted-project" as const };
   const run = join(root, "plan");
-  await createFleet({ ...common, run, machines: 1, batch: 1, minutes: 5, estimateSeconds: 1 });
+  await createFleet({
+    ...common,
+    run,
+    machines: 1,
+    batch: serial ? 4 : 1,
+    minutes: 5,
+    estimateSeconds: 1,
+  });
   const template = await readPlan(run);
   await initHost({ dir, workers: 1, targets: [common.target], port: 8790 });
   const settings = await readHostConfig(join(dir, "server.json"));
@@ -339,4 +367,42 @@ test("a worker killed on launch is fenced after lease expiry and a coordinator r
   const reviewed = await lab.status();
   assert.equal(reviewed.jobs[0]?.status, "blocked");
   assert.equal(reviewed.workers[0]?.draining, true);
+});
+
+test("a failed serial group reruns as a unit, keeping independent passes out of the recovery", async (t) => {
+  const lab = await harness(t, true);
+  await lab.submit("serial");
+  const first = await workHost(lab.service.worker, lab.input);
+  assert.equal(first.failed, 1);
+  const source = (await lab.status()).jobs[0]!;
+  assert.equal(source.status, "failed");
+  assert.equal(source.tests, 4);
+  assert.equal(source.failedRerunTests, 3);
+  const request = {
+    action: "rerun" as const,
+    scope: "failed" as const,
+    jobId: source.id,
+    digest: source.digest,
+    requestId: randomUUID(),
+  };
+  const child = await lab.service.operator<{ jobId: string }>(request);
+  await lab.restart();
+  assert.deepEqual(await lab.service.operator(request), child);
+  const retried = await workHost(lab.service.worker, lab.input);
+  assert.equal(retried.failed, 0);
+  const jobs = (await lab.status()).jobs;
+  const retry = jobs.find((j) => j.id === child.jobId)!;
+  assert.equal(retry.status, "passed");
+  assert.equal(retry.tests, 3);
+  assert.equal(retry.failureSubset, true);
+  assert.notEqual(retry.selectionDigest, source.selectionDigest);
+  assert.equal(jobs.find((j) => j.id === source.id)?.status, "failed");
+  assert.deepEqual((await readFile(lab.log, "utf8")).trim().split("\n"), [
+    "outside",
+    "prepare",
+    "body",
+    "prepare",
+    "body",
+    "continue",
+  ]);
 });

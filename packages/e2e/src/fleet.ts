@@ -69,7 +69,7 @@ type WorkerInputs = Inputs & {
     index: number;
     digest: string;
     environment: NodeJS.ProcessEnv;
-    discover: () => Promise<{ inventoryDigest: string; idsDigest: string }>;
+    discover: () => Promise<{ inventoryDigest: string; idsDigest: string; grep?: string }>;
     beforeLaunch: () => Promise<void>;
   };
   slot: number;
@@ -262,8 +262,8 @@ async function reserve<T>(directory: string, fn: () => Promise<T>, heartbeat = f
 
 async function workerDiscovery(options: WorkerInputs, artifact: string) {
   if (options.host) {
-    const { inventoryDigest, idsDigest } = await options.host.discover();
-    return { inventoryDigest, shardDigest: () => Promise.resolve(idsDigest) };
+    const { inventoryDigest, idsDigest, grep } = await options.host.discover();
+    return { inventoryDigest, grep, shardDigest: () => Promise.resolve(idsDigest) };
   }
   const { project, target } = options;
   const inventory = await projectInventory(project, target, artifact);
@@ -294,6 +294,7 @@ export async function workFleet(options: WorkerInputs) {
   )
     throw Error("Wrong coordinator shard or plan.");
   await options.verifyDispatch?.(planDigest);
+  if (plan.failureSource && !host) throw Error("Failure reruns require a coordinator grant.");
   if (target !== plan.target || !Number.isInteger(slot) || slot < 1 || slot > plan.machines)
     throw new Error("Wrong target or machine slot");
   signal.throwIfAborted();
@@ -332,7 +333,10 @@ export async function workFleet(options: WorkerInputs) {
         }
         const artifact = await realpath(options.artifact);
         const discovery = await workerDiscovery(options, artifact);
-        if (discovery.inventoryDigest !== plan.inventoryDigest)
+        if (
+          !!discovery.grep !== !!plan.failureSource ||
+          discovery.inventoryDigest !== plan.inventoryDigest
+        )
           throw new Error("Local E2E selection changed");
         let completed = 0,
           failed = 0;
@@ -390,8 +394,9 @@ export async function workFleet(options: WorkerInputs) {
             args: [
               "--target",
               target,
+              ...(discovery.grep ? ["--grep", discovery.grep] : []),
               "--shard",
-              shard.index + "/" + total,
+              discovery.grep ? "1/1" : shard.index + "/" + total,
               "--workers",
               "1",
               "--retries",

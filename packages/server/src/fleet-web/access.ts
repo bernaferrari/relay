@@ -14,6 +14,7 @@ export type WebConfig = FleetEndpoint & {
   stateDirectory?: string;
   auditDays?: number;
   mediaRoot?: string;
+  desktopGateways?: { worker: string; url: string }[];
 };
 export type AuditEntry = {
   action: string;

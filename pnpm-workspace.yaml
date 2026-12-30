@@ -2,6 +2,7 @@ packages:
   - "packages/*"
 
 allowBuilds:
+  "agent-desktop@1.4.1": true
   esbuild: true
   electron: true
   electron-winstaller: true

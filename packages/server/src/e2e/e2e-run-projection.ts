@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, copyFile, readFile, link } from "node:fs/promises";
 import { join } from "node:path";
 import type { FinishedRun } from "@relay/e2e";
+import { stepParents } from "./e2e-step-parents.js";
 import type { importFinishedRun } from "@relay/e2e";
 import {
   importedRunEvidence,
@@ -55,6 +56,7 @@ export async function projectE2ERuns(input: {
             harness: "e2e",
             sourceProjectId: input.sourceProjectId,
             runnerVersion: report.run.runner.version,
+            stepParentsSaved: true,
             upstreamRunId: report.run.id,
             resultId: owner.id,
             reportHash: imported.receipt.reportHash,
@@ -161,6 +163,9 @@ export async function projectE2ERuns(input: {
               },
             });
         }
+        const parents = stepParents(
+          "steps" in attempt ? [attempt.steps] : attempt.members.map((member) => member.steps),
+        );
         for (const step of attemptSteps) {
           const stepFrames = framesByStep.get(step.id) ?? [];
           steps.push({
@@ -181,6 +186,7 @@ export async function projectE2ERuns(input: {
               status: step.status,
               api: step.api,
               label: step.label,
+              ...(parents.has(step.id) ? { parentStepId: parents.get(step.id) } : {}),
               ...(step.error ? { error: step.error } : {}),
               source: step.source,
             }),

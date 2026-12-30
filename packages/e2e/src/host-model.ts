@@ -21,6 +21,8 @@ export type HostJob = {
   learnedTests?: number;
   reserveMs?: number;
   rerunOf?: string;
+  failedRerunTests?: number;
+  failureSubset?: true;
   rerunJobId?: string;
   rerunBlocked?: "restored";
   selectionDigest?: string;
@@ -73,7 +75,7 @@ export type HostAction =
   | { action: "status" | "events"; jobId?: string }
   | { action: "timing"; name: string; target: string; projectDigest: string }
   | { action: "cases"; jobId: string; index: number; digest: string }
-  | { action: "rerun"; jobId: string; digest: string; requestId: string }
+  | { action: "rerun"; jobId: string; digest: string; requestId: string; scope?: "failed" }
   | {
       action: "review";
       id: string;

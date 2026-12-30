@@ -20,7 +20,7 @@ export async function handleE2EProjectRoute(input: {
   try {
     if (pathname === "/e2e/projects") {
       if (method === "GET") {
-        json(response, 200, await service.list());
+        json(response, 200, await service.list(scope));
         return true;
       }
       if (method === "POST") {
@@ -54,15 +54,29 @@ export async function handleE2EProjectRoute(input: {
           ...((await parseJsonBody(input.request)) as object),
           projectId,
         });
-        json(response, 202, { execution: await service.run(body.projectId, body.testId, scope) });
+        json(response, 202, {
+          execution: await service.run(body.projectId, body.testId, scope, body),
+        });
         return true;
       }
+    }
+    const video = /^\/e2e\/executions\/([a-zA-Z0-9-]+)\/videos\/([a-f0-9]{64})$/.exec(pathname);
+    if (video && method === "GET") {
+      const bytes = await service.movie(video[1]!, video[2]!, scope);
+      response.writeHead(200, {
+        "Content-Type": "video/mp4",
+        "Content-Length": bytes.length,
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+      });
+      response.end(bytes);
+      return true;
     }
     const e = /^\/e2e\/executions\/([^/]+)(?:\/(cancel|import))?$/.exec(pathname);
     if (e) {
       const executionId = decodeURIComponent(e[1]!);
       if (!e[2] && method === "GET") {
-        json(response, 200, { execution: await service.execution(executionId) });
+        json(response, 200, { execution: await service.execution(executionId, scope) });
         return true;
       }
       if (e[2] && method === "POST") {
@@ -70,7 +84,7 @@ export async function handleE2EProjectRoute(input: {
         json(response, 200, {
           execution:
             e[2] === "cancel"
-              ? await service.cancel(executionId)
+              ? await service.cancel(executionId, scope)
               : await service.retryImport(executionId, scope),
         });
         return true;

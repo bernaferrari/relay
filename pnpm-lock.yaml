@@ -549,9 +549,18 @@ importers:
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12
+      '@types/pngjs':
+        specifier: ^6.0.5
+        version: 6.0.5
+      agent-desktop:
+        specifier: 1.4.1
+        version: 1.4.1
       e2e:
         specifier: 0.26.1
         version: 0.26.1(@ai-sdk/anthropic@4.0.128(zod@4.6.7))(@ai-sdk/google@4.0.149(zod@4.6.7))(@ai-sdk/openai-compatible@3.0.112(zod@4.6.7))(@ai-sdk/openai@4.0.144(zod@4.6.7))(ai@7.1.20(zod@4.6.7))
+      pngjs:
+        specifier: ^7.0.0
+        version: 7.0.0
       tsx:
         specifier: ^4.23.16
         version: 4.23.16
@@ -3476,6 +3485,13 @@ packages:
   agent-base@7.1.4:
     resolution: {integrity: sha512-MnA+YT8fwfJPgBx3m60MNqakm30XOkyIoH1y6huTQvC0PwZG7ki8NacLBcrPbNoo8vEZy7Jpuk7+jMO+CUovTQ==}
     engines: {node: '>= 14'}
+
+  agent-desktop@1.4.1:
+    resolution: {integrity: sha512-LgqsrBxJlaSb7cFoBL1O5zKJLeCCUJ9h7geFGKCAAAlSKINBwvHy41aZGlTLJiKB2D9igg1T3PbbKt/TPa7Yaw==}
+    engines: {node: '>=18'}
+    cpu: [arm64, x64]
+    os: [darwin, win32, linux]
+    hasBin: true
 
   agent-device@0.21.45:
     resolution: {integrity: sha512-23JuSUoJpqiP3935W38CsxmUqEGpiYp9/HxQK019GXlbAqqHH7youuPO8z0xcMLdw6YHQct36S1q/3T15YYZyA==}
@@ -8585,6 +8601,8 @@ snapshots:
   acorn@8.19.2: {}
 
   agent-base@7.1.4: {}
+
+  agent-desktop@1.4.1: {}
 
   agent-device@0.21.45(ai@7.1.20(zod@4.6.7)):
     optionalDependencies:

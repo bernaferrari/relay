@@ -1,8 +1,20 @@
 {
   "extends": "./tsconfig.json",
-  "compilerOptions": { "rootDir": ".", "noEmit": true },
+  "compilerOptions": {
+    "rootDir": ".",
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true
+  },
   "include": [
     "desktop/*.ts",
+    "examples/cursor-ide/**/*.ts",
+    "examples/cursor-ide-live/**/*.ts",
+    "scripts/ide-showcase.ts",
+    "scripts/ide-review-page.test.ts",
+    "scripts/ide-showcase.test.ts",
+    "scripts/change-plan.ts",
+    "scripts/desktop-benchmark.ts",
     "scripts/cycle.ts",
     "scripts/suite.ts",
     "scripts/audit.ts",

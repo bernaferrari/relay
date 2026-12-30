@@ -9,10 +9,12 @@ export type Assignment = HostShard & {
   slot?: number;
   priority: number;
   receipt?: Receipt;
+  repeatableFailure?: boolean;
 };
 export type Job = Omit<HostJob, "shards"> & {
   shards: Assignment[];
   epoch?: string;
+  rerunScope?: "failed";
   machines: number;
   projectDigest: string;
   artifactDigest: string;
@@ -47,6 +49,15 @@ export function summary(job: Job, epoch?: string): HostJob {
     reserveMs: job.reserveMs,
     learnedTests: job.learnedTests,
     rerunOf: job.rerunOf,
+    ...(job.failureSubset && { failureSubset: true }),
+    ...(job.status === "failed" &&
+      job.shards.every(
+        (s) =>
+          progress(job, s).passedTests !== undefined &&
+          (s.state === "passed" || s.repeatableFailure),
+      ) && {
+        failedRerunTests: job.shards.reduce((n, s) => n + s.tests - s.passedTests!, 0),
+      }),
     rerunJobId: job.rerunJobId,
     rerunBlocked: job.epoch === epoch ? undefined : "restored",
     selectionDigest: job.selectionDigest,

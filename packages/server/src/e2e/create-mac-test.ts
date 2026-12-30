@@ -130,7 +130,9 @@ export async function createMacTestProject(folder: string, input: MacTest) {
     for (const file of [
       "browser.ts",
       "browser-sign-in.ts",
-      ...(embedded ? ["engine.ts", "accessibility.swift"] : []),
+      ...(embedded
+        ? ["engine.ts", "agent-desktop.ts", "trace.ts", "helper-lease.ts", "accessibility.swift"]
+        : []),
     ]) {
       const folder = !packaged && file === "browser-sign-in.ts" ? join(driver, "../src") : driver;
       await write("driver/" + file, await readFile(join(folder, file), "utf8"));
