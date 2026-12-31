@@ -18,6 +18,7 @@ type Row = Pick<SemanticNode, "role" | "testId" | "rect" | "name" | "value"> & {
   id: string;
   role: string;
   parent: number;
+  checked?: boolean;
   disabled: boolean;
   hidden: boolean;
 };
@@ -121,6 +122,8 @@ function helper() {
 export function embeddedDesktop(
   options: {
     physicalInput?: boolean;
+    /** Allow targeted fill to replace only exact synthetic fixtures. Empty-only by default. */
+    replaceableValues?: readonly string[];
     attach?: "read" | "interact";
     profileName?: string;
     native?: boolean;
@@ -183,6 +186,7 @@ export function embeddedDesktop(
           attach: !!options.attach,
           profileName: options.profileName,
           physicalInput: options.physicalInput,
+          replaceableValues: options.replaceableValues,
           native: options.native,
           windowCapture: options.capture === "window",
           background: options.background,
@@ -257,11 +261,11 @@ export function embeddedDesktop(
     const nodes: Node[] = [];
     // Use the complete tree for locator resolution only. Keep unrelated window
     // text, input values and identifiers out of failure diagnostics.
-    for (const { id, parent, role, disabled, hidden, name, testId, value, rect } of rows) {
+    for (const { id, parent, role, disabled, hidden, checked, name, testId, value, rect } of rows) {
       const node: Node = {
         role,
         ref: { id, revision: "" },
-        states: { disabled, hidden },
+        states: { disabled, hidden, ...(checked !== undefined && { checked }) },
         rect,
         children: [],
         ...(!preview && {
@@ -320,7 +324,9 @@ export function embeddedDesktop(
       return resolveExpression(expression, [(await read(context)).root]);
     },
     ...(options.attach !== "read" && {
-      actions: ["tap", "fill", "swipe"] as const,
+      actions: options.background
+        ? (["tap", "fill"] as const)
+        : (["tap", "fill", "swipe", "hover"] as const),
       async perform(ref, action, context) {
         if (options.background) {
           if (action.kind === "tap") return background({ kind: "tap" }, context, ref.id);
@@ -328,7 +334,12 @@ export function embeddedDesktop(
             return background({ kind: "fill", value: action.value }, context, ref.id);
           throw Error("This action is unavailable in background mode.");
         }
-        if (action.kind !== "tap" && action.kind !== "fill" && action.kind !== "swipe")
+        if (
+          action.kind !== "tap" &&
+          action.kind !== "fill" &&
+          action.kind !== "hover" &&
+          action.kind !== "swipe"
+        )
           throw Error("Unsupported desktop action.");
         await call(
           {

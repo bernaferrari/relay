@@ -95,6 +95,14 @@ func fieldValue(_ node: AXUIElement) -> String? {
   if read(node, "AXRole") as? String == "AXTextArea", text.last == "\n" { text.removeLast() }
   return text
 }
+// Editable search boxes can be exposed as AXComboBox. Only target one
+// through an explicit locator and only when AXValue itself is writable.
+func writableCombo(_ node: AXUIElement) -> Bool {
+  guard read(node, "AXRole") as? String == "AXComboBox", !secure(node) else { return false }
+  var writable: DarwinBoolean = false
+  return AXUIElementIsAttributeSettable(node, kAXValueAttribute as CFString, &writable) == .success
+    && writable.boolValue
+}
 func labelKeys(_ role: String) -> [String] {
   role == "textbox" || role == "combobox"
     ? ["AXDescription", "AXPlaceholderValue"] : ["AXTitle", "AXDescription"]
@@ -419,6 +427,7 @@ final class Session {
   var lease: Int32 = -1
   var nextHandle: UInt64 = 0
   var allowPoints = false
+  let replaceableValues: Set<String>
   let allowWindowCapture: Bool
   let background: Bool
   var pinnedWindow: AXUIElement?
@@ -429,6 +438,7 @@ final class Session {
   private var moviePath: String?
   private var endMovie: (() async -> Object)?
   init(_ request: Object) throws {
+    replaceableValues = Set(request["replaceableValues"] as? [String] ?? [])
     allowPoints = request["physicalInput"] as? Bool == true
     allowWindowCapture = request["windowCapture"] as? Bool == true
     background = request["background"] as? Bool == true
@@ -579,6 +589,10 @@ final class Session {
         ]
         if role == "textbox", let text = fieldValue(node) {
           row["value"] = text.count > 1024 ? "[occupied]" : text
+        }
+        if role == "radio" || role == "checkbox", let value = read(node, "AXValue") as? NSNumber,
+          value.intValue == 0 || value.intValue == 1 {
+          row["checked"] = value.boolValue
         }
         handles[key] = Handle(node: node, role: role, label: label, identifier: identifier)
         next = rows.count
@@ -845,7 +859,7 @@ final class Session {
     if action == "point" || action == "drag" {
       return pointer(request, action == "drag", window, bounds)
     }
-    if action == "tap" || action == "fill" {
+    if action == "tap" || action == "fill" || action == "hover" {
       guard let id = request["id"] as? String, handles[id] != nil else { return stale }
     }
     // A different document in the same process may already be frontmost.
@@ -928,10 +942,22 @@ final class Session {
     if action == "tap" {
       return AXUIElementPerformAction(node, kAXPressAction as CFString) == .success ? [:] : refused
     }
+    if action == "hover" {
+      guard let rect = frame(node), !rect.intersection(bounds).isEmpty,
+        let move = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved,
+          mouseCursorPosition: CGPoint(x: rect.intersection(bounds).midX, y: rect.intersection(bounds).midY),
+          mouseButton: .left), focused(window), activeDesktop()
+      else { return refused }
+      move.postToPid(pid)
+      return [:]
+    }
     guard action == "fill" || action == "type", let text = request["value"] as? String,
-      roles[read(node, "AXRole") as? String ?? ""] == "textbox", fieldValue(node) == ""
+      roles[read(node, "AXRole") as? String ?? ""] == "textbox" || (action == "fill" && writableCombo(node)),
+      !secure(node), let current = fieldValue(node),
+      current.isEmpty || (action == "fill" && replaceableValues.contains(current))
     else { return refused }
     AXUIElementSetAttributeValue(node, "AXFocused" as CFString, kCFBooleanTrue)
+    guard activeDesktop(), focused(window), fieldValue(node) == current else { return refused }
     return AXUIElementSetAttributeValue(node, "AXValue" as CFString, text as CFString) == .success
       ? [:] : refused
   }

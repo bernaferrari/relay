@@ -31,7 +31,7 @@ The initial settings estimate 60 seconds per case, 20 seconds of setup per shard
 }
 ```
 
-Only `version` is required. Missing settings use the values shown. The period must divide one UTC day and be at least five minutes. Offset is the number of minutes after each UTC boundary. The default reserve is capped at a quarter of short periods. The overhead and reserve affect only preview. When running, the scheduler uses measured case timings when available and `estimateSeconds` for unseen cases.
+Only `version` is required. Missing settings use the values shown. Choose 5 to 1440 minutes. Windows are measured from the Unix epoch plus the UTC offset. A 300-minute period starts every five hours, even across midnight. The preview lists starts for the indicated UTC date. Use the generated launch agent for this cadence. An hourly cron expression with a step of five resets at midnight. The default reserve is capped at a quarter of short periods. The overhead and reserve affect only preview. When running, the scheduler uses measured case timings when available and `estimateSeconds` for unseen cases.
 
 Keep the same reviewed file on every worker. Host paths, worker count, account credentials, commands and trust flags do not belong in the suite. Use a separate private pool per suite. The preview estimates an arbitrary test count. Running collects the actual selected tests in the project.
 

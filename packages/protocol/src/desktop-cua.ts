@@ -37,7 +37,7 @@ export function desktopCuaBlocks(raw: MacTest) {
     "var relayControls = (() => {",
     "  const app = relayApp;",
     String.raw`  const tree = () => app.getAXState({ disableDiffing: true, emit: false });
-  const find = async (by, label, recordedRole, scope, hidden) => {
+  const find = async (by, label, recordedRole, scope, hidden, assertion = false) => {
     let rows = (await tree()).split("\n");
     if (scope) {
       const group = rows.filter(line => line.trim().replace(/^\d+ (?:container|group) /, "") === scope);
@@ -53,13 +53,16 @@ export function desktopCuaBlocks(raw: MacTest) {
       const row = /^\s*(\d+) (.+)$/.exec(line);
       if (!row) return [];
       const body = row[2].replace(/^container /, "group ").replace(/^pop up button /, "button ").replace(/^text (?:entry )?area /, "text field ");
-      const parts = body.replace(/^(text field|combo box|button|check box|radio button) \([^)]*\) /, "$1 ").split(", ");
+      const parts = body.replace(/^(text field|combo box|button|check box|radio button) \([^)]*\) /, "$1 ").split(/, (?=[A-Z][\w ]*: )/);
       const exact = (key) => parts.includes(key + ": " + label) || parts[0].endsWith(" " + key + ": " + label);
       if (by === "id") {
         // CUA collapses a repeated ID and name into e.g. "button Add".
         if (recordedRole && body === recordedRole + " " + label) compact.push(Number(row[1]));
         return exact("ID") ? [Number(row[1])] : [];
       }
+      // CUA can omit the role on a checked menu row. Never click an untyped row.
+      if (assertion && by === "menuitem" && (body === label + ", Value: 0" || body === label + ", Value: 1"))
+        return [Number(row[1])];
       if (!body.startsWith(role + " ")) return [];
       return body === role + " " + label || parts[0] === role + " " + label || exact("Description") || (by === "text" && exact("Value")) ? [Number(row[1])] : [];
     });
@@ -123,7 +126,7 @@ export function desktopCuaBlocks(raw: MacTest) {
                 JSON.stringify(step.scope ?? null) +
                 ", " +
                 (step.state === "hidden") +
-                ");"
+                ", true);"
               );
             case "press":
               return "  await app.pressKey(" + quote(cuaKeys[step.key]) + ");";
@@ -150,7 +153,7 @@ export function desktopCuaBlocks(raw: MacTest) {
                 quote(label) +
                 ", undefined, " +
                 JSON.stringify(test.scope ?? null) +
-                ");",
+                ", false, true);",
             ]
           : []),
         "  await app.getAXState({disableDiffing: true});",

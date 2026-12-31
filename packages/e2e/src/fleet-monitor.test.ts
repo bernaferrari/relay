@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fingerprint, runnerVersion } from "./fleet-plan.js";
-import { readMonitor, monitorSnapshot } from "./fleet-monitor.js";
+import { readMonitor, monitorSnapshot, monitorExitCode } from "./fleet-monitor.js";
 import { monitorPage } from "./fleet-monitor-view.js";
 import { startMonitor } from "./fleet-monitor-server.js";
 import { selectionDigest } from "./fleet-selection.js";
@@ -56,6 +56,11 @@ test("scheduled monitor recognizes stale workers, hides secrets and never writes
   await writeFile(join(slot, "worker.json"), JSON.stringify({ seenAt: now }));
   const current = await readMonitor({ pool }, now);
   assert.equal(current?.state, "running");
+  assert.ok(current);
+  assert.equal(monitorExitCode(current), 2);
+  assert.equal(monitorExitCode({ ...current, state: "passed", unclean: 0 }), 0);
+  assert.equal(monitorExitCode({ ...current, state: "passed", unclean: 1 }), 3);
+  assert.equal(monitorExitCode({ ...current, state: "passed", rehearsal: true }), 3);
   assert.equal(current?.findings.length, 0);
   assert.equal(current?.slots[0].state, "online");
   const stale = await readMonitor({ pool }, now + 25000);
@@ -63,6 +68,17 @@ test("scheduled monitor recognizes stale workers, hides secrets and never writes
   assert.equal(stale?.slots[0].state, "interrupted");
   assert.equal(stale?.findings[0].kind, "unfinished");
   assert.equal(stale?.completed, 0);
+  assert.ok(stale);
+  assert.equal(monitorExitCode(stale), 3);
+  assert.equal(monitorExitCode({ ...stale, state: "failed" }), 3);
+  assert.equal(
+    monitorExitCode({
+      ...stale,
+      state: "failed",
+      findings: [{ ...stale.findings[0], kind: "assertion" }],
+    }),
+    1,
+  );
   assert.doesNotMatch(monitorPage(stale), /private-dir|private-test|https?:\/\//);
   assert.deepEqual((await readdir(run)).sort(), ["plan.json", "shard-1", "slot-1"]);
   assert.deepEqual(await readdir(join(run, "shard-1")), ["owner.json"]);
@@ -80,6 +96,8 @@ test("suite monitoring never falls back to a prior window and checks the selecte
   await mkdir(run);
   const now = createdAt + 180000;
   assert.equal((await monitorSnapshot(source, now))?.state, "missing");
+  assert.equal(monitorExitCode(await monitorSnapshot(source, now)), 3);
+  assert.equal(monitorExitCode(await monitorSnapshot(source, createdAt)), 2);
   const planner = join(run + ".election", "planner");
   await mkdir(planner, { recursive: true });
   const dispatch = join(planner, "dispatch.json");

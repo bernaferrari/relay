@@ -2,11 +2,12 @@ import { parseArgs } from "node:util";
 import { resolve } from "node:path";
 import { writeFile } from "node:fs/promises";
 import { monitorPage } from "../src/fleet-monitor-view.js";
-import { monitorSnapshot } from "../src/fleet-monitor.js";
+import { monitorSnapshot, monitorExitCode } from "../src/fleet-monitor.js";
 import { startMonitor } from "../src/fleet-monitor-server.js";
 import { readSuite } from "../src/suite.js";
 
-const help = `pnpm e2e:monitor [[--pool DIR] [--suite FILE] | --run DIR [--previous DIR]] [--export NEW.html]
+const help = `pnpm e2e:monitor [[--pool DIR] [--suite FILE] | --run DIR [--previous DIR]] [--export NEW.html | --check]
+Use --check with --pool and --suite for one JSON poll. Exit 0 clean, 1 review, 2 pending, 3 unavailable.
 With no input, open the capacity planner without a project or workers.
 Use --pool to follow UTC cycles or --run to inspect one plan.
 Use --suite to load planning settings. With --pool it requires the current UTC window.
@@ -17,6 +18,7 @@ async function start() {
   const { values: args } = parseArgs({
     options: {
       help: { type: "boolean" },
+      check: { type: "boolean" },
       pool: { type: "string" },
       suite: { type: "string" },
       run: { type: "string" },
@@ -26,6 +28,7 @@ async function start() {
   });
   if (args.help) return console.log(help);
   if (
+    (args.check && (!args.pool || !args.suite || args.export)) ||
     (args.run && args.pool) ||
     (args.suite && args.run) ||
     (args.previous && !args.run) ||
@@ -38,6 +41,32 @@ async function start() {
     : args.run
       ? { run: resolve(args.run), previous: args.previous ? resolve(args.previous) : undefined }
       : undefined;
+  if (args.check && args.pool && args.suite) {
+    const data = await monitorSnapshot({ pool: resolve(args.pool), suite: resolve(args.suite) });
+    const code = monitorExitCode(data);
+    console.log(
+      JSON.stringify({
+        code,
+        state: data?.state ?? "missing",
+        observedAt: data?.observedAt,
+        ...(data && "expectedAt" in data ? { expectedAt: data.expectedAt } : {}),
+        ...(data && "findings" in data
+          ? {
+              build: data.build,
+              completed: data.completed,
+              unclean: data.unclean,
+              findings: data.findings.map(({ kind, count, history }) => ({
+                kind,
+                count,
+                recurring: history,
+              })),
+            }
+          : {}),
+      }),
+    );
+    process.exitCode = code;
+    return;
+  }
   if (args.export) {
     const output = resolve(args.export);
     const data = source ? await monitorSnapshot(source) : null;

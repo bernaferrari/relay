@@ -1,4 +1,4 @@
-import type { Suite } from "@relay/protocol/desktop-suite";
+import type { Suite, preview } from "@relay/protocol/desktop-suite";
 
 export function duration(seconds: number) {
   const hours = Math.floor(seconds / 3600);
@@ -9,6 +9,16 @@ export function duration(seconds: number) {
       .filter(Boolean)
       .join(" ") || "0s"
   );
+}
+
+export function describeSchedule(plan: ReturnType<typeof preview>) {
+  const { startsUtc, suite } = plan;
+  if (plan.repeatsDaily)
+    return `${startsUtc.length} ${startsUtc.length === 1 ? "window" : "windows"} daily from ${startsUtc[0]} UTC`;
+  const cadence = `Every ${duration(suite.periodMinutes * 60)} across midnight`;
+  if (startsUtc.length > 6)
+    return `${cadence}. ${startsUtc.length} starts on ${plan.scheduleDateUtc} from ${startsUtc[0]} to ${startsUtc.at(-1)} UTC`;
+  return `${cadence}. Starts on ${plan.scheduleDateUtc} UTC at ${startsUtc.join(", ")}`;
 }
 
 export function downloadSuite(suite: Suite) {

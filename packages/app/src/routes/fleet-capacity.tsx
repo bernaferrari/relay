@@ -12,7 +12,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { checkedWorkload, defaults, preview } from "@relay/protocol/desktop-suite";
-import { duration, downloadSuite } from "./desktop-suite-format";
+import { describeSchedule, duration, downloadSuite } from "./desktop-suite-format";
 import { fleetCapacity, type FleetWorker } from "@relay/protocol/fleet";
 import { plural } from "./fleet-summary";
 
@@ -46,10 +46,6 @@ function estimate(fieldsValue: WorkloadValues) {
       return { error: label + " must be a whole number from " + min + " to " + max + "." };
   }
   const periodMinutes = Number(fieldsValue.periodMinutes);
-  if (1440 % periodMinutes)
-    return {
-      error: "Choose a window that divides a full day evenly, such as 60, 120 or 180 minutes.",
-    };
   if (
     Number(fieldsValue.offsetMinutes) >= periodMinutes ||
     Number(fieldsValue.reserveMinutes) >= periodMinutes
@@ -385,7 +381,7 @@ export function FleetCapacity({
               <p className="text-xs leading-5 text-muted-foreground">
                 Assumes independent tests, {plan.shards} {plan.shards === 1 ? "batch" : "batches"},{" "}
                 {plan.suite.overheadSeconds}s of setup per batch and {plan.suite.reserveMinutes} min
-                of reserve. First run at {plan.startsUtc[0]} UTC each day.
+                of reserve. {describeSchedule(plan)}.
               </p>
               {workers && connected && (
                 <LiveCapacity

@@ -114,16 +114,16 @@ test("shortening the window lets the user correct a loaded UTC offset before dow
   assert.deepEqual(downloads, ["suite.json"]);
 });
 
-test("a period that cannot repeat daily explains the error without downloading a suite", async (t) => {
+test("a period below five minutes cannot be saved", async (t) => {
   const { page, fields } = await planner(t, monitorPage(null));
   const downloads: string[] = [];
   page.on("download", (file) => downloads.push(file.suggestedFilename()));
   await fields.nth(6).fill("1");
-  await fields.nth(3).fill("7");
+  await fields.nth(3).fill("4");
   await page.locator("#save-suite").click();
   const error = page.locator("#save-error");
   await error.waitFor();
-  assert.match(await error.innerText(), /divides a UTC day/);
+  assert.match(await error.innerText(), /5 to 1440/);
   assert.equal(await page.locator("#suite-dialog").isVisible(), false);
   assert.deepEqual(downloads, []);
 });

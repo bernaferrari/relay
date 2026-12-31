@@ -70,7 +70,7 @@ test("portable suite validates the workload and previews zero to many workers wi
   );
   for (const field of [
     { version: 2 },
-    { periodMinutes: 7 },
+    { periodMinutes: 4 },
     { offsetMinutes: 180 },
     { reserveMinutes: 180 },
     { estimateSeconds: "10" },
@@ -386,3 +386,21 @@ test(
     );
   },
 );
+
+test("five-hour previews match worker windows across midnight with no extra run", () => {
+  const suite = parseSuite('{"version":1,"periodMinutes":300,"offsetMinutes":17}');
+  const starts: number[] = [];
+  for (let day = 0; day < 5; day++) {
+    const now = Date.UTC(2026, 11, 30 + day, 23, 59);
+    const plan = preview(suite, 1, 1, now);
+    assert.equal(plan.repeatsDaily, false);
+    for (const time of plan.startsUtc) {
+      const start = Date.parse(plan.scheduleDateUtc + "T" + time + ":00Z");
+      assert.equal(utcStart(suite, start), start);
+      assert.equal(utcStart(suite, start - 1), start - 18_000_000);
+      starts.push(start);
+    }
+  }
+  assert.equal(starts.length, 24);
+  for (const [i, start] of starts.entries()) assert.equal(start, starts[0]! + i * 18_000_000);
+});

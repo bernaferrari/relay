@@ -61,6 +61,61 @@ test("CUA re-reads each control, including compact names, and verifies the displ
     /expect\(screen.getByText\("15", { exact: true }\)\).toBeVisible/,
   );
 });
+test("CUA checks compact picker values without using them as click targets", async () => {
+  const label = "Ubuntu, select operating system";
+  const picker = "75 pop up button " + label;
+  const options = "\n  78 Ubuntu, Value: 1\n  79 Windows, Value: 0\n  80 macOS, Value: 0";
+  let open = false;
+  const app = {
+    getAXState: () => picker + (open ? options : ""),
+    click: (index: number) => {
+      assert.equal(index, 75);
+      open = true;
+    },
+    pressKey: (key: string) => {
+      assert.equal(key, "Escape");
+      open = false;
+    },
+  };
+  const spec = { app: example.app, role: "button" as const, label };
+  await replay(
+    {
+      ...spec,
+      steps: [
+        { kind: "click", target: { by: "button", label } },
+        { kind: "check", role: "menuitem", label: "Ubuntu" },
+        { kind: "check", role: "menuitem", label: "Windows" },
+        { kind: "check", role: "menuitem", label: "macOS" },
+        { kind: "press", key: "Escape" },
+        { kind: "check", role: "menuitem", label: "Ubuntu", state: "hidden" },
+      ],
+    },
+    app,
+  );
+  assert.equal(open, false);
+  open = true;
+  await assert.rejects(
+    replay(
+      {
+        ...spec,
+        steps: [{ kind: "click", target: { by: "menuitem", label: "Ubuntu" } }],
+      },
+      app,
+    ),
+    /found 0/,
+  );
+  await assert.rejects(
+    replay(
+      {
+        ...spec,
+        steps: [{ kind: "check", role: "menuitem", label: "Ubuntu", state: "hidden" }],
+      },
+      app,
+    ),
+    /to be hidden/,
+  );
+  await replay(spec, { getAXState: () => "75 button Description: " + label + ", ID: picker" });
+});
 test("ambiguity and mismatched assertions stop replay", async () => {
   await assert.rejects(
     replay(example, {

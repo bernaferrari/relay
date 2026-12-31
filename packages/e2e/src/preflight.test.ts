@@ -130,3 +130,23 @@ test("incomplete embedded drivers, unsafe session permissions and invalid plans 
   );
   await assert.rejects(call(["--project", project, "--trust-project"]), { code: 3 });
 });
+
+test("in-tree examples resolve workspace pins and the shared Swift engine without running it", async (t) => {
+  const { artifact } = await fixture(t);
+  const project = await mkdtemp(join(import.meta.dirname, "../examples/.preflight-"));
+  t.after(() => rm(project, { recursive: true, force: true }));
+  await mkdir(join(project, "tests"));
+  const sentinel = 'throw Error("Preflight must never execute project code.");';
+  await writeFile(
+    join(project, "e2e.config.ts"),
+    'import { embeddedDesktop } from "../../desktop/engine.ts";\n' +
+      "const artifact = process.env.RELAY_FLEET_ARTIFACT;\n" +
+      sentinel,
+  );
+  await writeFile(join(project, "tests/local.e2e.ts"), sentinel);
+  const result = await preflight({ project, artifact });
+  for (const id of ["project", "runner", "driver", "browser"]) {
+    assert.equal(result.checks.find((c) => c.id === id)?.passed, true, id);
+  }
+  assert.equal(result.discovery, "not-run");
+});

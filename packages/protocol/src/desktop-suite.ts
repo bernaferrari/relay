@@ -73,7 +73,6 @@ export function checkedWorkload(suite: Suite) {
     if (!Number.isSafeInteger(number) || number < min || number > max)
       throw Error(`Use a whole number from ${min} to ${max} for ${key}.`);
   }
-  if (1440 % suite.periodMinutes) throw Error("Choose a period that divides a UTC day.");
   return suite;
 }
 
@@ -141,9 +140,15 @@ export function minimumWorkers(
   return null;
 }
 
-export function preview(suite: Suite, tests: number, machines: number) {
-  const { estimateSeconds, periodMinutes, offsetMinutes, batch, overheadSeconds, reserveMinutes } =
-    suite;
+// Check the UTC clock even when launchd delays a tick after sleep or a local time change.
+export function utcStart(suite: Pick<Suite, "periodMinutes" | "offsetMinutes">, now: number) {
+  const period = suite.periodMinutes * 60000,
+    offset = suite.offsetMinutes * 60000;
+  return Math.floor((now - offset) / period) * period + offset;
+}
+
+export function preview(suite: Suite, tests: number, machines: number, now = Date.now()) {
+  const { estimateSeconds, periodMinutes, batch, overheadSeconds, reserveMinutes } = suite;
   const plan = (workers: number, unavailable = 0) =>
     capacity(
       tests,
@@ -158,14 +163,21 @@ export function preview(suite: Suite, tests: number, machines: number) {
   const estimate = plan(machines);
   if (!estimate) throw Error("Check test count and machines.");
 
+  // Intervals like five hours cross UTC midnight without resetting.
+  const midnight = Math.floor(now / 86_400_000) * 86_400_000;
+  const period = periodMinutes * 60_000;
+  const first = utcStart(suite, midnight - 1) + period;
+  const startsUtc: string[] = [];
+  for (let start = first; start < midnight + 86_400_000; start += period)
+    startsUtc.push(new Date(start).toISOString().slice(11, 16));
   return {
     mode: "estimate",
     suite,
     tests,
     machines,
-    startsUtc: Array.from({ length: 1440 / periodMinutes }, (_, i) =>
-      new Date((offsetMinutes + i * periodMinutes) * 60000).toISOString().slice(11, 16),
-    ),
+    startsUtc,
+    scheduleDateUtc: new Date(midnight).toISOString().slice(0, 10),
+    repeatsDaily: 1440 % periodMinutes === 0,
     estimateSeconds: estimate.needed,
     spareSeconds: estimate.spare,
     fits: estimate.fits,

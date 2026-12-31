@@ -121,7 +121,14 @@ it("exports exact coverage for 800 runnable Mac cases with zero workers, excludi
 it("prevents an invalid schedule from downloading and saves corrected values", async () => {
   const { download, readDownload, url } = await open(project);
   await input("Window (min)", "70");
-  expect(document.querySelector('[role="alert"]')?.textContent).toMatch(/divide.*UTC day/i);
+  expect(document.body.textContent).toMatch(
+    /Every 1h 10m across midnight\. 2[01] starts on .* from .* to .* UTC/,
+  );
+  await input("Window (min)", "300");
+  expect(document.body.textContent).toContain("Every 5h across midnight");
+  expect(download.disabled).toBe(false);
+  await input("Window (min)", "4");
+  expect(document.querySelector('[role="alert"]')?.textContent).toMatch(/5 to 1440/);
   expect(download.disabled).toBe(true);
   await act(async () => download.click());
   expect(url).not.toHaveBeenCalled();

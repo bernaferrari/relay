@@ -23,7 +23,7 @@ import {
 } from "@relay/protocol/desktop-suite";
 import { SelectField } from "../components/filter-select";
 
-import { duration, downloadSuite } from "./desktop-suite-format";
+import { describeSchedule, duration, downloadSuite } from "./desktop-suite-format";
 
 const macs = (n: number) => n + " " + (n === 1 ? "Mac" : "Macs");
 
@@ -212,8 +212,8 @@ function TargetPlan({ project, target }: { project: E2EProject; target: string }
           </summary>
           <div className="mt-3 grid grid-cols-2 gap-3">{controls.slice(3).map(range)}</div>
           <p className="mt-2 text-xs text-muted-foreground">
-            The offset sets the first start after midnight UTC. Each window must divide a full day
-            evenly.
+            The offset shifts every start by the same number of minutes. Windows continue across
+            midnight.
           </p>
         </details>
         {result.error && (
@@ -251,10 +251,7 @@ function TargetPlan({ project, target }: { project: E2EProject; target: string }
         {plan && (
           <div className="flex items-start gap-2 text-xs text-muted-foreground">
             <CalendarClock aria-hidden="true" className="size-4 shrink-0" />
-            <span>
-              {plan.startsUtc.length} {plan.startsUtc.length === 1 ? "window" : "windows"} daily
-              from {plan.startsUtc[0]} UTC. Saving leaves your schedule unchanged.
-            </span>
+            <span>{describeSchedule(plan)}. Saving leaves your schedule unchanged.</span>
           </div>
         )}
         {error && (

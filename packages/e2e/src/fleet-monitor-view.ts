@@ -293,7 +293,7 @@ export function monitorPage(data: MonitorData, live = false, preset?: Suite) {
           <label>Minimum tests<input type="number" min="1" max="10000" required id="minimum-tests"></label>
           <label>UTC offset (min)<input type="number" min="0" required id="offset-minutes"></label>
         </div>
-        <p>Planning stops if fewer tests are found. The offset shifts the first run after midnight UTC. Times round up to whole seconds.</p>
+        <p>Planning stops if fewer tests are found. The offset shifts every UTC start. Windows continue across midnight. Times round up to whole seconds.</p>
         <p>The file excludes worker counts, paths and credentials. Downloading it leaves your schedule unchanged.</p>
         <p id="dialog-error" role="alert" class="bad" hidden></p>
         <div class="toolbar"><button type="button" id="cancel-suite">Cancel</button><button id="download-suite" type="submit">Download suite.json</button></div>

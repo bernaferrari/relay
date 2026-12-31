@@ -220,3 +220,24 @@ async function inspectMonitor(
   };
 }
 export type MonitorData = Awaited<ReturnType<typeof monitorSnapshot>>;
+
+// Single-poll result for a local watchdog, cron job or CI check. Scheduled
+// callers must supply the suite so a previous success cannot mask a missed tick.
+export function monitorExitCode(data: MonitorData): 0 | 1 | 2 | 3 {
+  if (!data) return 3;
+  switch (data.state) {
+    case "passed":
+      return "unclean" in data && data.unclean === 0 && !data.rehearsal ? 0 : 3;
+    case "starting":
+    case "running":
+    case "waiting":
+      return 2;
+    case "failed":
+      return "findings" in data &&
+        data.findings.some((f) => ["assertion", "selector", "ambiguous", "review"].includes(f.kind))
+        ? 1
+        : 3;
+    default:
+      return 3;
+  }
+}

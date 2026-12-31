@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { minimumFreeMiB } from "./fleet-space.js";
-import { parseSuite, type Suite } from "@relay/protocol/desktop-suite";
+import { parseSuite, utcStart, type Suite } from "@relay/protocol/desktop-suite";
 export {
   defaults,
   parseSuite,
@@ -75,12 +75,7 @@ export function suiteFingerprint(suite: Suite, host: Worker) {
   return digest([suite, host]);
 }
 
-// Check the UTC clock even when launchd delays a tick after sleep or a local time change.
-export function utcStart(suite: Pick<Suite, "periodMinutes" | "offsetMinutes">, now: number) {
-  const period = suite.periodMinutes * 60000,
-    offset = suite.offsetMinutes * 60000;
-  return Math.floor((now - offset) / period) * period + offset;
-}
+export { utcStart } from "@relay/protocol/desktop-suite";
 
 export function validTick(start: number, now: number) {
   return now >= start && now - start < 120000;

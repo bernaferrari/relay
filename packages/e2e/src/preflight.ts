@@ -35,11 +35,24 @@ async function metadata(file: string) {
   return readFile(file, "utf8");
 }
 
+// In-tree examples use this workspace's exact dependency pins and driver.
+// Never follow a config import to an arbitrary parent package or load its code.
+function layout(project: string) {
+  const root = join(import.meta.dirname, "..");
+  const example = dirname(project) === join(root, "examples");
+  return {
+    example,
+    manifest: join(example ? root : project, "package.json"),
+    driver: example ? join(root, "desktop") : join(project, "driver"),
+    engine: example ? "../../desktop/engine.ts" : "./driver/engine.ts",
+  };
+}
+
 // Resolve metadata only. Never import from an unreviewed project or run a binary
-// selected by it. The checks deliberately cover Relay's generated layout.
+// selected by it. Only known project layouts are supported.
 async function desktopDependencies(project: string) {
   const require = createRequire(join(project, "package.json"));
-  const { devDependencies: pins } = JSON.parse(await metadata(join(project, "package.json")));
+  const { devDependencies: pins } = JSON.parse(await metadata(layout(project).manifest));
   const driver = require.resolve("@e2e-dev/desktop");
   const desktop = JSON.parse(await metadata(join(dirname(driver), "../package.json")));
   if (
@@ -60,17 +73,17 @@ async function desktopDependencies(project: string) {
       return false;
   }
   const config = await metadata(join(project, "e2e.config.ts"));
-  if (config.includes("./driver/engine.ts"))
+  if (config.includes(layout(project).engine))
     return (
-      (await present(join(project, "driver/engine.ts"))) &&
-      (await present(join(project, "driver/accessibility.swift")))
+      (await present(join(layout(project).driver, "engine.ts"))) &&
+      (await present(join(layout(project).driver, "accessibility.swift")))
     );
   return config.includes("@e2e-dev/desktop");
 }
 
 async function browserDependencies(project: string, required: boolean) {
-  const { devDependencies: pins } = JSON.parse(await metadata(join(project, "package.json")));
-  if (!required && !pins?.["playwright-core"]) return true;
+  const { devDependencies: pins } = JSON.parse(await metadata(layout(project).manifest));
+  if (!required && (!pins?.["playwright-core"] || layout(project).example)) return true;
   const require = createRequire(join(project, "package.json"));
   const pkg = require.resolve("playwright-core/package.json");
   const manifest = JSON.parse(await metadata(pkg));
@@ -172,20 +185,21 @@ export async function preflight(options: PreflightOptions) {
     const passed = await probe().catch(() => false);
     checks.push({ id, passed, message: passed ? ok : fix });
   }
-  const { project, artifact, run, probePool } = options;
+  const { artifact, run, probePool } = options;
+  const project = await realpath(options.project).catch(() => options.project);
   let projectDigest: string | undefined;
   let artifactDigest: string | undefined;
   let browser = false;
   let embedded = false;
   await check(
     "project",
-    "Generated project and test files found.",
+    "Desktop project and test files found.",
     "Use a readable generated project with a build override, tests and no external source links.",
     async () => {
       if (!(await lstat(join(project, "tests"))).isDirectory()) return false;
       const config = await metadata(join(project, "e2e.config.ts"));
       projectDigest = await treeDigest(project, true);
-      embedded = config.includes("./driver/engine.ts");
+      embedded = config.includes(layout(project).engine);
       const tests = (await readdir(join(project, "tests"))).filter((name) =>
         name.endsWith(".e2e.ts"),
       );
@@ -241,7 +255,7 @@ export async function preflight(options: PreflightOptions) {
     "Install the exact pinned E2E runner and use Node 24.8 or later.",
     async () => {
       const [major, minor] = process.versions.node.split(".").map(Number);
-      const { devDependencies } = JSON.parse(await metadata(join(project, "package.json")));
+      const { devDependencies } = JSON.parse(await metadata(layout(project).manifest));
       const runner = await pinnedE2EProject(project);
       return (
         (major > 24 || (major === 24 && minor >= 8)) &&
